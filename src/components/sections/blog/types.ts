@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 // =============================================================================
 // Data Types
 // =============================================================================
@@ -49,6 +50,11 @@ export interface BlogDetailProps {
   onRelatedPostClick?: (slug: string) => void
   /** Called when user wants to go back to the list */
   onBack?: () => void
+  /**
+   * Pre-rendered post body (EmDash Portable Text rendered by Astro).
+   * When given, it is shown instead of parsing `writing.content` as markdown.
+   */
+  children?: ReactNode
 }
 
 export interface BlogPostCardProps {

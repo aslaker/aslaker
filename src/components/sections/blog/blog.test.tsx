@@ -347,6 +347,19 @@ describe('Flow 5: Read Full Article', () => {
     // Code block content should be visible
     expect(screen.getByText(/const foo = "bar"/)).toBeInTheDocument()
   })
+
+  it('should show a pre-rendered body instead of parsing markdown', () => {
+    const writing = mockWritings[0]
+
+    render(
+      <BlogDetail writing={writing} relatedWritings={[]}>
+        <p>Body rendered from EmDash</p>
+      </BlogDetail>
+    )
+
+    expect(screen.getByText('Body rendered from EmDash')).toBeInTheDocument()
+    expect(screen.queryByText('Key Takeaways')).not.toBeInTheDocument()
+  })
 })
 
 // =============================================================================

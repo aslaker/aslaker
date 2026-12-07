@@ -2,20 +2,44 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "adamslaker-dev",
 	"compatibility_date": "2026-12-07",
-	"main": "src/worker.ts",
+	"compatibility_flags": ["nodejs_compat"],
+	"main": "./src/worker.ts",
 
-	// Static assets configuration
-	"assets": {
-		"directory": "dist",
-		"binding": "ASSETS",
-		"html_handling": "auto-trailing-slash",
-		"not_found_handling": "single-page-application"
-	},
 	"observability": {
 		"logs": {
 			"enabled": true,
 			"invocation_logs": true
 		}
+	},
+
+	// EmDash content database. No database_id: Wrangler creates the database
+	// on the first deploy and writes the id back here.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "adamslaker-dev"
+		}
+	],
+
+	// EmDash media library (blog images). Created on the first deploy.
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "adamslaker-dev-media"
+		}
+	],
+
+	// Co-editing rooms, one Durable Object per entry being edited.
+	"durable_objects": {
+		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }]
+	},
+	"exports": {
+		"EmDashRoom": { "type": "durable-object", "storage": "sqlite" }
+	},
+
+	// EmDash maintenance cron. It also publishes scheduled posts, so keep it.
+	"triggers": {
+		"crons": ["* * * * *"]
 	},
 
 	// Route both domains to this worker (custom_domain creates DNS records automatically)
@@ -40,6 +64,8 @@
 
 	// Environment variables
 	"vars": {
+		// EmDash also reads this as its public URL, which passkeys are bound
+		// to. Override it in .dev.vars for local dev (see .dev.vars.example).
 		"SITE_URL": "https://adamslaker.dev"
 	}
 }

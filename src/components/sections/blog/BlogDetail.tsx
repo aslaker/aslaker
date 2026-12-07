@@ -205,6 +205,7 @@ export function BlogDetail({
   onTagClick,
   onRelatedPostClick,
   onBack,
+  children,
 }: BlogDetailProps) {
   const formattedDate = new Date(writing.publishedAt).toLocaleDateString('en-US', {
     month: 'long',
@@ -310,9 +311,13 @@ export function BlogDetail({
         </header>
 
         {/* Article Content */}
-        <article className="prose-zinc prose-lg max-w-none">
-          {renderedContent}
-        </article>
+        {children ? (
+          <article className="post-body max-w-none">{children}</article>
+        ) : (
+          <article className="prose-zinc prose-lg max-w-none">
+            {renderedContent}
+          </article>
+        )}
 
         {/* End divider */}
         <div className="mt-12 flex items-center gap-4">
