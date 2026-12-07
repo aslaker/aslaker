@@ -54,16 +54,15 @@ When I'm not crafting code or wrangling LLMs, you'll find me rolling dice at the
 <td width="50%" valign="top">
 
 ### Building Now
-- **Pre-Launch B2B SaaS** - AI-powered platform for the food & beverage industry *(building)*
+- **[Aperant](https://aperant.com)** - Autonomous AI coding platform with a multi-agent plan, build, test, and ship workflow *(building)*
+- **Spanreedr** - AI-enabled newsletter platform for solo founders building thought leadership *(building)*
 - **[Ephemeris ISS Tracker](https://ephemeris.observer)** - Real-time ISS visualization with predictive pass notifications *(iterating)*
-- **[Auto-Claude](https://github.com/AndyMik90/Auto-Claude)** - Autonomous multi-agent coding framework *(iterating)*
 
 </td>
 <td width="50%" valign="top">
 
 ### Strategic Projects
-- **Maintainer HQ** - Command center for open source maintainers *(architecture)*
-- **CrewAI Idea Pipeline** - Multi-agent workflow for idea organization *(architecture)*
+Coming soon...
 
 </td>
 </tr>
