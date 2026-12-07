@@ -1,7 +1,7 @@
 {
   "extends": "astro/tsconfigs/strict",
   "include": [".astro/types.d.ts", "**/*"],
-  "exclude": ["dist", "e2b-tools", "product-plan"],
+  "exclude": ["dist"],
   "compilerOptions": {
     "strictNullChecks": true
   }
