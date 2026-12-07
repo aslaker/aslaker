@@ -1,9 +1,16 @@
 import { useState, useCallback } from 'react'
 import { BlogList } from './sections/blog'
-import { writings, blogTags } from '../data/site-data'
 import type { Tag } from './sections/blog'
+import type { Writing } from '../types'
 
-export function BlogListPage() {
+interface BlogListPageProps {
+  /** Published posts, newest first (loaded from EmDash by the Astro page) */
+  writings: Writing[]
+  /** Tags to offer as filters */
+  tags: string[]
+}
+
+export function BlogListPage({ writings, tags }: BlogListPageProps) {
   const [activeTag, setActiveTag] = useState<Tag | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -47,7 +54,7 @@ export function BlogListPage() {
       <div className="pt-16">
         <BlogList
           writings={writings}
-          tags={blogTags}
+          tags={tags}
           activeTag={activeTag}
           searchQuery={searchQuery}
           onTagFilter={handleTagFilter}

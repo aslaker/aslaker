@@ -1,0 +1,30 @@
+---
+// Rendered on demand (not prerendered) so blog pages can rewrite to it for
+// a missing post. Astro also serves it for any unknown path.
+import '../styles/global.css'
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="robots" content="noindex" />
+		<title>Not found | Adam Slaker</title>
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+	</head>
+	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
+		<main class="flex min-h-screen items-center justify-center px-4">
+			<div class="text-center">
+				<h1 class="mb-4 font-mono text-2xl text-zinc-100">404: Not Found</h1>
+				<p class="mb-6 font-mono text-sm text-zinc-500">There's nothing at this address.</p>
+				<a
+					href="/"
+					class="inline-flex items-center gap-2 rounded border border-zinc-700 bg-zinc-800/50 px-4 py-2 font-mono text-sm text-zinc-400 transition-colors hover:border-lime-500/50 hover:text-lime-400"
+				>
+					cd ~
+				</a>
+			</div>
+		</main>
+	</body>
+</html>
