@@ -13,9 +13,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "optimize": "./scripts/run-optimize.sh",
-    "optimize:auto": "./scripts/run-optimize-auto.sh",
-    "optimize:e2b": "bun .claude/skills/optimize-e2b/scripts/run-audit.ts --verbose",
-    "optimize:e2b:url": "bun .claude/skills/optimize-e2b/scripts/run-audit.ts --verbose --url"
+    "optimize:auto": "./scripts/run-optimize-auto.sh"
   },
   "dependencies": {
     "@astrojs/mdx": "^8.1.6",
@@ -38,7 +36,6 @@
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.19.4",
     "@vitejs/plugin-react": "^6.3.1",
-    "e2b": "^2.67.1",
     "jsdom": "^31.0.1",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
