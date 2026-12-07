@@ -291,3 +291,11 @@ If you still have that tiny little imposter syndrome gremlin sitting on your sho
 | **Specificity** | Real numbers, real tools, real anecdotes |
 | **Closing** | Genuine question or clear next step |
 | **Stance** | Strong opinion stated directly, invites disagreement |
+
+---
+
+## Published Posts
+
+Adam's own published posts, added by the "Learn LinkedIn Style" workflow from `linkedin-finals/`. These are his real voice, so weight them above the samples above.
+
+*None yet. Drop published posts in `linkedin-finals/` to add them.*

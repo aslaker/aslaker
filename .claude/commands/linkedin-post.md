@@ -9,7 +9,7 @@ Generate a professional LinkedIn post about recent changes to the portfolio site
 
 ## Style Foundation
 
-This skill applies the voice and style from the writing-style skill adapted for LinkedIn's shorter format. Key points:
+This skill applies the voice and style from the writing-style skill adapted for LinkedIn's shorter format. `VOICE.md` holds the rules for how Adam actually writes and wins wherever it disagrees with anything below. Key points:
 
 - **Voice**: Calm, firm, blunt, funny. Strong opinions, weakly held.
 - **Humor**: 1-2 light jokes or asides (scaled down from long-form's 2-5)
@@ -23,11 +23,11 @@ PR_TITLE = $ARGUMENTS
 
 ## Process
 
-1. **Load style guide** - Read `.claude/skills/writing-style/SKILL.md` and `.claude/skills/writing-style/SAMPLES.md` for voice, rules, and concrete examples
+1. **Load voice and style** - Read `.claude/skills/writing-style/VOICE.md` first (it takes priority), then `SKILL.md` and `SAMPLES.md` for structure and concrete examples. Posts under "Published Posts" in `SAMPLES.md` are Adam's own writing, so weight them above the other samples
 2. **Load learned preferences** - If `.claude/skills/writing-style/LEARNED.md` exists, read it and apply high-confidence patterns
 3. **Gather context** - Read the most recent merged PR or current git diff to understand what changed
 4. **Identify the story** - What problem does this solve? What's interesting about the implementation?
-5. **Draft the post** - Write a LinkedIn-appropriate post following the guidelines AND learned preferences
+5. **Draft the post** - Write a LinkedIn-appropriate post following the voice rules, the guidelines AND learned preferences, then run the self-check at the end of `VOICE.md` and fix anything it catches
 6. **Save the draft** - Write to BOTH locations:
    - `linkedin-drafts/YYYY-MM-DD-<slug>.md` (the public draft)
    - `.claude/skills/writing-style/feedback/YYYY-MM-DD-<slug>/draft.md` (for feedback tracking)
@@ -77,11 +77,7 @@ PR_TITLE = $ARGUMENTS
 
 ## Capture Your Final
 
-After you edit and publish, capture your final version to help improve future drafts:
-
-\`\`\`
-/capture-linkedin-final [DRAFT_ID]
-\`\`\`
+After you edit and publish, save the published text as `linkedin-finals/[DRAFT_ID].md` and commit it to main. The "Learn LinkedIn Style" workflow learns from it automatically.
 ```
 
 ## Example Posts
@@ -121,14 +117,8 @@ Check it out at mysite.com!
 
 This command is part of a feedback loop system that learns from your edits over time.
 
-**After publishing**, capture your final version:
-```
-/capture-linkedin-final <draft-id>
-```
+**After publishing**, save the published text as `linkedin-finals/<draft-id>.md` and commit it to main. The "Learn LinkedIn Style" workflow compares it to the draft and updates `LEARNED.md`.
 
-**Periodically**, synthesize what you've learned:
-```
-/synthesize-linkedin-feedback
-```
+You can still do it by hand with `/capture-linkedin-final <draft-id>` and `/synthesize-linkedin-feedback`.
 
 See `.claude/skills/writing-style/README.md` for full documentation on how the feedback loop works.

@@ -76,7 +76,9 @@ To capture your final version after publishing:
 
 ### Step 3: Capture Your Final
 
-After publishing, run:
+The easy way: save the published text as `linkedin-finals/<draft-id>.md` and commit it to `main`. The "Learn LinkedIn Style" workflow (`.github/workflows/linkedin-learn.yml`) runs `/learn-linkedin-finals`, which captures the final, analyzes it and rebuilds `LEARNED.md` in one go. A post with no matching draft is saved under `published/` and added to `SAMPLES.md` as an example of your real voice. See `linkedin-finals/README.md`.
+
+By hand, after publishing, run:
 
 ```
 /capture-linkedin-final 2026-01-18-four-days-shipping
@@ -120,9 +122,11 @@ The draft ID ties together:
 ```
 .claude/skills/writing-style/
 ├── README.md         # This file
+├── VOICE.md          # How Adam actually writes; wins over SKILL.md
 ├── SKILL.md          # Voice and style guidelines
 ├── SAMPLES.md        # Curated example posts with annotations
 ├── LEARNED.md        # Synthesized preferences from your feedback
+├── published/        # Posts you wrote yourself, from linkedin-finals/
 └── feedback/
     ├── 2026-01-18-four-days-shipping/
     │   ├── draft.md      # Claude's original draft
