@@ -1,47 +1,56 @@
 # Voice Rules
 
-How Adam actually writes, translated for LinkedIn posts. These rules come from a profile of his own everyday writing. They describe his natural voice, so they take priority over the general guidance in `SKILL.md` and the examples in `SAMPLES.md` wherever the two disagree.
+How Adam actually writes, translated for LinkedIn posts. These rules come from a profile of his own everyday writing and from his published posts in `published/` (also Samples 1, 3 and 4 in `SAMPLES.md`). They describe his natural voice, so they take priority over the general guidance in `SKILL.md` wherever the two disagree. If a rule here and his published posts ever disagree, follow the posts, with one exception: no dashes, even though an older post has one, because he has said he sees them as an AI tell.
+
+## Openings
+
+- **Lead with the point or an honest admission.** The first line stands alone: the result ("I finally shipped my personal site."), a doubt he had ("I was unsure about using Claude Code at first."), or a claim. No warm-up.
+- **Then the turn.** A short pivot line that changes direction: "But I didn't want...", "Then I realized:", "It doesn't have to be, though."
 
 ## Rhythm
 
-- **Lead with the point.** The first line is the verdict, the result or the claim. No warm-up.
-- **Short sentences.** Aim for about ten words on average. Mix in a few longer ones, but never a run of them.
-- **Short paragraphs.** One to three sentences, with a blank line between them.
-- **Shorter is better.** Stay at the low end of the 150-300 word range unless the story needs more.
+- **Short paragraphs.** Often one sentence, never more than three, with a blank line between them.
+- **Short sentences, mixed with a few longer ones.** Mostly under 15 words. Split anything over 25.
+- **Colon setups to introduce the next part:** "What you'll find:", "But here's what I keep seeing:", "To be clear:".
+- **Length fits the post.** Announcements run 150-300 words. Story, opinion or series posts can run to about 500 when every paragraph earns its place.
 
 ## Sound
 
-- **Write the way he talks.** Contractions always. Openers like "Yeah," "I mean," or "Ok" are fine when they fit.
-- **Confident, never salesy.** Say what was built and why it matters. Skip the hype.
-- **Warmth in short bursts.** One genuine line of thanks or excitement, never a paragraph of it.
-- **Own mistakes in one plain clause, then move on.** "I got this wrong the first time" is enough. No long apology.
-- **Humor stays light.** One aside per post is plenty. A forced joke is worse than none.
+- **Write the way he talks.** Contractions most of the time. Openers like "Yeah," "I mean," or "Ok" are fine when they fit.
+- **Honest about doubt and the messy middle.** Name what he was unsure about or got wrong, plainly, then say what changed.
+- **Confident, never salesy.** Say what was built and why. Give the reason behind a choice ("Workers because then I can manage DNS in code").
+- **Specific.** Real tools, real numbers, real anecdotes ("It fixed it, then flagged two related pieces of code...").
+- **Humor stays light.** A parenthetical aside ("(you're not, I promise)") or a wry line that flips an objection ("They're called other human beings."). One or two per post.
+- **Mild emphasis is fine.** "Hell yeah" and "Hell no" fit his voice. Nothing stronger.
+- **Generous.** Thank people and tools that helped, by name.
 
 ## Structure
 
-- **Several points get a numbered list.** One short line or paragraph per number.
-- **End with one direct question** that invites a real answer, or leave the door open ("Let me know if you've tried this").
+- **Lists for scannable items.** Arrow bullets (→) or hyphens for things to look at, numbers for steps or when answering several points.
+- **One contrast punchline at most per post,** as two short sentences ("That's not deterministic instruction-following. That's agency."). Never more than one, and never the stock "It's not just X, it's Y" framing.
+- **End with one genuine question** that asks readers to share something real ("What's one thing you've been putting off shipping?"), or with a clear next step like "follow along" for a series.
 
 ## Punctuation
 
-- **No em dashes or en dashes. Ever.** Use a comma, a period or parentheses.
+- **No em dashes or en dashes.** Use a comma, a period, a colon or parentheses.
 - **No semicolons.**
-- **At most one exclamation mark per post.** Never stacked.
-- **No emoji by default.** If one appears in a final he published, follow his lead for that kind of post.
+- **At most one or two exclamation marks per post,** never stacked.
+- **Emoji only as a section marker** ("📍 What's coming:"), at most one or two per post. Never inside a sentence.
+- **No hashtag walls.** Three or fewer, or none.
 
 ## Never write
 
-- "leverage", "delve", "circle back", "quietly", "honestly", "game-changer", "unlock"
+- "leverage", "delve", "circle back", "quietly", "game-changer", "unlock"
 - "I hope this finds you well" or any other stock opener
 - "Excited to announce" or "thrilled to share"
-- "Not X, but Y" constructions ("It's not a tool, it's a mindset")
 - "In today's rapidly evolving landscape" or any scene-setting intro
-- A polished, corporate rewrite of something that should read like a quick note
+- A polished, corporate rewrite of something that should read like he's talking to a peer
 
 ## Self-check before saving a draft
 
-1. Does the first line state the point on its own?
+1. Does the first line stand alone and say the point or the admission?
 2. Any dash, semicolon or stacked exclamation mark? Remove it.
 3. Any word from the "Never write" list? Replace it.
-4. Any sentence over 25 words? Split it.
-5. Would he say this out loud to a peer? If not, rewrite it plainly.
+4. More than one "That's not X. That's Y." contrast? Keep the best one.
+5. Any sentence over 25 words? Split it.
+6. Would he say this out loud to a peer? If not, rewrite it plainly.
