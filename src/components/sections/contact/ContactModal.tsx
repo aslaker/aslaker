@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import FocusTrap from 'focus-trap-react'
+import { FocusTrap } from 'focus-trap-react'
 import type { ContactFormData, TopicOption, TopicValue, CalendarConfig } from '../../../types'
 
 type ModalStep = 'form' | 'calendar' | 'success'
@@ -29,7 +29,7 @@ export function ContactModal({
     name: '',
     email: '',
     company: '',
-    topic: defaultTopic || topicOptions[0]?.value || 'strategic-ai-consulting',
+    topic: defaultTopic || topicOptions[0]?.value || 'Strategic AI Consulting',
     message: '',
   })
   const [isVisible, setIsVisible] = useState(false)
@@ -51,7 +51,7 @@ export function ContactModal({
           name: '',
           email: '',
           company: '',
-          topic: defaultTopic || topicOptions[0]?.value || 'strategic-ai-consulting',
+          topic: defaultTopic || topicOptions[0]?.value || 'Strategic AI Consulting',
           message: '',
         })
       }, 300)

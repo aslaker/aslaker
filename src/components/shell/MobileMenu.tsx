@@ -1,6 +1,6 @@
 import { Menu, X } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
-import FocusTrap from "focus-trap-react";
+import { FocusTrap } from "focus-trap-react";
 import type { NavigationItem, SocialLink } from "../../types";
 import { StyleSelector } from "./StyleSelector";
 import { SocialLinks } from "./SocialLinks";

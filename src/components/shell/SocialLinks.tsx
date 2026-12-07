@@ -1,4 +1,5 @@
-import { Code2, Github, Linkedin } from 'lucide-react'
+import { Code2 } from 'lucide-react'
+import { Github, Linkedin } from '../ui/BrandIcons'
 import type { SocialLink } from '../../types'
 
 interface SocialLinksProps {

@@ -25,7 +25,8 @@ export const navigationItems: NavigationItem[] = [
 	{ label: "Projects", href: "#projects" },
 	{ label: "About", href: "#about" },
 	{ label: "Consulting", href: "#consulting" },
-	{ label: "Blog", href: "/blog" },
+	// Blog is hidden until the first post goes up. Re-add when it does:
+	// { label: "Blog", href: "/blog" },
 	{ label: "Contact", href: "#contact" },
 ];
 
@@ -35,7 +36,7 @@ export const navigationItems: NavigationItem[] = [
 
 export const hero: Hero = {
 	name: "Adam Slaker",
-	title: "Principal Agentic Engineer",
+	title: "AI Consultant & Agentic Engineer",
 	tagline: "Building intelligent systems that think, adapt, and ship.",
 	primaryCta: {
 		label: "View Projects",
@@ -173,7 +174,7 @@ export const services: Service[] = [
 		title: "Strategic AI Consulting",
 		description:
 			"One-on-one sessions to help you understand where AI fits in your business. We'll cut through the hype, identify high-impact opportunities, and create a practical roadmap for implementation. Ideal for founders and technical leaders exploring agentic architectures, LLM integration, or AI-powered workflows.",
-		placeholder: "Starting at $X/session",
+		placeholder: "Custom pricing",
 		icon: "brain",
 	},
 	// {
@@ -210,8 +211,8 @@ export const consultingCta: CTA = {
 };
 
 export const localTechLabsCallout: LocalTechLabsCallout = {
-	text: "Interested in AI voice agents for your business?",
-	linkText: "Check out Local Tech Labs",
+	text: "Run a home services business? Local Tech Labs builds fast websites and AI voice agents for home services companies.",
+	linkText: "See what Local Tech Labs builds",
 	href: "https://localtechlabs.io",
 };
 
