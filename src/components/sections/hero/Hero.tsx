@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Hero as HeroType, SocialLink } from '../../../types'
 import { TypingText } from './TypingText'
-import { Github, Linkedin, Mail, Code2 } from 'lucide-react'
+import { Mail, Code2 } from 'lucide-react'
+import { Github, Linkedin } from '../../ui/BrandIcons'
 
 interface HeroProps {
   hero: HeroType

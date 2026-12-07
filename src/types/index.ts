@@ -184,11 +184,13 @@ export interface LocalTechLabsCallout {
 // Contact Types
 // =============================================================================
 
+// These are sent to HubSpot as-is, so they must match the options on the
+// HubSpot form's "topic" field.
 export type TopicValue =
-  | 'strategic-ai-consulting'
-  | 'website-development'
-  | 'fractional-cto'
-  | 'speaking'
+  | 'Strategic AI Consulting'
+  | 'Website Development'
+  | 'Fractional CTO'
+  | 'Speaking'
 
 export interface TopicOption {
   id: string

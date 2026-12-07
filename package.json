@@ -6,7 +6,9 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
+    "check": "astro check",
     "deploy": "npm run build && wrangler deploy",
+    "cf-typegen": "wrangler types",
     "astro": "astro",
     "test": "vitest",
     "test:run": "vitest run",
@@ -16,31 +18,33 @@
     "optimize:e2b:url": "bun .claude/skills/optimize-e2b/scripts/run-audit.ts --verbose --url"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^12.6.12",
-    "@astrojs/mdx": "^4.3.13",
-    "@astrojs/react": "^4.4.2",
-    "@astrojs/rss": "^4.0.14",
-    "@astrojs/sitemap": "^3.6.1",
-    "@tailwindcss/postcss": "^4.1.18",
-    "astro": "^5.16.7",
-    "focus-trap-react": "^11.0.6",
-    "lucide-react": "^0.562.0",
-    "react": "^19.2.3",
-    "react-dom": "^19.2.3",
-    "sharp": "^0.34.3",
-    "tailwindcss": "^4.1.18"
+    "@astrojs/mdx": "^8.1.6",
+    "@astrojs/react": "^7.1.9",
+    "@astrojs/rss": "^4.0.20",
+    "@astrojs/sitemap": "^3.7.7",
+    "@tailwindcss/postcss": "^4.3.5",
+    "astro": "^7.4.14",
+    "focus-trap-react": "^12.0.4",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.1",
-    "@types/archiver": "^6.0.0",
-    "@types/node": "^22.0.0",
-    "@vitejs/plugin-react": "^5.1.2",
-    "archiver": "^7.0.0",
-    "e2b": "^1.0.0",
-    "jsdom": "^27.4.0",
-    "tsx": "^4.21.0",
-    "vitest": "^4.0.16"
+    "@astrojs/check": "^0.9.12",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24.19.4",
+    "@vitejs/plugin-react": "^6.3.1",
+    "e2b": "^2.67.1",
+    "jsdom": "^31.0.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.1"
+  },
+  "engines": {
+    "node": ">=22.23.4"
   }
 }

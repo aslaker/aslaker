@@ -3,10 +3,8 @@
  * Handles domain redirects and serves static assets
  */
 
-interface Env {
-	ASSETS: Fetcher;
-	SITE_URL: string;
-}
+// `Env` comes from worker-configuration.d.ts. Run `npm run cf-typegen`
+// after changing bindings or vars in wrangler.jsonc.
 
 const PRIMARY_DOMAIN = 'adamslaker.dev';
 
