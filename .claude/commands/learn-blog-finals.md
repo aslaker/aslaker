@@ -30,19 +30,20 @@ Compare each published blog post in `blog-finals/` with its first draft in `blog
 
 6. **Synthesize** - Follow `.claude/commands/synthesize-linkedin-feedback.md` to rebuild `LEARNED.md` from every `feedback/*/analysis.md`, LinkedIn and blog together, with the unattended changes from `/learn-linkedin-finals` step 5 and the "Surfaces" rule in that file.
 
-7. **Summarize the change** - Write `learn-summary.md` at the repo root (the workflow puts it in the learning PR's description and doesn't commit it). Compare `LEARNED.md` before and after this run and use this format, in plain words, five bullets at most:
+7. **Summarize the change** - Write `.learn-summary.md` at the repo root (the workflow puts it at the top of the learning PR's description and never commits it). Compare `LEARNED.md` before and after this run, keep it under about 120 words, and use this format, the same as the LinkedIn learning PRs:
 
    ```markdown
    ## What changed in your voice rules
 
-   - **Added:** <new pattern, one line each>
-   - **Now high-confidence:** <pattern that reached 3 occurrences>
-   - **Removed:** <pattern dropped or contradicted>
+   - **New:** <new pattern>
+   - **Stronger:** <pattern seen again, or now high-confidence>
+   - **Dropped:** <pattern removed or contradicted>
+   - **New example:** <a post you wrote yourself, added to SAMPLES.md>
 
-   Learned from: <post title> (<draft words> → <final words> words)
+   Learned from: blog-<slug>, blog-<slug>
    ```
 
-   Leave out any bullet with nothing in it. Add one "Learned from" line per post. If the rules didn't change, write "No change to the rules. Your edits matched what's already there." under the heading instead of bullets.
+   Leave out any bullet with nothing in it. If no rule moved, write "No rule changes yet; this adds <N> draft/final comparisons toward the next one." under the heading instead of bullets.
 
 8. **Leave the finals and drafts in place** - Don't delete or rename anything in `blog-finals/` or `blog-drafts/`. Together they are Adam's record of what was drafted and what he published.
 

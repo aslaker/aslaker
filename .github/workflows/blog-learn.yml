@@ -76,9 +76,9 @@ jobs:
           git commit -q -m "chore: learn from published blog posts"
           git push -q origin "$BRANCH"
 
-          summary=learn-summary.md
+          summary=.learn-summary.md
           if [ ! -s "$summary" ]; then
-            printf '## What changed in your voice rules\n\nSee the changes to LEARNED.md in this PR.\n' > "$summary"
+            { printf '## What changed in your voice rules\n\n```\n'; git diff --stat HEAD~1 HEAD; printf '```\n'; } > "$summary"
           fi
           {
             echo "_Learned $(date -u +%Y-%m-%d)_"
@@ -91,8 +91,8 @@ jobs:
             { cat /tmp/entry.md; echo; echo '---'; echo; cat /tmp/old.md; } > /tmp/body.md
             gh pr edit "$OPEN_PR" --body-file /tmp/body.md
           else
-            { cat /tmp/entry.md; echo; echo '---'; echo; echo 'Merge to apply these voice rules to future drafts. Close it to drop them.'; } > /tmp/body.md
+            { cat /tmp/entry.md; echo; echo '---'; echo; echo 'Merge to apply these rules to future drafts, or close it to drop them. While it stays open, later runs add to it.'; } > /tmp/body.md
             gh pr create --base main --head "$BRANCH" \
-              --title "Voice rules learned from your published blog posts" \
+              --title "Learned from your published blog posts" \
               --body-file /tmp/body.md
           fi
