@@ -18,4 +18,4 @@ Synthesized from your edit history. High-confidence patterns are auto-applied; e
 
 *Last updated: Not yet synthesized*
 *Based on 0 draft/final pairs*
-*Run `/synthesize-linkedin-feedback` after capturing some finals to populate this file.*
+*Rebuilt by the `synthesize-linkedin-feedback` skill after finals are captured.*

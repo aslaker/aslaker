@@ -63,9 +63,18 @@ npm run test:run # Run tests once
 - All site content is defined in `src/data/site-data.ts` as typed constants
 - PortfolioApp imports data and passes to section components as props
 - Contact form submits to HubSpot API (portal/form IDs in PortfolioApp.tsx)
+- Blog ideas live in `digital-garden/`, one Markdown file per idea with a `stage` (seed, growing, ready, published); see its README. The folder isn't part of the site build
 
 **Testing:**
 - Vitest with jsdom environment
 - React Testing Library
 - Test files: `src/**/*.{test,spec}.{ts,tsx}`
 - Setup in `src/test/setup.ts`
+
+**Claude Code skills:**
+- Repo workflows live as skills in `.claude/skills/<name>/SKILL.md` (commands are legacy; don't add `.claude/commands/`). Invoke one as `/<name>`
+- Content: `update-site-data`, `sync-readme`
+- LinkedIn: `linkedin-post`, `linkedin-blog-post`, `capture-linkedin-final`, `learn-linkedin-finals`, `synthesize-linkedin-feedback`, with the shared voice in `writing-style/`
+- Blog: `learn-blog-finals` (draft/final loop for blog posts, sharing `synthesize-linkedin-feedback` and `writing-style/`)
+- Site quality: `accessibility-audit`, `seo-audit`, `implement-specs`, and `optimize`, which runs all three
+- GitHub workflows call skills by their slash name, so renaming a skill means updating `.github/workflows/`

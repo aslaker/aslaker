@@ -29,7 +29,7 @@ echo ""
 echo "✅ Worktree ready at: $WORKTREE_DIR"
 echo "✅ Branch: $BRANCH_NAME (from $ORIGINAL_BRANCH)"
 echo ""
-echo "Launching Claude Code with /optimize command..."
+echo "Launching Claude Code with the /optimize skill..."
 echo ""
 
 # Launch Claude Code with skip permissions and auto-run optimize

@@ -1,0 +1,174 @@
+name: Draft LinkedIn Posts From Blog
+
+# Once a week, and whenever you run it by hand, this reads the blog's RSS feed
+# on adamslaker.dev. For each post published since the last successful weekly
+# run that has no LinkedIn draft yet, it runs /linkedin-blog-post and opens a
+# PR with a short teaser in linkedin-drafts/ that links back to the post. In a
+# week with no new post it drafts nothing; it never redrafts an older post
+# unless you name it with the slug input. Nothing is posted to
+# LinkedIn: you edit the draft, post it yourself, then save the published
+# text in linkedin-finals/ as usual.
+
+on:
+  schedule:
+    # Mondays at 13:00 UTC (7 AM Central in winter, 8 AM in summer).
+    - cron: '0 13 * * 1'
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: 'Draft only this post (its slug), even if it already has a draft. Leave empty to draft every new post.'
+        required: false
+        default: ''
+
+concurrency:
+  group: linkedin-blog-post
+  cancel-in-progress: false
+
+env:
+  SITE: https://adamslaker.dev
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      slugs: ${{ steps.find.outputs.slugs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Find posts published since the last weekly run
+        id: find
+        env:
+          INPUT_SLUG: ${{ inputs.slug }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${INPUT_SLUG:-}" ]; then
+            if ! [[ "$INPUT_SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+              echo "::error::Unexpected slug: $INPUT_SLUG"
+              exit 1
+            fi
+            echo "Drafting $INPUT_SLUG because it was named in the run."
+            echo "slugs=$(jq -nc --arg s "$INPUT_SLUG" '[$s]')" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Only posts published after the last successful weekly run count as
+          # new. Two hours of overlap covers the feed's cache; the draft check
+          # below stops a post in that overlap from being drafted twice. With no
+          # earlier run, look back eight days.
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/linkedin-blog-post.yml/runs?event=schedule&status=success&per_page=1" \
+            --jq '.workflow_runs[0].run_started_at // empty' || true)
+          if [ -n "$last" ]; then
+            cutoff=$(date -u -d "$last - 2 hours" +%Y-%m-%dT%H:%M:%SZ)
+          else
+            cutoff=$(date -u -d "8 days ago" +%Y-%m-%dT%H:%M:%SZ)
+          fi
+
+          curl -fsS "$SITE/rss.xml" -o /tmp/rss.xml
+          slugs=$(node scripts/new-blog-posts.mjs /tmp/rss.xml "$SITE" "$cutoff")
+
+          todo=()
+          for slug in $slugs; do
+            # Already drafted on main, or waiting in an open draft PR.
+            if grep -rqsF "**Blog post:** $SITE/blog/$slug/" linkedin-drafts/; then
+              echo "Already drafted: $slug"
+              continue
+            fi
+            if git ls-remote --exit-code --heads origin "linkedin-blog/$slug" >/dev/null; then
+              echo "Draft PR already open: $slug"
+              continue
+            fi
+            todo+=("$slug")
+          done
+
+          if [ ${#todo[@]} -eq 0 ]; then
+            echo "No new blog post since $cutoff, so there's nothing to draft this week."
+            echo "### No new blog post since $cutoff, so no LinkedIn draft this week." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          json=$(printf '%s\n' "${todo[@]+"${todo[@]}"}" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          echo "Posts to draft: $json"
+          echo "slugs=$json" >> "$GITHUB_OUTPUT"
+
+  draft:
+    needs: find
+    if: needs.find.outputs.slugs != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        slug: ${{ fromJSON(needs.find.outputs.slugs) }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - name: Read the published post
+        env:
+          SLUG: ${{ matrix.slug }}
+        run: |
+          set -euo pipefail
+          mkdir -p .linkedin-source
+          # Prefer the Markdown version of the post; fall back to the page.
+          if curl -fsS "$SITE/blog/$SLUG.md" -o ".linkedin-source/$SLUG.md"; then
+            echo "SOURCE=.linkedin-source/$SLUG.md" >> "$GITHUB_ENV"
+          else
+            curl -fsS "$SITE/blog/$SLUG/" -o ".linkedin-source/$SLUG.html"
+            echo "SOURCE=.linkedin-source/$SLUG.html" >> "$GITHUB_ENV"
+          fi
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.PAT_TOKEN }}
+          prompt: "/linkedin-blog-post ${{ matrix.slug }} ${{ env.SITE }}/blog/${{ matrix.slug }}/ ${{ env.SOURCE }}"
+          claude_args: |
+            --allowedTools "Read,Write,Glob,Grep,Bash(ls:*),Bash(mkdir:*)"
+
+      - name: Open a PR with the draft
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          SLUG: ${{ matrix.slug }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${PAT_TOKEN}@github.com/${{ github.repository }}.git"
+
+          branch="linkedin-blog/$SLUG"
+          git checkout -q -B "$branch"
+          git add linkedin-drafts/ .claude/skills/writing-style/feedback/
+          if git diff --staged --quiet; then
+            echo "No draft was written for $SLUG"
+            exit 0
+          fi
+          draft=$(git diff --staged --name-only -- linkedin-drafts/ | head -1)
+          # The teaser has to send readers to the post: its URL appears in the
+          # header line and again at the end of the teaser.
+          if [ "$(grep -cF "$SITE/blog/$SLUG/" "$draft")" -lt 2 ]; then
+            echo "::error::The draft for $SLUG has no link back to $SITE/blog/$SLUG/"
+            exit 1
+          fi
+          git commit -q -m "chore: add LinkedIn draft for blog post $SLUG"
+          git push -q --force origin "$branch"
+
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" \
+              --title "LinkedIn draft: $SLUG" \
+              --body "A LinkedIn post draft for $SITE/blog/$SLUG/, saved to \`$draft\`.
+
+          Nothing has been posted to LinkedIn. Edit the draft, post it yourself, then save the text you published as \`linkedin-finals/<draft id>.md\` so \"Learn LinkedIn Style\" learns from your edits. Merge or close this PR whenever you like."
+          fi

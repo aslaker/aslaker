@@ -1,6 +1,6 @@
 ---
 name: learn-blog-finals
-description: Learn from published blog posts saved in blog-finals/ and update the learned preferences
+description: Learn from every published blog post saved in blog-finals/ that hasn't been processed yet, comparing each with its first draft in blog-drafts/, then refresh the learned writing preferences. Use when the "Learn Blog Style" workflow runs, when new files land in blog-finals/, or when Adam asks Claude to learn from the blog posts he published. Runs unattended, so it never stops to ask.
 ---
 
 # Learn From Published Blog Posts
@@ -21,14 +21,14 @@ Compare each published blog post in `blog-finals/` with its first draft in `blog
 4. **Finals with a matching draft**:
    - Save the draft's post text, without its front matter, to `feedback/blog-{slug}/draft.md` if it isn't there yet. Never overwrite an existing `draft.md`: it is the untouched first draft.
    - Save the final's post text to `feedback/blog-{slug}/final.md`
-   - Compare them and write `feedback/blog-{slug}/analysis.md` using the format and categories in `.claude/commands/capture-linkedin-final.md`, with a `**Surface:** blog` line under the title. Judge length against a long-form post, not a LinkedIn post.
+   - Compare them and write `feedback/blog-{slug}/analysis.md` using the format in `.claude/skills/capture-linkedin-final/references/analysis-format.md`, with a `**Surface:** blog` line under the title. Judge length against a long-form post, not a LinkedIn post.
 
 5. **Finals with no matching draft** - Posts Adam wrote himself, the best examples of his voice:
    - Save the post text to `.claude/skills/writing-style/published/blog-{slug}.md`
    - Add or refresh an entry for it under "Published Blog Posts" at the end of `.claude/skills/writing-style/SAMPLES.md`: a heading, one line on why it works, and the first few paragraphs in a code block
    - Note any habit it shows that `VOICE.md` doesn't cover as an observation in `LEARNED.md` under "Emerging Patterns", never as an edit to `VOICE.md`
 
-6. **Synthesize** - Follow `.claude/commands/synthesize-linkedin-feedback.md` to rebuild `LEARNED.md` from every `feedback/*/analysis.md`, LinkedIn and blog together, with the unattended changes from `/learn-linkedin-finals` step 5 and the "Surfaces" rule in that file.
+6. **Synthesize** - Follow `.claude/skills/synthesize-linkedin-feedback/SKILL.md` to rebuild `LEARNED.md` from every `feedback/*/analysis.md`, LinkedIn and blog together, with the unattended changes from `/learn-linkedin-finals` step 5 and the "Surfaces" rule in that file.
 
 7. **Summarize the change** - Write `.learn-summary.md` at the repo root (the workflow puts it at the top of the learning PR's description and never commits it). Compare `LEARNED.md` before and after this run, keep it under about 120 words, and use this format, the same as the LinkedIn learning PRs:
 
