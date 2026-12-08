@@ -25,10 +25,24 @@ export const navigationItems: NavigationItem[] = [
 	{ label: "Projects", href: "#projects" },
 	{ label: "About", href: "#about" },
 	{ label: "Consulting", href: "#consulting" },
-	// Blog is hidden until the first post goes up. Re-add when it does:
-	// { label: "Blog", href: "/blog" },
 	{ label: "Contact", href: "#contact" },
 ];
+
+// Shown before Contact once a post is published (see withBlogNav).
+export const blogNavItem: NavigationItem = { label: "Blog", href: "/blog" };
+
+/** Adds the Blog link before Contact when the blog has a published post. */
+export function withBlogNav(
+	items: NavigationItem[],
+	hasPosts: boolean,
+): NavigationItem[] {
+	if (!hasPosts || items.some((item) => item.href === blogNavItem.href)) {
+		return items;
+	}
+	const contactIndex = items.findIndex((item) => item.href === "#contact");
+	const at = contactIndex === -1 ? items.length : contactIndex;
+	return [...items.slice(0, at), blogNavItem, ...items.slice(at)];
+}
 
 // =============================================================================
 // Hero
@@ -38,13 +52,14 @@ export const hero: Hero = {
 	name: "Adam Slaker",
 	title: "AI Consultant & Agentic Engineer",
 	tagline: "Building intelligent systems that think, adapt, and ship.",
+	// Booking a call is the one ask; projects are the secondary path.
 	primaryCta: {
-		label: "View Projects",
-		href: "#projects",
+		label: "Book a Call",
+		href: "#contact",
 	},
 	secondaryCta: {
-		label: "Get in Touch",
-		href: "#contact",
+		label: "View Projects",
+		href: "#projects",
 	},
 };
 
@@ -204,7 +219,7 @@ export const services: Service[] = [
 ];
 
 export const consultingCta: CTA = {
-	text: "Book a Consult",
+	text: "Book a Call",
 	subtext: "30-minute conversation to explore how I can help",
 	href: "#contact",
 	attribution: "via Local Tech Labs",

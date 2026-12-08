@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FontProvider } from '../context/FontContext'
 import { ThemeProvider } from '../context/ThemeContext'
 import { AppShell } from './shell'
@@ -12,6 +12,7 @@ import { MatrixBackground } from './common/MatrixBackground'
 import type { ContactFormData } from '../types'
 import {
   navigationItems,
+  withBlogNav,
   hero,
   socialLinks,
   projects,
@@ -60,23 +61,30 @@ async function submitToHubSpot(data: ContactFormData): Promise<void> {
 
 export function PortfolioApp() {
   const [isContactModalOpen, setIsContactModalOpen] = useState(false)
+  const [hasPosts, setHasPosts] = useState(false)
 
-  const handlePrimaryCtaClick = () => {
+  // The page is prerendered, so ask the Worker whether a post is published.
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/blog-status.json', { signal: controller.signal })
+      .then((res) => (res.ok ? (res.json() as Promise<{ hasPosts?: boolean }>) : null))
+      .then((data) => setHasPosts(Boolean(data?.hasPosts)))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  const handleContactClick = () => {
+    setIsContactModalOpen(true)
+  }
+
+  // Hero: booking a call opens the same booking flow as the other CTAs.
+  const handlePrimaryCtaClick = handleContactClick
+
+  const handleSecondaryCtaClick = () => {
     const element = document.querySelector('#projects')
     if (element) {
       element.scrollIntoView({ behavior: 'smooth' })
     }
-  }
-
-  const handleSecondaryCtaClick = () => {
-    const element = document.querySelector('#contact')
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth' })
-    }
-  }
-
-  const handleContactClick = () => {
-    setIsContactModalOpen(true)
   }
 
   const handleContinueToAbout = () => {
@@ -101,7 +109,7 @@ export function PortfolioApp() {
     <ThemeProvider>
       <FontProvider>
         <MatrixBackground />
-        <AppShell navigationItems={navigationItems} socialLinks={socialLinks}>
+        <AppShell navigationItems={withBlogNav(navigationItems, hasPosts)} socialLinks={socialLinks}>
         <Hero
           hero={hero}
           socialLinks={socialLinks}
