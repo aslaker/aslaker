@@ -15,7 +15,9 @@ if (!fingerprint) {
 	process.exit(1);
 }
 
-const base = ['emdash', 'migrate', '--from-config', '--wrangler-config', 'wrangler.jsonc'];
+// Uses the manifest that `npm run build` writes, so the migrations applied
+// match the build being deployed (EmDash's recommended Cloudflare path).
+const base = ['emdash', 'migrate', '--manifest', '.emdash/migrations.json', '--wrangler-config', 'wrangler.jsonc'];
 
 function emdash(args, capture = false) {
 	return spawnSync('npx', [...base, ...args], {

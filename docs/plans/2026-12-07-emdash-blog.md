@@ -32,7 +32,8 @@ comes from `site-data.ts` (the README sync depends on it).
    the session KV namespace on the Cloudflare account. R2 has to be turned
    on for the account first. The D1 and KV ids are pinned in
    `wrangler.jsonc`, because CI can't write new ids back. Each deploy
-   applies EmDash's database migrations first
+   applies EmDash's database migrations first, from the build's
+   `.emdash/migrations.json` manifest
    (`scripts/emdash-migrate.mjs`), pinned to that database by
    `EMDASH_D1_FINGERPRINT` in the deploy workflow.
 3. **Admin setup, right away.** Open https://adamslaker.dev/_emdash/admin

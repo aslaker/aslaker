@@ -5,6 +5,11 @@ on:
     branches:
       - main
 
+# One deploy at a time, and never cancel one mid-migration.
+concurrency:
+  group: deploy-adamslaker-dev
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
