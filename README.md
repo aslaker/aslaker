@@ -54,9 +54,9 @@ When I'm not crafting code or wrangling LLMs, you'll find me rolling dice at the
 <td width="50%" valign="top">
 
 ### Building Now
-- **[Aperant](https://aperant.com)** - Autonomous AI coding platform with a multi-agent plan, build, test, and ship workflow *(building)*
-- **Spanreedr** - AI-enabled newsletter platform for solo founders building thought leadership *(building)*
-- **[Ephemeris ISS Tracker](https://ephemeris.observer)** - Real-time ISS visualization with predictive pass notifications *(iterating)*
+- **[Ephemeris ISS Tracker](https://ephemeris.observer)** - A real-time visualization of the International Space Station's orbital path with predictive pass notifications. *(iterating)*
+- **[Aperant](https://aperant.com)** - An autonomous AI coding platform that helps teams plan, build, test, and ship software through a multi-agent workflow. *(building)*
+- **Spanreedr** - An AI-enabled newsletter platform that helps solo founders turn their ideas into consistent thought leadership and brand-building content. *(building)*
 
 </td>
 <td width="50%" valign="top">
