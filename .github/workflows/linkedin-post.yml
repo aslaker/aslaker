@@ -14,12 +14,32 @@ jobs:
       id-token: write
 
     steps:
+      # A PR that only adds drafts or published posts (LinkedIn or blog) isn't
+      # news. Without this check, merging a LinkedIn draft PR would draft a
+      # LinkedIn post about that draft.
+      - name: Skip PRs that only add drafts or published posts
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          set -euo pipefail
+          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --jq '.[].filename')
+          other=$(printf '%s\n' "$files" | grep -vE '^(linkedin-drafts|linkedin-finals|blog-drafts|blog-finals)/|^\.claude/skills/writing-style/feedback/' || true)
+          if [ -n "$files" ] && [ -z "$other" ]; then
+            echo "Only drafts or published posts changed, so no LinkedIn post for this PR."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.scope.outputs.skip != 'true'
         with:
           fetch-depth: 0
           token: ${{ secrets.PAT_TOKEN }}
 
       - uses: anthropics/claude-code-action@v1
+        if: steps.scope.outputs.skip != 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.PAT_TOKEN }}
@@ -28,6 +48,7 @@ jobs:
             --allowedTools "Write,Bash(gh:*),Bash(git:*),Bash(mkdir:*)"
 
       - name: Commit LinkedIn draft
+        if: steps.scope.outputs.skip != 'true'
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |

@@ -14,3 +14,7 @@ What happens next:
 - Files here are never deleted, so this folder doubles as your record of what you published.
 
 This repo is public, so only drop posts you've already published.
+
+## Drafts for blog posts
+
+Every Monday, and whenever you run it by hand from the Actions tab, the "Draft LinkedIn Posts From Blog" workflow checks the blog for posts that have no LinkedIn draft yet. For each one it opens a PR that adds a draft to `linkedin-drafts/`. Its final goes here like any other, named after the draft ID in that file.
