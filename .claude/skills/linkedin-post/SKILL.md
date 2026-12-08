@@ -1,6 +1,6 @@
 ---
 name: linkedin-post
-description: Draft a LinkedIn post in Adam's voice about a change to adamslaker.dev, usually a merged pull request, and save it to linkedin-drafts/ for the feedback loop. Use whenever someone asks for a LinkedIn post, a build-in-public update or a social post about work in this repo, even without the word LinkedIn. The "Generate LinkedIn Post" workflow runs it after each merged PR. For a post that shares a published blog post, use linkedin-blog-post instead.
+description: Draft a LinkedIn post in Adam's voice about a change to adamslaker.dev, usually a merged pull request, and save it to linkedin-drafts/ for the feedback loop. Use whenever someone asks for a LinkedIn post, a build-in-public update or a social post about work in this repo, even without the word LinkedIn. Nothing runs it automatically; LinkedIn drafts are only made on their own for new blog posts. For a post that shares a published blog post, use linkedin-blog-post instead.
 argument-hint: "[pr-number] [pr-title]"
 ---
 

@@ -112,8 +112,8 @@ This aggregates patterns across all your edits and updates `LEARNED.md`.
 
 Each step is a Claude Code skill in `.claude/skills/`, invoked as `/<name>` or picked up by Claude when the request fits:
 
-- `linkedin-post`: draft a post about a merged PR
-- `linkedin-blog-post`: draft a short teaser that links to a published blog post
+- `linkedin-post`: draft a post about a merged PR, only when you ask for one
+- `linkedin-blog-post`: draft a short teaser that links to a published blog post (the weekly workflow runs this for each new post)
 - `capture-linkedin-final`: compare one published post with its draft
 - `learn-linkedin-finals`: process everything new in `linkedin-finals/` (what CI runs)
 - `synthesize-linkedin-feedback`: rebuild `LEARNED.md` from every analysis
