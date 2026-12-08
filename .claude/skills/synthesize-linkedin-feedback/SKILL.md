@@ -20,6 +20,13 @@ Fold every `feedback/*/analysis.md` into `.claude/skills/writing-style/LEARNED.m
 6. **Write `LEARNED.md`** in the format in `references/learned-format.md`. Update it rather than starting over: keep existing high-confidence patterns, refresh counts, add patterns that crossed the threshold, and keep every line Adam added or moved by hand.
 7. **Report** in the short shape at the end of `references/learned-format.md`.
 
+## Surfaces
+
+Feedback comes from LinkedIn posts and from blog posts. A blog analysis has a `**Surface:** blog` line, and folders for blog posts start with `blog-`. Anything else is LinkedIn.
+
+- Count a pattern across both surfaces when it's about Adam's voice in general (word choice, tone, openers, punctuation). These apply to every draft.
+- When a pattern only shows up on one surface, or only makes sense there (length, hashtags, headings, closing questions), end its line with "(blog)" or "(LinkedIn)". It's applied only to drafts for that surface.
+
 ## Too little to go on
 
 - **No analyses yet:** change nothing and say so. The loop starts with a draft from `linkedin-post`, which he edits and publishes, then a final saved in `linkedin-finals/` or captured with `capture-linkedin-final`.

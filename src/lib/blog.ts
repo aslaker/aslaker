@@ -105,3 +105,22 @@ export function relatedWritings(writing: Writing, others: Writing[], limit = 3):
 export function tagsInUse(writings: Writing[]): string[] {
   return [...new Set(writings.flatMap((writing) => writing.tags))]
 }
+
+/**
+ * The published post as a Markdown file: a small front matter block, the
+ * title as a heading, then the body. The writing-style loop compares this
+ * with the first draft in `blog-drafts/`.
+ */
+export function postToMarkdown(post: PostEntry, toMarkdown: (blocks: PortableTextBlock[]) => string): string {
+  const writing = toWriting(post)
+  const frontMatter = [
+    '---',
+    `title: ${JSON.stringify(writing.title)}`,
+    `slug: ${JSON.stringify(writing.slug)}`,
+    `publishedAt: ${JSON.stringify(writing.publishedAt)}`,
+    `url: ${JSON.stringify(`https://adamslaker.dev/blog/${writing.slug}`)}`,
+    '---',
+  ].join('\n')
+  const body = toMarkdown(post.data.content ?? []).trim()
+  return `${frontMatter}\n\n# ${writing.title}\n\n${body}\n`
+}
