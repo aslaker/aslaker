@@ -2,9 +2,10 @@ name: Draft LinkedIn Posts From Blog
 
 # Once a week, and whenever you run it by hand, this reads the blog's RSS feed
 # on adamslaker.dev. For each published post that has no LinkedIn draft yet,
-# it runs /linkedin-blog-post and opens a PR with the draft in
-# linkedin-drafts/. Nothing is posted to LinkedIn: you edit the draft, post it
-# yourself, then save the published text in linkedin-finals/ as usual.
+# it runs /linkedin-blog-post and opens a PR with a short teaser in
+# linkedin-drafts/ that links back to the post. Nothing is posted to
+# LinkedIn: you edit the draft, post it yourself, then save the published
+# text in linkedin-finals/ as usual.
 
 on:
   schedule:
@@ -134,6 +135,12 @@ jobs:
             exit 0
           fi
           draft=$(git diff --staged --name-only -- linkedin-drafts/ | head -1)
+          # The teaser has to send readers to the post: its URL appears in the
+          # header line and again at the end of the teaser.
+          if [ "$(grep -cF "$SITE/blog/$SLUG/" "$draft")" -lt 2 ]; then
+            echo "::error::The draft for $SLUG has no link back to $SITE/blog/$SLUG/"
+            exit 1
+          fi
           git commit -q -m "chore: add LinkedIn draft for blog post $SLUG"
           git push -q --force origin "$branch"
 
