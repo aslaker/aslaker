@@ -11,15 +11,37 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
       id-token: write
 
     steps:
+      # A PR that only adds drafts or published posts (LinkedIn or blog) isn't
+      # news. Without this check, merging a LinkedIn draft PR would draft a
+      # LinkedIn post about that draft.
+      - name: Skip PRs that only add drafts, published posts or learned style
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          set -euo pipefail
+          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --jq '.[].filename')
+          other=$(printf '%s\n' "$files" | grep -vE '^(linkedin-drafts|linkedin-finals|blog-drafts|blog-finals)/|^\.claude/skills/writing-style/(feedback/|published/|LEARNED\.md$|SAMPLES\.md$)' || true)
+          if [ -n "$files" ] && [ -z "$other" ]; then
+            echo "Only drafts or published posts changed, so no LinkedIn post for this PR."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.scope.outputs.skip != 'true'
         with:
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.PAT_TOKEN }}
 
       - uses: anthropics/claude-code-action@v1
+        if: steps.scope.outputs.skip != 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.PAT_TOKEN }}
@@ -27,13 +49,34 @@ jobs:
           claude_args: |
             --allowedTools "Write,Bash(gh:*),Bash(git:*),Bash(mkdir:*)"
 
-      - name: Commit LinkedIn draft
+      # main only takes changes through PRs, so the draft gets a PR of its own.
+      - name: Open a PR with the draft
+        if: steps.scope.outputs.skip != 'true'
         env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${PAT_TOKEN}@github.com/${{ github.repository }}.git"
+
+          branch="linkedin-pr/$NUMBER"
+          git checkout -q -B "$branch"
           git add linkedin-drafts/ .claude/skills/writing-style/feedback/
-          git diff --staged --quiet || git commit -m "chore: add LinkedIn draft for PR #${{ github.event.pull_request.number }}"
-          git push
+          if git diff --staged --quiet; then
+            echo "No draft was written for PR #$NUMBER"
+            exit 0
+          fi
+          draft=$(git diff --staged --name-only -- linkedin-drafts/ | head -1)
+          git commit -q -m "chore: add LinkedIn draft for PR #$NUMBER"
+          git push -q --force origin "$branch"
+
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" \
+              --title "LinkedIn draft: PR #$NUMBER" \
+              --body "A LinkedIn post draft about #$NUMBER, saved to \`$draft\`.
+
+          Nothing has been posted to LinkedIn. Edit the draft, post it yourself, then save the text you published as \`linkedin-finals/<draft id>.md\` so \"Learn LinkedIn Style\" learns from your edits. Merge or close this PR whenever you like."
+          fi

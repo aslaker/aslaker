@@ -34,3 +34,6 @@ pnpm-debug.log*
 uploads/
 data.db
 data.db-*
+
+# Summary the learning skills write for their PR body
+.learn-summary.md
