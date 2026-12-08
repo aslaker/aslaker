@@ -7,7 +7,8 @@ name: Capture Blog Finals
 
 on:
   schedule:
-    - cron: '0 13 * * *'
+    # Mondays at 13:00 UTC (7 AM Central in winter, 8 AM in summer).
+    - cron: '0 13 * * 1'
   workflow_dispatch:
 
 concurrency:

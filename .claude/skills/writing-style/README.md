@@ -95,7 +95,7 @@ Blog posts on adamslaker.dev use the same loop, with the final read straight fro
 
 1. **Draft:** the first draft is saved untouched to `blog-drafts/<slug>.md` (see `blog-drafts/README.md`).
 2. **Publish:** you edit and publish the post in EmDash.
-3. **Capture:** "Capture Blog Finals" (`.github/workflows/blog-capture.yml`) runs daily, reads the published post from `/blog/<slug>.md` and opens a PR that saves it to `blog-finals/<slug>.md`.
+3. **Capture:** "Capture Blog Finals" (`.github/workflows/blog-capture.yml`) runs every Monday morning (or by hand from the Actions tab), reads the published post from `/blog/<slug>.md` and opens a PR that saves it to `blog-finals/<slug>.md`.
 4. **Learn:** merging that PR runs "Learn Blog Style" (`/learn-blog-finals`), which writes `feedback/blog-<slug>/` and rebuilds `LEARNED.md` from LinkedIn and blog feedback together. Patterns that only hold for one surface are tagged "(blog)" or "(LinkedIn)".
 
 ### Step 4: Synthesize Learning (Periodic)
