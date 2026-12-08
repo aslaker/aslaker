@@ -1,11 +1,11 @@
 # Published LinkedIn posts
 
-Drop a post here after you publish it, and the "Learn LinkedIn Style" workflow learns from it on the next push to `main`.
+Drop a post here after you publish it, and the "Learn LinkedIn Style" workflow learns from it once the PR that adds it is merged.
 
 1. Paste the post text exactly as you published it into a new file.
 2. Name it after its draft, if it had one. A post made from `linkedin-drafts/2026-01-18-four-days-shipping.md` goes in `linkedin-finals/2026-01-18-four-days-shipping.md`.
 3. For a post you wrote from scratch, use the date and a short slug, like `2026-12-07-site-refresh.md`. It becomes a voice example in `SAMPLES.md`.
-4. Commit it to `main` (the GitHub web editor works fine).
+4. Open a PR to `main` with it (in the GitHub web editor, pick "Create a new branch and start a pull request") and merge it. `main` only takes changes through PRs.
 
 What happens next:
 

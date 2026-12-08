@@ -53,7 +53,7 @@ Emphasize the "why" behind technical decisions, real challenges and how they wer
 
 ## Capture Your Final
 
-After you edit and publish, save the published text as `linkedin-finals/[DRAFT_ID].md` and commit it to main. The "Learn LinkedIn Style" workflow learns from it automatically.
+After you edit and publish, save the published text as `linkedin-finals/[DRAFT_ID].md` and merge it to main in a PR. The "Learn LinkedIn Style" workflow learns from it automatically.
 ```
 
 ## The feedback loop

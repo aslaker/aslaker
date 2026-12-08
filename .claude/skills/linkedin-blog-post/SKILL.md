@@ -69,5 +69,5 @@ Don't end with a question here: the link is the call to action.
 
 ## Capture Your Final
 
-After you edit and publish, save the published text as `linkedin-finals/[DRAFT_ID].md` and commit it to main. The "Learn LinkedIn Style" workflow learns from it automatically.
+After you edit and publish, save the published text as `linkedin-finals/[DRAFT_ID].md` and merge it to main in a PR. The "Learn LinkedIn Style" workflow learns from it automatically.
 ```
