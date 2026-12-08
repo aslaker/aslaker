@@ -7,8 +7,9 @@ name: Capture Blog Finals
 
 on:
   schedule:
-    # Mondays at 13:00 UTC (7 AM Central in winter, 8 AM in summer).
-    - cron: '0 13 * * 1'
+    # Mondays at 12:00 UTC (6 AM Central in winter, 7 AM in summer), an hour
+    # before the LinkedIn draft check so new posts are captured first.
+    - cron: '0 12 * * 1'
   workflow_dispatch:
 
 concurrency:
