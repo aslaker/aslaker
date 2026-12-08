@@ -99,6 +99,16 @@ After capturing a few finals, run:
 
 This aggregates patterns across all your edits and updates `LEARNED.md`.
 
+## The Skills Involved
+
+Each step is a Claude Code skill in `.claude/skills/`, invoked as `/<name>` or picked up by Claude when the request fits:
+
+- `linkedin-post`: draft a post about a merged PR
+- `linkedin-blog-post`: draft a short teaser that links to a published blog post
+- `capture-linkedin-final`: compare one published post with its draft
+- `learn-linkedin-finals`: process everything new in `linkedin-finals/` (what CI runs)
+- `synthesize-linkedin-feedback`: rebuild `LEARNED.md` from every analysis
+
 ## Understanding the Draft ID
 
 The **draft ID** is an internal identifier (not a LinkedIn URL). It follows the format:

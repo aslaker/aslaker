@@ -68,3 +68,10 @@ npm run test:run # Run tests once
 - React Testing Library
 - Test files: `src/**/*.{test,spec}.{ts,tsx}`
 - Setup in `src/test/setup.ts`
+
+**Claude Code skills:**
+- Repo workflows live as skills in `.claude/skills/<name>/SKILL.md` (commands are legacy; don't add `.claude/commands/`). Invoke one as `/<name>`
+- Content: `update-site-data`, `sync-readme`
+- LinkedIn: `linkedin-post`, `linkedin-blog-post`, `capture-linkedin-final`, `learn-linkedin-finals`, `synthesize-linkedin-feedback`, with the shared voice in `writing-style/`
+- Site quality: `accessibility-audit`, `seo-audit`, `implement-specs`, and `optimize`, which runs all three
+- GitHub workflows call skills by their slash name, so renaming a skill means updating `.github/workflows/`

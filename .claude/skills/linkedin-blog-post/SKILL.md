@@ -1,6 +1,7 @@
 ---
 name: linkedin-blog-post
-description: Draft a short LinkedIn teaser that links to a blog post published on adamslaker.dev
+description: Draft a short LinkedIn teaser (60-120 words) that sends readers to a blog post Adam published on adamslaker.dev, ending with a link to the post. Use whenever someone wants a LinkedIn or social post about one of his blog posts, even if they just say "promote my new post". The weekly "Draft LinkedIn Posts From Blog" workflow runs it for each new post. For a post about a code change, use linkedin-post instead.
+argument-hint: "[slug] [post-url] [source-file]"
 ---
 
 # LinkedIn Post From a Blog Post
