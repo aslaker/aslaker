@@ -62,6 +62,7 @@ npm run test:run # Run tests once
 - All site content is defined in `src/data/site-data.ts` as typed constants
 - PortfolioApp imports data and passes to section components as props
 - Contact form submits to HubSpot API (portal/form IDs in PortfolioApp.tsx)
+- Blog ideas live in `digital-garden/`, one Markdown file per idea with a `stage` (seed, growing, ready, published); see its README. The folder isn't part of the site build
 
 **Testing:**
 - Vitest with jsdom environment
