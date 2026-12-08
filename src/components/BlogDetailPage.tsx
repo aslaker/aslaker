@@ -7,9 +7,11 @@ interface BlogDetailPageProps {
   relatedWritings: Writing[]
   /** Post body, rendered from Portable Text by the Astro page */
   children?: ReactNode
+  /** Hero image, rendered by EmDash's Image component in the Astro page's `hero` slot */
+  hero?: ReactNode
 }
 
-export function BlogDetailPage({ writing, relatedWritings, children }: BlogDetailPageProps) {
+export function BlogDetailPage({ writing, relatedWritings, children, hero }: BlogDetailPageProps) {
   const handleTagClick = useCallback((tag: string) => {
     // Navigate to blog list with tag filter
     // Using URL params would require more setup, so we'll just go to blog list
@@ -31,6 +33,7 @@ export function BlogDetailPage({ writing, relatedWritings, children }: BlogDetai
       onTagClick={handleTagClick}
       onRelatedPostClick={handleRelatedPostClick}
       onBack={handleBack}
+      hero={hero}
     >
       {children}
     </BlogDetail>

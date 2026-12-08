@@ -34,7 +34,7 @@ export function BlogPostCard({ writing, onTagClick, onClick }: BlogPostCardProps
             <div className="absolute inset-0 bg-gradient-to-t from-zinc-900 via-transparent to-transparent sm:bg-gradient-to-r" />
             <img
               src={writing.thumbnailImage}
-              alt={`Thumbnail for ${writing.title}`}
+              alt=""
               loading="lazy"
               decoding="async"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"

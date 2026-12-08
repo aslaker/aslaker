@@ -1,8 +1,10 @@
 ---
 import '../../styles/global.css'
+import { getImage } from 'astro:assets'
 import { getEmDashCollection } from 'emdash'
 import { BlogListPage } from '../../components/BlogListPage'
 import { tagsInUse, toWriting } from '../../lib/blog'
+import { withThumbnails } from '../../lib/blog-images'
 
 const title = 'Blog | Adam Slaker'
 const description = 'Technical writing on AI/agentic engineering, cloud infrastructure, and building things that work.'
@@ -14,7 +16,7 @@ const { entries, error, cacheHint } = await getEmDashCollection('posts', {
 if (error) throw error
 if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
 
-const writings = entries.map(toWriting)
+const writings = await withThumbnails(getImage, entries.map(toWriting), Astro.url.origin)
 const tags = tagsInUse(writings)
 ---
 

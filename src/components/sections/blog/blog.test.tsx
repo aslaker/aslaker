@@ -688,3 +688,41 @@ describe('Accessibility', () => {
     expect(onPostClick).toHaveBeenCalled()
   })
 })
+
+describe('Hero image', () => {
+  const noop = () => {}
+
+  it('shows the header image at the hero shape with its own alt text', () => {
+    const writing = { ...mockWritings[0], imageAlt: 'A robot arm sorting cards' }
+    render(<BlogDetail writing={writing} relatedWritings={[]} onBack={noop} />)
+    const hero = screen.getByTestId('post-hero')
+    expect(hero.className).toContain('aspect-[1200/630]')
+    const img = screen.getByAltText('A robot arm sorting cards')
+    expect(img).toHaveAttribute('src', '/images/blog/header.jpg')
+    expect(img).toHaveAttribute('fetchpriority', 'high')
+  })
+
+  it('treats an image with no alt text as decorative', () => {
+    render(<BlogDetail writing={mockWritings[0]} relatedWritings={[]} onBack={noop} />)
+    const img = screen.getByTestId('post-hero').querySelector('img')
+    expect(img).toHaveAttribute('alt', '')
+  })
+
+  it('uses a pre-rendered hero when one is passed', () => {
+    render(
+      <BlogDetail
+        writing={mockWritings[0]}
+        relatedWritings={[]}
+        onBack={noop}
+        hero={<img src="/_image?w=1200" alt="Rendered hero" />}
+      />,
+    )
+    expect(screen.getByAltText('Rendered hero')).toBeInTheDocument()
+    expect(screen.getByTestId('post-hero').querySelectorAll('img')).toHaveLength(1)
+  })
+
+  it('leaves the hero out when the post has no image', () => {
+    render(<BlogDetail writing={mockWritings[3]} relatedWritings={[]} onBack={noop} />)
+    expect(screen.queryByTestId('post-hero')).not.toBeInTheDocument()
+  })
+})

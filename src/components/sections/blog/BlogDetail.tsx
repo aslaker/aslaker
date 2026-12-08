@@ -206,6 +206,7 @@ export function BlogDetail({
   onRelatedPostClick,
   onBack,
   children,
+  hero,
 }: BlogDetailProps) {
   const formattedDate = new Date(writing.publishedAt).toLocaleDateString('en-US', {
     month: 'long',
@@ -217,19 +218,28 @@ export function BlogDetail({
 
   return (
     <div className="min-h-screen bg-zinc-950">
-      {/* Header Image */}
-      {writing.headerImage && (
-        <div className="relative h-64 w-full overflow-hidden sm:h-80 md:h-96">
-          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/50 to-transparent" />
-          <img
-            src={writing.headerImage}
-            alt={`Header image for ${writing.title}`}
-            loading="eager"
-            decoding="async"
-            className="h-full w-full object-cover"
-          />
-          {/* Scanline overlay */}
-          <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(transparent_50%,rgba(0,0,0,0.1)_50%)] bg-[length:100%_4px] opacity-20" />
+      {/* Hero image: the whole image at 1.91:1 (1200x630), the same shape as share cards */}
+      {(hero || writing.headerImage) && (
+        <div className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8">
+          <div
+            data-testid="post-hero"
+            className="relative aspect-[1200/630] w-full overflow-hidden rounded-xl border border-zinc-800/60 bg-zinc-900 [&_img]:absolute [&_img]:inset-0 [&_img]:h-full [&_img]:w-full [&_img]:max-w-none [&_img]:object-cover"
+          >
+            {hero ?? (
+              <img
+                src={writing.headerImage ?? undefined}
+                alt={writing.imageAlt ?? ''}
+                width={1200}
+                height={630}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+              />
+            )}
+            {/* Soft fade into the page and scanline overlay */}
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-zinc-950/40 via-transparent to-transparent" />
+            <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(transparent_50%,rgba(0,0,0,0.1)_50%)] bg-[length:100%_4px] opacity-20" />
+          </div>
         </div>
       )}
 
@@ -254,7 +264,7 @@ export function BlogDetail({
         </button>
 
         {/* Article Header */}
-        <header className={writing.headerImage ? '' : 'mt-4'}>
+        <header className={hero || writing.headerImage ? '' : 'mt-4'}>
           {/* Meta line */}
           <div className="mb-4 flex flex-wrap items-center gap-3 font-mono text-sm text-zinc-500">
             <time dateTime={writing.publishedAt} className="flex items-center gap-1.5">

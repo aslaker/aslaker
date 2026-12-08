@@ -52,7 +52,16 @@ describe('blog helpers', () => {
       readTime: 1,
       tags: ['Claude', 'TypeScript'],
       headerImage: null,
+      imageAlt: '',
     })
+  })
+
+  it('carries the image alt text from EmDash', () => {
+    const writing = toWriting(
+      post({ featured_image: { id: 'img1', alt: 'Terminal on a desk', meta: { storageKey: 'a.jpg' } } }),
+    )
+    expect(writing.headerImage).toBe('/_emdash/api/media/file/a.jpg')
+    expect(writing.imageAlt).toBe('Terminal on a desk')
   })
 
   it('falls back to the entry id and created date', () => {
