@@ -1,0 +1,27 @@
+<!-- Source for public/og-image.png (1200x630). Re-render: node -e "require('sharp')('scripts/og-image.svg').flatten({background:'#09090b'}).png({palette:true}).toFile('public/og-image.png')" -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <radialGradient id="glow" cx="30%" cy="45%" r="70%">
+      <stop offset="0" stop-color="#a3e635" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#a3e635" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#09090b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="2" fill="#a3e635" fill-opacity="0.025"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="#09090b"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <rect width="1200" height="630" fill="url(#scan)"/>
+  <rect x="40" y="40" width="1120" height="550" rx="10" fill="none" stroke="#27272a" stroke-width="2"/>
+  <circle cx="76" cy="76" r="7" fill="#3f3f46"/>
+  <circle cx="100" cy="76" r="7" fill="#3f3f46"/>
+  <circle cx="124" cy="76" r="7" fill="#3f3f46"/>
+  <text x="1124" y="83" text-anchor="end" font-family="DejaVu Sans Mono" font-size="20" fill="#71717a">adam@portfolio:~</text>
+  <line x1="40" y1="112" x2="1160" y2="112" stroke="#27272a" stroke-width="2"/>
+  <text x="96" y="196" font-family="DejaVu Sans Mono" font-size="26" fill="#65a30d"><tspan fill="#10b981">&gt;</tspan> initializing portfolio...</text>
+  <text x="92" y="318" font-family="Inter" font-weight="700" font-size="104" fill="#f4f4f5" letter-spacing="-2">Adam Slaker</text>
+  <text x="96" y="388" font-family="DejaVu Sans Mono" font-size="38" fill="#a3e635">AI Consultant &amp; Agentic Engineer</text>
+  <text x="96" y="452" font-family="Inter" font-size="30" fill="#a1a1aa">Building intelligent systems that think, adapt, and ship.</text>
+  <text x="96" y="540" font-family="DejaVu Sans Mono" font-size="28" fill="#e4e4e7"><tspan fill="#a3e635">&gt;</tspan> adamslaker.dev<tspan fill="#a3e635"> _</tspan></text>
+</svg>

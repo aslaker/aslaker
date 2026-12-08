@@ -149,9 +149,8 @@ export function ContactSection({ onContactClick }: ContactSectionProps) {
 							</div>
 
 							<p className="mb-6 text-zinc-300">
-								Click below to open the contact form. Share your project
-								details, and we&apos;ll schedule a time to chat about how I can
-								help.
+								Tell me a little about what you&apos;re working on, then pick a
+								time for a 30-minute call.
 							</p>
 
 							<button
@@ -176,7 +175,7 @@ export function ContactSection({ onContactClick }: ContactSectionProps) {
 									<span style={{ color: "var(--theme-primary-darker)" }} aria-hidden="true">
 										&gt;
 									</span>
-									Get in Touch
+									Book a Call
 								</span>
 							</button>
 						</div>

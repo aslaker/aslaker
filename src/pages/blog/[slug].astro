@@ -25,9 +25,8 @@ const related = relatedWritings(writing, recent.map(toWriting))
 const title = `${writing.title} | Adam Slaker`
 const description = writing.excerpt
 const url = `https://adamslaker.dev/blog/${writing.slug}`
-const ogImage = writing.headerImage
-	? new URL(writing.headerImage, 'https://adamslaker.dev').href
-	: null
+// A post's header image, or the site's share image when it has none.
+const ogImage = new URL(writing.headerImage || '/og-image.png', 'https://adamslaker.dev').href
 ---
 
 <!doctype html>
@@ -44,13 +43,13 @@ const ogImage = writing.headerImage
 		<meta property="og:description" content={description} />
 		<meta property="og:type" content="article" />
 		<meta property="og:url" content={url} />
-		{ogImage && <meta property="og:image" content={ogImage} />}
+		<meta property="og:image" content={ogImage} />
 
 		<!-- Twitter -->
 		<meta name="twitter:card" content="summary_large_image" />
 		<meta name="twitter:title" content={title} />
 		<meta name="twitter:description" content={description} />
-		{ogImage && <meta name="twitter:image" content={ogImage} />}
+		<meta name="twitter:image" content={ogImage} />
 
 		<!-- Article metadata -->
 		<meta property="article:published_time" content={writing.publishedAt} />
