@@ -23,7 +23,11 @@ export default defineConfig({
 		sitemap(),
 		emdash({
 			// Binding names must match wrangler.jsonc.
-			database: d1({ binding: 'DB' }),
+			// session + coalesce match EmDash's Cloudflare templates: reads a
+			// request issues together share one D1 round trip. Don't add the
+			// global_fetch_strictly_public compatibility flag with sessions on;
+			// it stops D1 session queries from completing.
+			database: d1({ binding: 'DB', session: 'auto', coalesce: true }),
 			storage: r2({ binding: 'MEDIA' }),
 		}),
 	],
