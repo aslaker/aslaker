@@ -4,7 +4,7 @@ Reference these posts when drafting content. Study the voice, structure, and wha
 
 ---
 
-## Sample 1: Product Launch (Personal Site)
+## Sample 1: Product Launch (Personal Site) · published
 
 **Type:** Announcement with personality
 **Why it works:** Hooks with the struggle ("after years of..."), shows personality through design choices, lists concrete things, ends with engagement question.
@@ -166,7 +166,7 @@ Next up: Subagent configuration and evaluation flow. You'll see how the main age
 
 ---
 
-## Sample 3: Personal Journey + Series Announcement
+## Sample 3: Personal Journey + Series Announcement · published
 
 **Type:** Reflection with value proposition
 **Why it works:** Vulnerable opening about doubt, specific turning point, calls out common mistakes, announces series with clear promise.
@@ -231,7 +231,7 @@ If you're curious about what Claude Code can actually do, or you're already usin
 
 ---
 
-## Sample 4: Vulnerable Personal Post
+## Sample 4: Vulnerable Personal Post · published
 
 **Type:** Personal reflection
 **Why it works:** Authentic about anxiety and imposter syndrome, acknowledges both sides of an issue, makes a public commitment, invites community.
@@ -291,3 +291,17 @@ If you still have that tiny little imposter syndrome gremlin sitting on your sho
 | **Specificity** | Real numbers, real tools, real anecdotes |
 | **Closing** | Genuine question or clear next step |
 | **Stance** | Strong opinion stated directly, invites disagreement |
+
+---
+
+## Published Posts
+
+Adam's own published posts, added by the "Learn LinkedIn Style" workflow from `linkedin-finals/`. These are his real voice, so weight them above the samples above.
+
+Samples 1, 3 and 4 above are confirmed as Adam's published posts (Dec 2026). Their exact published text is in `published/`:
+
+- Sample 1: `published/site-launch.md`
+- Sample 3: `published/claude-code-series-intro.md`
+- Sample 4: `published/starting-to-post.md`
+
+New posts dropped in `linkedin-finals/` are added below this line.

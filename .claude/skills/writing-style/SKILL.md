@@ -7,7 +7,7 @@ description: Apply Adam's voice and style when drafting articles, posts, or docu
 
 Apply this style guide when drafting any content: articles, LinkedIn posts, documentation, or technical writing.
 
-**Before drafting, read `SAMPLES.md` for concrete examples of this voice in action.**
+**Before drafting, read `VOICE.md` for how Adam actually writes, then `SAMPLES.md` for concrete examples of this voice in action. Where `VOICE.md` disagrees with this file, `VOICE.md` wins.**
 
 ## Voice
 
