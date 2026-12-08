@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import type { PortableTextBlock } from 'emdash'
+import { extractText, imageUrl, readingTime, relatedWritings, tagsInUse, toWriting, type PostEntry } from './blog'
+
+const block = (text: string): PortableTextBlock =>
+  ({ _type: 'block', _key: text, style: 'normal', markDefs: [], children: [{ _type: 'span', _key: 's', text, marks: [] }] }) as unknown as PortableTextBlock
+
+function post(overrides: Partial<PostEntry['data']> = {}): PostEntry {
+  return {
+    id: 'hello-world',
+    data: {
+      id: '01ABC',
+      slug: 'hello-world',
+      title: 'Hello world',
+      excerpt: 'First post',
+      content: [block('one two three')],
+      publishedAt: new Date('2026-12-01T12:00:00Z'),
+      createdAt: new Date('2026-11-30T12:00:00Z'),
+      terms: { tag: [{ label: 'Claude' }, { label: 'TypeScript' }] },
+      ...overrides,
+    },
+  }
+}
+
+describe('blog helpers', () => {
+  it('extracts text from text blocks only', () => {
+    const code = { _type: 'code', _key: 'c', code: 'ignored' } as unknown as PortableTextBlock
+    expect(extractText([block('hello'), code, block('world')])).toBe('hello world')
+    expect(extractText(undefined)).toBe('')
+  })
+
+  it('rounds reading time up with a one minute floor', () => {
+    expect(readingTime([block('short')])).toBe(1)
+    expect(readingTime([block(Array(450).fill('word').join(' '))])).toBe(3)
+  })
+
+  it('builds image URLs for external and library images', () => {
+    expect(imageUrl({ src: 'https://example.com/a.jpg' })).toBe('https://example.com/a.jpg')
+    expect(imageUrl({ id: 'img1', meta: { storageKey: 'uploads/a.jpg' } })).toBe('/_emdash/api/media/file/uploads/a.jpg')
+    expect(imageUrl({ id: 'img1' })).toBe('/_emdash/api/media/file/img1')
+    expect(imageUrl(undefined)).toBeNull()
+  })
+
+  it('maps a post entry to a Writing', () => {
+    const writing = toWriting(post())
+    expect(writing).toMatchObject({
+      id: '01ABC',
+      slug: 'hello-world',
+      title: 'Hello world',
+      excerpt: 'First post',
+      publishedAt: '2026-12-01T12:00:00.000Z',
+      readTime: 1,
+      tags: ['Claude', 'TypeScript'],
+      headerImage: null,
+    })
+  })
+
+  it('falls back to the entry id and created date', () => {
+    const writing = toWriting(post({ slug: null, publishedAt: null, terms: undefined }))
+    expect(writing.slug).toBe('hello-world')
+    expect(writing.publishedAt).toBe('2026-11-30T12:00:00.000Z')
+    expect(writing.tags).toEqual([])
+  })
+
+  it('ranks related posts by shared tags', () => {
+    const base = toWriting(post())
+    const one = { ...base, id: '2', tags: ['Claude'] }
+    const two = { ...base, id: '3', tags: ['Claude', 'TypeScript'] }
+    const none = { ...base, id: '4', tags: ['Zod'] }
+    expect(relatedWritings(base, [base, one, two, none]).map((w) => w.id)).toEqual(['3', '2'])
+    expect(tagsInUse([one, two, none])).toEqual(['Claude', 'TypeScript', 'Zod'])
+  })
+})

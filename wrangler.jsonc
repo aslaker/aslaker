@@ -2,20 +2,56 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "adamslaker-dev",
 	"compatibility_date": "2026-12-07",
-	"main": "src/worker.ts",
+	"compatibility_flags": ["nodejs_compat"],
+	"main": "./src/worker.ts",
 
-	// Static assets configuration
-	"assets": {
-		"directory": "dist",
-		"binding": "ASSETS",
-		"html_handling": "auto-trailing-slash",
-		"not_found_handling": "single-page-application"
-	},
 	"observability": {
 		"logs": {
 			"enabled": true,
 			"invocation_logs": true
 		}
+	},
+
+	// EmDash content database. Pinned by id so every CI deploy reuses it
+	// (CI can't write ids back to this file).
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "adamslaker-dev",
+			"database_id": "5f1efff1-7fd8-432c-b6dc-065d6c28a75b"
+		}
+	],
+
+	// Session store for EmDash admin sign-in. The Cloudflare adapter adds this
+	// binding by default; pinning the id stops each deploy from trying to
+	// create "adamslaker-dev-session" again.
+	"kv_namespaces": [
+		{
+			"binding": "SESSION",
+			"id": "b7d6a8de46a5449dad5961789be55f65"
+		}
+	],
+
+	// EmDash media library (blog images). Wrangler creates the bucket on the
+	// first deploy if it does not exist yet.
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "adamslaker-dev-media"
+		}
+	],
+
+	// Co-editing rooms, one Durable Object per entry being edited.
+	"durable_objects": {
+		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }]
+	},
+	"exports": {
+		"EmDashRoom": { "type": "durable-object", "storage": "sqlite" }
+	},
+
+	// EmDash maintenance cron. It also publishes scheduled posts, so keep it.
+	"triggers": {
+		"crons": ["* * * * *"]
 	},
 
 	// Route both domains to this worker (custom_domain creates DNS records automatically)
@@ -40,6 +76,8 @@
 
 	// Environment variables
 	"vars": {
+		// EmDash also reads this as its public URL, which passkeys are bound
+		// to. Override it in .dev.vars for local dev (see .dev.vars.example).
 		"SITE_URL": "https://adamslaker.dev"
 	}
 }

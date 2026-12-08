@@ -176,3 +176,69 @@
 		--theme-secondary: #00ffaa;
 	}
 }
+
+/*
+ * Blog post body rendered from EmDash Portable Text (plain HTML elements).
+ * Matches the look of the markdown renderer in BlogDetail.tsx.
+ */
+.post-body {
+	@apply text-zinc-300;
+}
+.post-body p {
+	@apply mb-4 leading-relaxed;
+}
+.post-body h2 {
+	@apply mb-4 mt-10 text-2xl font-bold text-zinc-100;
+	font-family: 'Space Grotesk', sans-serif;
+}
+.post-body h2::before {
+	content: '## ';
+	@apply text-lime-500/50;
+}
+.post-body h3 {
+	@apply mb-3 mt-8 text-xl font-semibold text-zinc-200;
+	font-family: 'Space Grotesk', sans-serif;
+}
+.post-body h4 {
+	@apply mb-2 mt-6 text-lg font-semibold text-zinc-200;
+}
+.post-body a {
+	@apply text-lime-400 underline decoration-lime-500/40 underline-offset-2 transition-colors hover:text-lime-300;
+}
+.post-body strong {
+	@apply font-semibold text-zinc-100;
+}
+.post-body ul,
+.post-body ol {
+	@apply mb-4 pl-6;
+}
+.post-body ul {
+	@apply list-disc marker:text-lime-500/50;
+}
+.post-body ol {
+	@apply list-decimal marker:font-mono marker:text-sm marker:text-lime-500/70;
+}
+.post-body li {
+	@apply mb-2;
+}
+.post-body blockquote {
+	@apply my-6 border-l-2 border-lime-500/50 pl-4 italic text-zinc-400;
+}
+.post-body code {
+	@apply rounded bg-zinc-800/70 px-1.5 py-0.5 font-mono text-sm text-lime-300;
+}
+.post-body pre {
+	@apply my-6 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-900/80 p-4;
+}
+.post-body pre code {
+	@apply bg-transparent p-0 text-zinc-300;
+}
+.post-body img {
+	@apply my-6 rounded-lg;
+}
+.post-body figure figcaption {
+	@apply mt-2 text-center font-mono text-xs text-zinc-500;
+}
+.post-body hr {
+	@apply my-10 border-zinc-800;
+}

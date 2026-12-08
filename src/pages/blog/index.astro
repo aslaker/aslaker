@@ -1,9 +1,21 @@
 ---
 import '../../styles/global.css'
+import { getEmDashCollection } from 'emdash'
 import { BlogListPage } from '../../components/BlogListPage'
+import { tagsInUse, toWriting } from '../../lib/blog'
 
 const title = 'Blog | Adam Slaker'
 const description = 'Technical writing on AI/agentic engineering, cloud infrastructure, and building things that work.'
+
+// Published posts from EmDash, newest first. Drafts never show here.
+const { entries, error, cacheHint } = await getEmDashCollection('posts', {
+	orderBy: { published_at: 'desc' },
+})
+if (error) throw error
+if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
+
+const writings = entries.map(toWriting)
+const tags = tagsInUse(writings)
 ---
 
 <!doctype html>
@@ -29,8 +41,9 @@ const description = 'Technical writing on AI/agentic engineering, cloud infrastr
 
 		<!-- Favicon -->
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="alternate" type="application/rss+xml" title="Adam Slaker" href="/rss.xml" />
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
-		<BlogListPage client:load />
+		<BlogListPage writings={writings} tags={tags} client:load />
 	</body>
 </html>
