@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PortableTextBlock } from 'emdash'
-import { extractText, imageUrl, readingTime, relatedWritings, tagsInUse, toWriting, type PostEntry } from './blog'
+import { portableTextToMarkdown } from 'emdash/client'
+import { extractText, imageUrl, postToMarkdown, readingTime, relatedWritings, tagsInUse, toWriting, type PostEntry } from './blog'
 
 const block = (text: string): PortableTextBlock =>
   ({ _type: 'block', _key: text, style: 'normal', markDefs: [], children: [{ _type: 'span', _key: 's', text, marks: [] }] }) as unknown as PortableTextBlock
@@ -78,5 +79,26 @@ describe('blog helpers', () => {
     const none = { ...base, id: '4', tags: ['Zod'] }
     expect(relatedWritings(base, [base, one, two, none]).map((w) => w.id)).toEqual(['3', '2'])
     expect(tagsInUse([one, two, none])).toEqual(['Claude', 'TypeScript', 'Zod'])
+  })
+
+  it('renders a published post as Markdown with front matter', () => {
+    const markdown = postToMarkdown(post({ content: [block('First paragraph.'), block('Second one.')] }), portableTextToMarkdown)
+    expect(markdown).toBe(
+      [
+        '---',
+        'title: "Hello world"',
+        'slug: "hello-world"',
+        'publishedAt: "2026-12-01T12:00:00.000Z"',
+        'url: "https://adamslaker.dev/blog/hello-world"',
+        '---',
+        '',
+        '# Hello world',
+        '',
+        'First paragraph.',
+        '',
+        'Second one.',
+        '',
+      ].join('\n'),
+    )
   })
 })

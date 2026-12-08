@@ -1,0 +1,104 @@
+name: Learn Blog Style
+
+# Runs when a "Published blog post" PR from Capture Blog Finals is merged, or
+# from the Actions tab. claude-code-action doesn't run on push events, hence
+# the PR trigger. Compares each published post with its first draft and adds
+# what it learned to one open learning PR.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    paths:
+      - 'blog-finals/**'
+  workflow_dispatch:
+
+# Each run adds to one open PR with what it learned. Its body opens with a
+# short summary of what changed in the voice rules, newest run first.
+# Shares its concurrency group with the LinkedIn learning workflow so the
+# two never rewrite LEARNED.md at once.
+concurrency:
+  group: writing-style-learn
+  cancel-in-progress: false
+
+jobs:
+  learn:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: writing-style/learn-blog
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN }}
+
+      # Keep building on the learning PR while it's open, so edits you made
+      # there aren't lost. Otherwise start fresh from main.
+      - name: Start from the open learning PR, if there is one
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          pr=$(gh api "repos/${{ github.repository }}/pulls?state=open&head=${{ github.repository_owner }}:$BRANCH" --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            git fetch -q origin "$BRANCH"
+            git checkout -q -B "$BRANCH" "origin/$BRANCH"
+            git merge -q --no-edit origin/main
+          else
+            git checkout -q -B "$BRANCH"
+          fi
+          echo "PR=$pr" >> "$GITHUB_ENV"
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.PAT_TOKEN }}
+          prompt: "/learn-blog-finals"
+          claude_args: |
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(ls:*),Bash(mkdir:*),Bash(cp:*),Bash(diff:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)"
+
+      - name: Open or update the learning PR
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          set -euo pipefail
+          git remote set-url origin "https://x-access-token:${PAT_TOKEN}@github.com/${{ github.repository }}.git"
+
+          git add .claude/skills/writing-style/
+          if git diff --staged --quiet; then
+            echo "Nothing new to learn from blog-finals/."
+            exit 0
+          fi
+
+          # The skill writes its summary to .learn-summary.md (not committed).
+          if [ -s .learn-summary.md ]; then
+            summary=$(cat .learn-summary.md)
+          else
+            summary=$(printf '## What changed in your voice rules\n\nNo summary was written this time. Files changed:\n\n```\n%s\n```' "$(git diff --staged --stat)")
+          fi
+          entry=$(printf '_Learned %s_\n\n%s' "$(date -u +%Y-%m-%d)" "$summary")
+          footer='Learned from the published blog posts in `blog-finals/`. Merge to apply these rules to future drafts, or close it to drop them. Later runs add to this PR while it is open.'
+
+          git commit -q -m "chore: learn from published blog posts"
+          git push -q origin "HEAD:$BRANCH"
+
+          if [ -n "$PR" ]; then
+            # Newest entry on top; earlier entries stay below it.
+            earlier=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq '.body // ""' | awk '/^---$/ {exit} {print}')
+            body=$(printf '%s\n\n%s\n\n---\n\n%s' "$entry" "$earlier" "$footer")
+            gh api -X PATCH "repos/${{ github.repository }}/pulls/$PR" -f body="$body" >/dev/null
+            echo "Updated PR #$PR"
+          else
+            body=$(printf '%s\n\n---\n\n%s' "$entry" "$footer")
+            gh pr create --base main --head "$BRANCH" \
+              --title "Learned from your published blog posts" --body "$body"
+          fi
