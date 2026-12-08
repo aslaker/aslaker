@@ -76,7 +76,7 @@ To capture your final version after publishing:
 
 ### Step 3: Capture Your Final
 
-The easy way: save the published text as `linkedin-finals/<draft-id>.md` and commit it to `main`. The "Learn LinkedIn Style" workflow (`.github/workflows/linkedin-learn.yml`) runs `/learn-linkedin-finals`, which captures the final, analyzes it and rebuilds `LEARNED.md` in one go. A post with no matching draft is saved under `published/` and added to `SAMPLES.md` as an example of your real voice. See `linkedin-finals/README.md`.
+The easy way: save the published text as `linkedin-finals/<draft-id>.md` and commit it to `main`. The "Learn LinkedIn Style" workflow (`.github/workflows/linkedin-learn.yml`) runs `/learn-linkedin-finals`, which captures the final, analyzes it and rebuilds `LEARNED.md` in one go, then opens a PR whose body starts with a short summary of what changed in your voice rules. A post with no matching draft is saved under `published/` and added to `SAMPLES.md` as an example of your real voice. See `linkedin-finals/README.md`.
 
 By hand, after publishing, run:
 

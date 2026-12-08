@@ -17,14 +17,14 @@ jobs:
       # A PR that only adds drafts or published posts (LinkedIn or blog) isn't
       # news. Without this check, merging a LinkedIn draft PR would draft a
       # LinkedIn post about that draft.
-      - name: Skip PRs that only add drafts or published posts
+      - name: Skip PRs that only add drafts, published posts or learned style
         id: scope
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
           set -euo pipefail
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --jq '.[].filename')
-          other=$(printf '%s\n' "$files" | grep -vE '^(linkedin-drafts|linkedin-finals|blog-drafts|blog-finals)/|^\.claude/skills/writing-style/feedback/' || true)
+          other=$(printf '%s\n' "$files" | grep -vE '^(linkedin-drafts|linkedin-finals|blog-drafts|blog-finals)/|^\.claude/skills/writing-style/(feedback/|published/|LEARNED\.md$|SAMPLES\.md$)' || true)
           if [ -n "$files" ] && [ -z "$other" ]; then
             echo "Only drafts or published posts changed, so no LinkedIn post for this PR."
             echo "skip=true" >> "$GITHUB_OUTPUT"

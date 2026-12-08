@@ -1,9 +1,11 @@
 name: Draft LinkedIn Posts From Blog
 
 # Once a week, and whenever you run it by hand, this reads the blog's RSS feed
-# on adamslaker.dev. For each published post that has no LinkedIn draft yet,
-# it runs /linkedin-blog-post and opens a PR with a short teaser in
-# linkedin-drafts/ that links back to the post. Nothing is posted to
+# on adamslaker.dev. For each post published since the last successful weekly
+# run that has no LinkedIn draft yet, it runs /linkedin-blog-post and opens a
+# PR with a short teaser in linkedin-drafts/ that links back to the post. In a
+# week with no new post it drafts nothing; it never redrafts an older post
+# unless you name it with the slug input. Nothing is posted to
 # LinkedIn: you edit the draft, post it yourself, then save the published
 # text in linkedin-finals/ as usual.
 
@@ -30,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       slugs: ${{ steps.find.outputs.slugs }}
     steps:
@@ -37,39 +40,57 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Find published posts without a LinkedIn draft
+      - name: Find posts published since the last weekly run
         id: find
         env:
           INPUT_SLUG: ${{ inputs.slug }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
           if [ -n "${INPUT_SLUG:-}" ]; then
-            slugs="$INPUT_SLUG"
-          else
-            curl -fsS "$SITE/rss.xml" -o /tmp/rss.xml
-            slugs=$(grep -oE "<link>$SITE/blog/[^<]+</link>" /tmp/rss.xml \
-              | sed -E "s#<link>$SITE/blog/##; s#/?</link>##" | sort -u || true)
+            if ! [[ "$INPUT_SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+              echo "::error::Unexpected slug: $INPUT_SLUG"
+              exit 1
+            fi
+            echo "Drafting $INPUT_SLUG because it was named in the run."
+            echo "slugs=$(jq -nc --arg s "$INPUT_SLUG" '[$s]')" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          # Only posts published after the last successful weekly run count as
+          # new. Two hours of overlap covers the feed's cache; the draft check
+          # below stops a post in that overlap from being drafted twice. With no
+          # earlier run, look back eight days.
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/linkedin-blog-post.yml/runs?event=schedule&status=success&per_page=1" \
+            --jq '.workflow_runs[0].run_started_at // empty' || true)
+          if [ -n "$last" ]; then
+            cutoff=$(date -u -d "$last - 2 hours" +%Y-%m-%dT%H:%M:%SZ)
+          else
+            cutoff=$(date -u -d "8 days ago" +%Y-%m-%dT%H:%M:%SZ)
+          fi
+
+          curl -fsS "$SITE/rss.xml" -o /tmp/rss.xml
+          slugs=$(node scripts/new-blog-posts.mjs /tmp/rss.xml "$SITE" "$cutoff")
 
           todo=()
           for slug in $slugs; do
-            if ! [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-              echo "Skipping unexpected slug: $slug"
+            # Already drafted on main, or waiting in an open draft PR.
+            if grep -rqsF "**Blog post:** $SITE/blog/$slug/" linkedin-drafts/; then
+              echo "Already drafted: $slug"
               continue
             fi
-            if [ -z "${INPUT_SLUG:-}" ]; then
-              # Already drafted on main, or waiting in an open draft PR.
-              if grep -rqsF "**Blog post:** $SITE/blog/$slug/" linkedin-drafts/; then
-                continue
-              fi
-              if git ls-remote --exit-code --heads origin "linkedin-blog/$slug" >/dev/null; then
-                continue
-              fi
+            if git ls-remote --exit-code --heads origin "linkedin-blog/$slug" >/dev/null; then
+              echo "Draft PR already open: $slug"
+              continue
             fi
             todo+=("$slug")
           done
 
+          if [ ${#todo[@]} -eq 0 ]; then
+            echo "No new blog post since $cutoff, so there's nothing to draft this week."
+            echo "### No new blog post since $cutoff, so no LinkedIn draft this week." >> "$GITHUB_STEP_SUMMARY"
+          fi
           json=$(printf '%s\n' "${todo[@]+"${todo[@]}"}" | jq -Rsc 'split("\n") | map(select(length > 0))')
           echo "Posts to draft: $json"
           echo "slugs=$json" >> "$GITHUB_OUTPUT"

@@ -7,8 +7,10 @@ on:
       - 'linkedin-finals/**'
   workflow_dispatch:
 
+# Each run opens or refreshes one PR with what it learned, and its body opens
+# with a short summary of what changed in the voice rules.
 concurrency:
-  group: linkedin-learn
+  group: writing-style-learn
   cancel-in-progress: false
 
 jobs:
@@ -16,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
       id-token: write
 
     steps:
@@ -32,14 +35,40 @@ jobs:
           claude_args: |
             --allowedTools "Read,Write,Edit,Glob,Grep,Bash(ls:*),Bash(mkdir:*),Bash(cp:*),Bash(diff:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)"
 
-      - name: Commit learned preferences
+      - name: Open a PR with what was learned
         env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${PAT_TOKEN}@github.com/${{ github.repository }}.git"
+
           git add .claude/skills/writing-style/
-          git diff --staged --quiet || git commit -m "chore: learn from published LinkedIn posts"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          if git diff --staged --quiet; then
+            echo "Nothing new to learn from linkedin-finals/."
+            exit 0
+          fi
+
+          # The skill writes its summary to .learn-summary.md (not committed).
+          if [ -s .learn-summary.md ]; then
+            summary=$(cat .learn-summary.md)
+          else
+            summary=$(printf '## What changed in your voice rules\n\nNo summary was written this time. Files changed:\n\n```\n%s\n```' "$(git diff --staged --stat)")
+          fi
+          body=$(printf '%s\n\n---\n\nLearned from the published posts in `linkedin-finals/`. Merge to apply these rules to future drafts, or close it to drop them. The next run rebuilds this PR from main.' "$summary")
+
+          branch="writing-style/learn-linkedin"
+          git checkout -q -B "$branch"
+          git commit -q -m "chore: learn from published LinkedIn posts"
+          git push -q --force origin "$branch"
+
+          pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/pulls/$pr" -f body="$body" >/dev/null
+            echo "Updated PR #$pr"
+          else
+            gh pr create --base main --head "$branch" \
+              --title "Learned from your published LinkedIn posts" --body "$body"
+          fi
