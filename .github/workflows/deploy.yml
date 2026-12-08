@@ -25,6 +25,17 @@ jobs:
       - name: Build
         run: npm run build
 
+      # EmDash's tables must exist before the new Worker serves requests.
+      # The fingerprint pins the migration to the adamslaker-dev D1 database
+      # on the deploy account; a mismatch stops the deploy instead of
+      # migrating some other database.
+      - name: Apply EmDash database migrations
+        run: node scripts/emdash-migrate.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_FINGERPRINT: 64d85e5601e871f6e87ad13de1131a54bdd9bf18a8678531e7a02c3fa5bf3229
+
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v4
         with:

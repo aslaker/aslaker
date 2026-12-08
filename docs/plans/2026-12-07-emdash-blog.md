@@ -29,7 +29,12 @@ comes from `site-data.ts` (the README sync depends on it).
    KV namespaces, as well as deploy Workers. The first deploy creates them.
 2. **Deploy.** Merging to `main` deploys. The first deploy creates the
    `adamslaker-dev` D1 database, the `adamslaker-dev-media` R2 bucket and
-   the session KV namespace on the Cloudflare account.
+   the session KV namespace on the Cloudflare account. R2 has to be turned
+   on for the account first. The D1 and KV ids are pinned in
+   `wrangler.jsonc`, because CI can't write new ids back. Each deploy
+   applies EmDash's database migrations first
+   (`scripts/emdash-migrate.mjs`), pinned to that database by
+   `EMDASH_D1_FINGERPRINT` in the deploy workflow.
 3. **Admin setup, right away.** Open https://adamslaker.dev/_emdash/admin
    and finish the setup wizard with a passkey. The first person to finish
    setup becomes the admin, so do this straight after the deploy. Passkeys
