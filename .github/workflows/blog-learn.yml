@@ -1,0 +1,46 @@
+name: Learn Blog Style
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'blog-finals/**'
+  workflow_dispatch:
+
+# Shared with "Learn LinkedIn Style" so the two never rewrite LEARNED.md at once.
+concurrency:
+  group: writing-style-learn
+  cancel-in-progress: false
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.PAT_TOKEN }}
+          prompt: "/learn-blog-finals"
+          claude_args: |
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(ls:*),Bash(mkdir:*),Bash(cp:*),Bash(diff:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)"
+
+      - name: Commit learned preferences
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${PAT_TOKEN}@github.com/${{ github.repository }}.git"
+          git add .claude/skills/writing-style/
+          git diff --staged --quiet || git commit -m "chore: learn from published blog posts"
+          git pull --rebase origin main
+          git push origin HEAD:main

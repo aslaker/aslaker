@@ -109,6 +109,10 @@ When helping draft content:
 3. **Challenge absolutism.** Add counterexamples and edge cases.
 4. **Deliver an 80% draft.** Ready for human rewrite and polish.
 
+## Saving Blog Drafts
+
+When you draft a blog post for adamslaker.dev, save the first draft untouched to `blog-drafts/<slug>.md` before any edits, with `title`, `created` and `source` front matter (see `blog-drafts/README.md`). It's what the learning loop compares the published post against. Apply patterns in `LEARNED.md` tagged "(LinkedIn)" only to LinkedIn posts, and those tagged "(blog)" only to blog posts.
+
 ## Examples
 
 ### Good Openers

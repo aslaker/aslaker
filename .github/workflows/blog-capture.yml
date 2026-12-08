@@ -1,0 +1,81 @@
+name: Capture Blog Finals
+
+# Reads each published post on adamslaker.dev as Markdown and opens a PR that
+# saves it to blog-finals/<slug>.md. Merging that PR runs "Learn Blog Style",
+# which compares the post with its first draft in blog-drafts/. A post edited
+# after publishing gets a new PR with the changes.
+
+on:
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: blog-capture
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - name: Open a PR for each new or changed published post
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          SITE: https://adamslaker.dev
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          curl -fsS "$SITE/rss.xml" -o /tmp/rss.xml
+          slugs=$(grep -oE "<link>$SITE/blog/[^<]+</link>" /tmp/rss.xml \
+            | sed -E "s#<link>$SITE/blog/##; s#/?</link>##" | sort -u || true)
+
+          for slug in $slugs; do
+            if ! [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+              echo "Skipping unexpected slug: $slug"
+              continue
+            fi
+
+            file="blog-finals/$slug.md"
+            branch="blog-final/$slug"
+            if ! curl -fsS "$SITE/blog/$slug.md" -o /tmp/final.md; then
+              echo "Couldn't read $slug.md, skipping"
+              continue
+            fi
+
+            # Already on main, or already waiting in an open PR.
+            if git show "origin/main:$file" 2>/dev/null | cmp -s - /tmp/final.md; then
+              continue
+            fi
+            if git fetch -q origin "$branch" 2>/dev/null \
+              && git show "FETCH_HEAD:$file" 2>/dev/null | cmp -s - /tmp/final.md; then
+              continue
+            fi
+
+            git checkout -q -B "$branch" origin/main
+            mkdir -p blog-finals
+            cp /tmp/final.md "$file"
+            git add "$file"
+            git commit -q -m "chore: save published blog post $slug"
+            git push -q --force origin "$branch"
+
+            if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+              title=$(sed -nE 's/^title: "(.*)"$/\1/p' "$file" | head -1)
+              gh pr create --base main --head "$branch" \
+                --title "Published blog post: ${title:-$slug}" \
+                --body "The published version of $SITE/blog/$slug, saved to \`$file\`.
+
+          Merging this runs **Learn Blog Style**, which compares it with its first draft in \`blog-drafts/\` and updates the writing-style skill. If the post changes again on the site, the next run updates this PR."
+            fi
+            git checkout -q --detach origin/main
+          done

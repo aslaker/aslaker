@@ -22,6 +22,13 @@ Aggregate patterns across all captured feedback pairs and update LEARNED.md with
 
 5. **Update LEARNED.md** - Write the aggregated preferences to `.claude/skills/writing-style/LEARNED.md`
 
+## Surfaces
+
+Feedback comes from LinkedIn posts and from blog posts. A blog analysis has a `**Surface:** blog` line, and folders for blog posts start with `blog-`. Anything else is LinkedIn.
+
+- Count a pattern across both surfaces when it's about Adam's voice in general (word choice, tone, openers, punctuation). These apply to every draft.
+- When a pattern only shows up on one surface, or only makes sense there (length, hashtags, headings, closing questions), end its line with "(blog)" or "(LinkedIn)". It's applied only to drafts for that surface.
+
 ## Output Format
 
 ### Console Output
