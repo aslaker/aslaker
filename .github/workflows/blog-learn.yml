@@ -1,7 +1,14 @@
 name: Learn Blog Style
 
+# Runs when a "Published blog post" PR from Capture Blog Finals is merged.
+# Compares each published post with its first draft and opens (or updates)
+# one PR with the new feedback, the rebuilt LEARNED.md and a short summary of
+# what changed in the voice rules. Pushes to main need a PR here, and
+# claude-code-action doesn't run on push events, hence the PR trigger.
+
 on:
-  push:
+  pull_request:
+    types: [closed]
     branches: [main]
     paths:
       - 'blog-finals/**'
@@ -14,16 +21,39 @@ concurrency:
 
 jobs:
   learn:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
       id-token: write
+    env:
+      BRANCH: writing-style/learn-blog
 
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.PAT_TOKEN }}
+
+      # Build on a learning PR that's still open, so unmerged lessons aren't
+      # learned twice and there's only ever one learning PR to review.
+      - name: Start from the open learning PR, if any
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          open=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          echo "OPEN_PR=$open" >> "$GITHUB_ENV"
+          if [ -n "$open" ]; then
+            git fetch -q origin "$BRANCH"
+            git checkout -q -B "$BRANCH" FETCH_HEAD
+            git merge -q --no-edit origin/main
+          else
+            git checkout -q -B "$BRANCH"
+          fi
 
       - uses: anthropics/claude-code-action@v1
         with:
@@ -33,14 +63,36 @@ jobs:
           claude_args: |
             --allowedTools "Read,Write,Edit,Glob,Grep,Bash(ls:*),Bash(mkdir:*),Bash(cp:*),Bash(diff:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)"
 
-      - name: Commit learned preferences
+      - name: Open or update the learning PR
         env:
-          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${PAT_TOKEN}@github.com/${{ github.repository }}.git"
+          set -euo pipefail
           git add .claude/skills/writing-style/
-          git diff --staged --quiet || git commit -m "chore: learn from published blog posts"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          if git diff --staged --quiet; then
+            echo "Nothing new to learn."
+            exit 0
+          fi
+          git commit -q -m "chore: learn from published blog posts"
+          git push -q origin "$BRANCH"
+
+          summary=learn-summary.md
+          if [ ! -s "$summary" ]; then
+            printf '## What changed in your voice rules\n\nSee the changes to LEARNED.md in this PR.\n' > "$summary"
+          fi
+          {
+            echo "_Learned $(date -u +%Y-%m-%d)_"
+            echo
+            cat "$summary"
+          } > /tmp/entry.md
+
+          if [ -n "$OPEN_PR" ]; then
+            gh pr view "$OPEN_PR" --json body --jq .body > /tmp/old.md
+            { cat /tmp/entry.md; echo; echo '---'; echo; cat /tmp/old.md; } > /tmp/body.md
+            gh pr edit "$OPEN_PR" --body-file /tmp/body.md
+          else
+            { cat /tmp/entry.md; echo; echo '---'; echo; echo 'Merge to apply these voice rules to future drafts. Close it to drop them.'; } > /tmp/body.md
+            gh pr create --base main --head "$BRANCH" \
+              --title "Voice rules learned from your published blog posts" \
+              --body-file /tmp/body.md
+          fi

@@ -77,7 +77,7 @@ jobs:
                 --title "Published blog post: ${title:-$slug}" \
                 --body "The published version of $SITE/blog/$slug, saved to \`$file\`.
 
-          Merging this runs **Learn Blog Style**, which compares it with its first draft in \`blog-drafts/\` and updates the writing-style skill. If the post changes again on the site, the next run updates this PR."
+          Merging this runs **Learn Blog Style**, which compares it with its first draft in \`blog-drafts/\` and opens a learning PR that sums up what changed in your voice rules. If the post changes again on the site, the next run updates this PR."
             fi
             git checkout -q --detach origin/main
           done
