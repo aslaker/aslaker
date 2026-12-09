@@ -1,0 +1,27 @@
+name: Enable Auto-Merge
+
+# Turns on auto-merge for every pull request into main, so it merges itself
+# once the required checks pass. Draft PRs are skipped until they're marked
+# ready. Dependabot PRs are skipped because their runs can't read PAT_TOKEN.
+#
+# Uses PAT_TOKEN, not GITHUB_TOKEN: a merge made with GITHUB_TOKEN doesn't
+# trigger other workflows, so the deploy to Cloudflare would never run.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  enable-auto-merge:
+    if: github.event.pull_request.draft == false && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Turn on auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --merge "$PR_URL"
