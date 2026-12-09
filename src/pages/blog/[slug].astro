@@ -1,9 +1,11 @@
 ---
 import '../../styles/global.css'
+import { getImage } from 'astro:assets'
 import { decodeSlug, getEmDashCollection, getEmDashEntry } from 'emdash'
-import { PortableText } from 'emdash/ui'
+import { Image, PortableText } from 'emdash/ui'
 import { BlogDetailPage } from '../../components/BlogDetailPage'
 import { relatedWritings, toWriting } from '../../lib/blog'
+import { HERO_HEIGHT, HERO_WIDTH, resizedImageUrl, withThumbnails } from '../../lib/blog-images'
 
 const slug = decodeSlug(Astro.params.slug)
 if (!slug) return Astro.rewrite('/404')
@@ -20,13 +22,25 @@ const { entries: recent } = await getEmDashCollection('posts', {
 	orderBy: { published_at: 'desc' },
 	limit: 20,
 })
-const related = relatedWritings(writing, recent.map(toWriting))
+const related = await withThumbnails(
+	getImage,
+	relatedWritings(writing, recent.map(toWriting)),
+	Astro.url.origin,
+)
 
 const title = `${writing.title} | Adam Slaker`
 const description = writing.excerpt
 const url = `https://adamslaker.dev/blog/${writing.slug}`
-// A post's header image, or the site's share image when it has none.
-const ogImage = new URL(writing.headerImage || '/og-image.png', 'https://adamslaker.dev').href
+// A 1200x630 JPEG of the post's hero image, or the site's share image when it has none.
+const shareImage = await resizedImageUrl(getImage, writing.headerImage, Astro.url.origin, {
+	width: HERO_WIDTH,
+	height: HERO_HEIGHT,
+	format: 'jpg',
+})
+const ogImage = new URL(shareImage || '/og-image.png', 'https://adamslaker.dev').href
+// Both the resized hero and the site image are 1200x630; an unresized outside image isn't.
+const ogImageIs1200x630 = !shareImage || shareImage !== writing.headerImage
+const ogImageAlt = shareImage ? writing.imageAlt : 'Adam Slaker, AI Consultant and Agentic Engineer'
 ---
 
 <!doctype html>
@@ -44,6 +58,13 @@ const ogImage = new URL(writing.headerImage || '/og-image.png', 'https://adamsla
 		<meta property="og:type" content="article" />
 		<meta property="og:url" content={url} />
 		<meta property="og:image" content={ogImage} />
+		{ogImageIs1200x630 && (
+			<>
+				<meta property="og:image:width" content={String(HERO_WIDTH)} />
+				<meta property="og:image:height" content={String(HERO_HEIGHT)} />
+			</>
+		)}
+		{ogImageAlt && <meta property="og:image:alt" content={ogImageAlt} />}
 
 		<!-- Twitter -->
 		<meta name="twitter:card" content="summary_large_image" />
@@ -63,6 +84,16 @@ const ogImage = new URL(writing.headerImage || '/og-image.png', 'https://adamsla
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
 		<BlogDetailPage writing={writing} relatedWritings={related} client:load>
+			{post.data.featured_image && (
+				<Image
+					slot="hero"
+					image={post.data.featured_image}
+					width={HERO_WIDTH}
+					height={HERO_HEIGHT}
+					formats={['avif', 'webp']}
+					priority
+				/>
+			)}
 			<PortableText value={post.data.content ?? []} />
 		</BlogDetailPage>
 	</body>

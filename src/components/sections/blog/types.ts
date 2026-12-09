@@ -11,6 +11,8 @@ export interface Writing {
   content: string
   thumbnailImage: string | null
   headerImage: string | null
+  /** Alt text for the post's image, from EmDash. Empty means decorative. */
+  imageAlt?: string
   publishedAt: string
   readTime: number
   tags: string[]
@@ -55,6 +57,11 @@ export interface BlogDetailProps {
    * When given, it is shown instead of parsing `writing.content` as markdown.
    */
   children?: ReactNode
+  /**
+   * Pre-rendered hero image (EmDash's Image component, rendered by Astro).
+   * When given, it fills the hero frame instead of a plain `headerImage` img.
+   */
+  hero?: ReactNode
 }
 
 export interface BlogPostCardProps {

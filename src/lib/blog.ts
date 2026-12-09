@@ -8,9 +8,12 @@ import type { Writing } from '../types'
 
 const WORDS_PER_MINUTE = 200
 
-type ImageValue = {
+export type ImageValue = {
   id?: string
   src?: string
+  alt?: string
+  width?: number
+  height?: number
   meta?: Record<string, unknown>
 }
 
@@ -81,6 +84,7 @@ export function toWriting(post: PostEntry): Writing {
     content: '',
     thumbnailImage: image,
     headerImage: image,
+    imageAlt: data.featured_image?.alt ?? '',
     publishedAt: published.toISOString(),
     readTime: readingTime(data.content),
     tags: (data.terms?.tag ?? []).map((term) => term.label),
