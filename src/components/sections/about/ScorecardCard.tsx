@@ -1,4 +1,6 @@
 import type { BoardGamesInterest, Game } from '../../../types'
+import { trackPointer } from '../../../lib/pointer'
+import { CountUp } from '../../ui/CountUp'
 
 interface ScorecardCardProps {
   interest: BoardGamesInterest
@@ -76,26 +78,11 @@ export function ScorecardCard({
     <div
       onClick={onClick}
       onMouseEnter={onHover}
-      className="group relative flex w-full flex-col rounded-lg bg-zinc-950 p-5 text-left transition-all duration-300 sm:p-6"
-      style={{
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        borderColor: 'rgba(var(--theme-primary-dark-rgb), 0.3)',
-      }}
-      onMouseOver={(e) => {
-        e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-rgb), 0.6)'
-        e.currentTarget.style.boxShadow = '0 0 30px rgba(var(--theme-primary-dark-rgb), 0.15)'
-      }}
-      onMouseOut={(e) => {
-        e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-dark-rgb), 0.3)'
-        e.currentTarget.style.boxShadow = 'none'
-      }}
+      onPointerMove={trackPointer}
+      className="spotlight-card theme-border-faint hover:theme-border-strong hover:theme-glow-card border transition-[border-color,box-shadow] duration-300 group relative flex w-full flex-col rounded-lg bg-zinc-950 p-5 text-left sm:p-6"
     >
       <div className="pointer-events-none absolute inset-0 rounded-lg bg-[repeating-linear-gradient(0deg,transparent,transparent_2px,rgba(0,0,0,0.1)_2px,rgba(0,0,0,0.1)_4px)] opacity-50" />
-      <div
-        className="pointer-events-none absolute inset-0 rounded-lg opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: 'linear-gradient(to bottom, rgba(var(--theme-primary-dark-rgb), 0.05), transparent)' }}
-      />
+      <div className="spotlight-glow pointer-events-none absolute inset-0 rounded-lg opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
 
       <div className="mb-4 flex items-center gap-2 pb-3" style={{ borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: 'rgba(var(--theme-primary-dark-rgb), 0.2)' }}>
         <div className="flex gap-1.5">
@@ -136,12 +123,12 @@ export function ScorecardCard({
 
         <div className="hidden items-center gap-4 sm:flex">
           <div className="text-right">
-            <div className="font-mono text-xl font-bold" style={{ color: 'var(--theme-primary)' }}>{interest.totalPlays}</div>
+            <CountUp value={interest.totalPlays} className="block font-mono text-xl font-bold" style={{ color: 'var(--theme-primary)' }} />
             <div className="font-mono text-xs text-zinc-500">total plays</div>
           </div>
           <div className="h-8 w-px bg-zinc-800" />
           <div className="text-right">
-            <div className="font-mono text-xl font-bold" style={{ color: 'var(--theme-secondary)' }}>{interest.games.length}</div>
+            <CountUp value={interest.games.length} className="block font-mono text-xl font-bold" style={{ color: 'var(--theme-secondary)' }} />
             <div className="font-mono text-xs text-zinc-500">games</div>
           </div>
         </div>

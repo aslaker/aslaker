@@ -1,12 +1,15 @@
 import type { TTRPGInterest, Trait } from '../../../types'
+import { trackPointer } from '../../../lib/pointer'
 
 interface CharacterSheetCardProps {
   interest: TTRPGInterest
+  /** True once the card is on screen; the stat bars then fill from zero. */
+  revealed?: boolean
   onHover?: () => void
   onClick?: () => void
 }
 
-function StatBar({ trait }: { trait: Trait }) {
+function StatBar({ trait, index, revealed }: { trait: Trait; index: number; revealed: boolean }) {
   const percentage = ((trait.value - 3) / 17) * 100
   const modifier = Math.floor((trait.value - 10) / 2)
   const modifierString = modifier >= 0 ? `+${modifier}` : `${modifier}`
@@ -31,9 +34,10 @@ function StatBar({ trait }: { trait: Trait }) {
       </div>
       <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-800/80">
         <div
-          className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
+          className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-1000 ease-[var(--ease-out-soft)]"
           style={{
-            width: `${percentage}%`,
+            width: revealed ? `${percentage}%` : '0%',
+            transitionDelay: `${300 + index * 80}ms`,
             background: `linear-gradient(to right, var(--theme-primary-darker), var(--theme-primary))`,
           }}
         />
@@ -48,6 +52,7 @@ function StatBar({ trait }: { trait: Trait }) {
 
 export function CharacterSheetCard({
   interest,
+  revealed = true,
   onHover,
   onClick,
 }: CharacterSheetCardProps) {
@@ -67,32 +72,19 @@ export function CharacterSheetCard({
       onClick={onClick}
       onKeyDown={handleKeyDown}
       onMouseEnter={onHover}
+      onPointerMove={trackPointer}
       onFocus={onHover}
       tabIndex={0}
       role="button"
       aria-label={`View ${interest.title} character sheet details`}
-      className="group relative flex h-full w-full cursor-pointer flex-col rounded-lg bg-zinc-950 p-5 text-left transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-zinc-950 sm:p-6"
+      className="spotlight-card theme-border-faint hover:theme-border-strong hover:theme-glow-card border transition-[border-color,box-shadow] duration-300 group relative flex h-full w-full cursor-pointer flex-col rounded-lg bg-zinc-950 p-5 text-left focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-zinc-950 sm:p-6"
       style={{
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        borderColor: 'rgba(var(--theme-primary-dark-rgb), 0.3)',
         // @ts-expect-error CSS custom property for focus ring
         '--tw-ring-color': 'rgba(var(--theme-primary-dark-rgb), 0.5)',
       }}
-      onMouseOver={(e) => {
-        e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-rgb), 0.6)'
-        e.currentTarget.style.boxShadow = '0 0 30px rgba(var(--theme-primary-dark-rgb), 0.15)'
-      }}
-      onMouseOut={(e) => {
-        e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-dark-rgb), 0.3)'
-        e.currentTarget.style.boxShadow = 'none'
-      }}
     >
       <div className="pointer-events-none absolute inset-0 rounded-lg bg-[repeating-linear-gradient(0deg,transparent,transparent_2px,rgba(0,0,0,0.1)_2px,rgba(0,0,0,0.1)_4px)] opacity-50" />
-      <div
-        className="pointer-events-none absolute inset-0 rounded-lg opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: 'linear-gradient(to bottom, rgba(var(--theme-primary-dark-rgb), 0.05), transparent)' }}
-      />
+      <div className="spotlight-glow pointer-events-none absolute inset-0 rounded-lg opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
       <div className="pointer-events-none absolute inset-0 rounded-lg bg-gradient-to-br from-amber-950/5 via-transparent to-transparent opacity-30" />
 
       <div className="mb-4 flex items-center gap-2 pb-3" style={{ borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: 'rgba(var(--theme-primary-dark-rgb), 0.2)' }}>
@@ -139,13 +131,13 @@ export function CharacterSheetCard({
 
       <div className="mb-6 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
         <div className="space-y-4">
-          {leftTraits.map((trait) => (
-            <StatBar key={trait.name} trait={trait} />
+          {leftTraits.map((trait, i) => (
+            <StatBar key={trait.name} trait={trait} index={i} revealed={revealed} />
           ))}
         </div>
         <div className="space-y-4">
-          {rightTraits.map((trait) => (
-            <StatBar key={trait.name} trait={trait} />
+          {rightTraits.map((trait, i) => (
+            <StatBar key={trait.name} trait={trait} index={midpoint + i} revealed={revealed} />
           ))}
         </div>
       </div>

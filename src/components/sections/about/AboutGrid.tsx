@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useInView } from '../../../hooks/useInView'
 import type { Interest, TTRPGInterest, BoardGamesInterest, MountainBikingInterest } from '../../../types'
 import { CharacterSheetCard } from './CharacterSheetCard'
 import { ScorecardCard } from './ScorecardCard'
@@ -68,11 +68,7 @@ function JumpLinks({
   }
 
   return (
-    <div
-      className={`mb-8 transition-all delay-200 duration-700 ${
-        isVisible ? 'translate-y-0 opacity-100' : '-translate-y-4 opacity-0'
-      }`}
-    >
+    <div className="reveal reveal-down mb-8 delay-200" data-shown={isVisible}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-xs text-zinc-400">jump to:</span>
         {interests.map((interest) => {
@@ -84,15 +80,7 @@ function JumpLinks({
               type="button"
               key={interest.id}
               onClick={() => scrollToSection(interest.id)}
-              className="group flex items-center gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-1.5 font-mono text-xs text-zinc-400 transition-all hover:bg-zinc-900"
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-dark-rgb), 0.5)'
-                e.currentTarget.style.color = 'var(--theme-primary)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = ''
-                e.currentTarget.style.color = ''
-              }}
+              className="btn-press group hover:theme-border-dim hover:theme-text flex items-center gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-1.5 font-mono text-xs text-zinc-400 hover:bg-zinc-900"
             >
               <span className="text-zinc-600 transition-colors group-hover:text-[var(--theme-primary-dark)]">
                 {config.icon}
@@ -108,20 +96,21 @@ function JumpLinks({
 
 function InterestCard({
   interest,
-  index,
   onHover,
   onClick,
 }: {
   interest: Interest
-  index: number
   onHover?: () => void
   onClick?: () => void
 }) {
+  const [ref, inView] = useInView<HTMLDivElement>()
+
   const content = (() => {
     if (isTTRPGInterest(interest)) {
       return (
         <CharacterSheetCard
           interest={interest}
+          revealed={inView}
           onHover={onHover}
           onClick={onClick}
         />
@@ -142,6 +131,7 @@ function InterestCard({
       return (
         <TrailMapCard
           interest={interest}
+          revealed={inView}
           onHover={onHover}
         />
       )
@@ -152,9 +142,10 @@ function InterestCard({
 
   return (
     <div
+      ref={ref}
       id={`interest-${interest.id}`}
-      className="h-full scroll-mt-24"
-      style={{ animation: `aboutFadeIn 0.5s ease-out ${index * 0.15}s both` }}
+      className="reveal reveal-blur h-full scroll-mt-24"
+      data-shown={inView}
     >
       {content}
     </div>
@@ -167,54 +158,43 @@ export function AboutGrid({
   onCardClick,
   onContinueToConsulting,
 }: AboutGridProps) {
-  const [isVisible, setIsVisible] = useState(false)
-
-  useEffect(() => {
-    const timer = setTimeout(() => setIsVisible(true), 100)
-    return () => clearTimeout(timer)
-  }, [])
+  const [headerRef, headerInView] = useInView<HTMLDivElement>()
+  const [ctaRef, ctaInView] = useInView<HTMLDivElement>()
 
   return (
     <section id="about" className="min-h-screen bg-zinc-950 px-4 py-24 sm:px-6 lg:px-8">
       <div className="relative mx-auto max-w-6xl">
         <h2 className="sr-only">My Interests</h2>
-        <div
-          className={`mb-8 transition-all duration-700 ${
-            isVisible ? 'translate-y-0 opacity-100' : '-translate-y-4 opacity-0'
-          }`}
-        >
-          <div className="inline-block rounded bg-zinc-900/80 px-4 py-2" style={{ borderWidth: '1px', borderStyle: 'solid', borderColor: 'rgba(var(--theme-primary-dark-rgb), 0.3)' }}>
-            <span className="font-mono text-sm" style={{ color: 'var(--theme-primary-dark)' }}>
-              <span style={{ color: 'var(--theme-primary-darker)' }}>adam@portfolio</span>
-              <span className="text-zinc-500">:</span>
-              <span style={{ color: 'var(--theme-secondary)' }}>~/about</span>
-              <span className="text-zinc-500">$ </span>
-              <span className="text-zinc-300">cat interests.md</span>
-              <span className="ml-1 inline-block h-4 w-2 animate-pulse" style={{ backgroundColor: 'var(--theme-primary)' }} />
-            </span>
+        <div ref={headerRef}>
+          <div className="reveal reveal-down mb-8" data-shown={headerInView}>
+            <div className="inline-block rounded bg-zinc-900/80 px-4 py-2" style={{ borderWidth: '1px', borderStyle: 'solid', borderColor: 'rgba(var(--theme-primary-dark-rgb), 0.3)' }}>
+              <span className="font-mono text-sm" style={{ color: 'var(--theme-primary-dark)' }}>
+                <span style={{ color: 'var(--theme-primary-darker)' }}>adam@portfolio</span>
+                <span className="text-zinc-500">:</span>
+                <span style={{ color: 'var(--theme-secondary)' }}>~/about</span>
+                <span className="text-zinc-500">$ </span>
+                <span className="text-zinc-300">cat interests.md</span>
+                <span className="ml-1 inline-block h-4 w-2 animate-pulse" style={{ backgroundColor: 'var(--theme-primary)' }} />
+              </span>
+            </div>
           </div>
-        </div>
 
-        <div
-          className={`mb-6 transition-all delay-150 duration-700 ${
-            isVisible ? 'translate-y-0 opacity-100' : '-translate-y-4 opacity-0'
-          }`}
-        >
-          <p className="font-mono text-sm leading-relaxed text-zinc-400">
-            <span style={{ color: 'var(--theme-primary-darker)' }} aria-hidden="true">&gt; </span>
-            Beyond the code: the human behind the engineer. Each card reveals
-            a different aspect of who I am when I&apos;m not building AI systems.
-          </p>
-        </div>
+          <div className="reveal reveal-down mb-6 delay-150" data-shown={headerInView}>
+            <p className="font-mono text-sm leading-relaxed text-zinc-400">
+              <span style={{ color: 'var(--theme-primary-darker)' }} aria-hidden="true">&gt; </span>
+              Beyond the code: the human behind the engineer. Each card reveals
+              a different aspect of who I am when I&apos;m not building AI systems.
+            </p>
+          </div>
 
-        <JumpLinks interests={interests} isVisible={isVisible} />
+          <JumpLinks interests={interests} isVisible={headerInView} />
+        </div>
 
         <div className="flex flex-col gap-6">
-          {interests.map((interest, index) => (
+          {interests.map((interest) => (
             <InterestCard
               key={interest.id}
               interest={interest}
-              index={index}
               onHover={() => onCardHover?.(interest.id)}
               onClick={() => onCardClick?.(interest.id)}
             />
@@ -222,11 +202,7 @@ export function AboutGrid({
         </div>
 
         {/* Section CTA */}
-        <div
-          className={`mt-12 text-center transition-all delay-700 duration-700 ${
-            isVisible ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'
-          }`}
-        >
+        <div ref={ctaRef} className="reveal mt-12 text-center" data-shown={ctaInView}>
           <p className="mb-6 font-mono text-xs text-zinc-400">
             <span style={{ color: 'var(--theme-primary-darker)' }} aria-hidden="true">[</span>
             Hover over cards to explore more details
@@ -242,14 +218,9 @@ export function AboutGrid({
           {/* Primary CTA */}
           <button
             onClick={onContinueToConsulting}
-            className="group inline-flex items-center gap-2 px-6 py-3 font-mono text-sm uppercase tracking-widest text-zinc-900 transition-all duration-300"
+            type="button"
+            className="btn-press group hover:theme-glow inline-flex items-center gap-2 px-6 py-3 font-mono text-sm uppercase tracking-widest text-zinc-900"
             style={{ backgroundColor: 'var(--theme-primary)' }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.boxShadow = '0 0 30px rgba(var(--theme-primary-rgb), 0.4)'
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.boxShadow = 'none'
-            }}
           >
             <span style={{ color: 'var(--theme-primary-darker)' }} aria-hidden="true">
               &gt;
@@ -259,23 +230,6 @@ export function AboutGrid({
         </div>
       </div>
 
-      <style>{`
-        @keyframes aboutFadeIn {
-          0% {
-            opacity: 0;
-            transform: translateY(20px) scale(0.95);
-            filter: blur(4px);
-          }
-          50% {
-            filter: blur(0px);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-            filter: blur(0px);
-          }
-        }
-      `}</style>
     </section>
   )
 }

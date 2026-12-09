@@ -1,4 +1,8 @@
+import { useEffect, useState } from 'react'
 import type { NavigationItem, SocialLink } from '../../types'
+import { useScrollSpy } from '../../hooks/useScrollSpy'
+import { CommandPalette } from './CommandPalette'
+import { ScrollProgress } from './ScrollProgress'
 import { StyleSelector } from './StyleSelector'
 import { MainNav } from './MainNav'
 import { MobileMenu } from './MobileMenu'
@@ -10,6 +14,8 @@ interface AppShellProps {
   socialLinks?: SocialLink[]
   siteName?: string
   onNavigate?: (href: string) => void
+  /** Opens the booking flow; the command palette's "book a call" uses it. */
+  onBookCall?: () => void
 }
 
 export function AppShell({
@@ -18,7 +24,25 @@ export function AppShell({
   socialLinks = [],
   siteName = 'adamslaker.dev',
   onNavigate,
+  onBookCall,
 }: AppShellProps) {
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [shortcutLabel, setShortcutLabel] = useState('⌘K')
+
+  useEffect(() => {
+    if (!/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) setShortcutLabel('Ctrl K')
+  }, [])
+
+  // Underline the nav link for the section in view.
+  const sectionIds = navigationItems
+    .filter((item) => item.href.startsWith('#'))
+    .map((item) => item.href.slice(1))
+  const activeSection = useScrollSpy(sectionIds)
+  const items = navigationItems.map((item) => ({
+    ...item,
+    isActive: item.isActive || (activeSection !== null && item.href === `#${activeSection}`),
+  }))
+
   const handleNavigate = (href: string) => {
     if (onNavigate) {
       onNavigate(href)
@@ -53,14 +77,7 @@ export function AppShell({
                 e.preventDefault()
                 handleNavigate('/')
               }}
-              className="group flex items-center gap-2 font-heading text-lg font-semibold tracking-tight text-zinc-100 transition-colors"
-              style={{ '--hover-color': 'var(--theme-primary)' } as React.CSSProperties}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = 'var(--theme-primary)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.color = ''
-              }}
+              className="hover:theme-text group flex items-center gap-2 font-heading text-lg font-semibold tracking-tight text-zinc-100 transition-colors"
             >
               <span style={{ color: 'var(--theme-primary)' }}>{'>'}</span>
               <span>{siteName}</span>
@@ -69,7 +86,7 @@ export function AppShell({
 
             {/* Desktop Navigation */}
             <div className="hidden items-center gap-6 md:flex">
-              <MainNav items={navigationItems} onNavigate={handleNavigate} />
+              <MainNav items={items} onNavigate={handleNavigate} />
               {socialLinks.length > 0 && (
                 <>
                   <div className="h-5 w-px bg-zinc-800" />
@@ -78,19 +95,38 @@ export function AppShell({
               )}
               <div className="h-5 w-px bg-zinc-800" />
               <StyleSelector variant="compact" />
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="Open command palette"
+                aria-keyshortcuts="Meta+K Control+K /"
+                className="btn-press hover:theme-border-dim hover:theme-text rounded border border-zinc-700 px-2 py-1 font-mono text-xs text-zinc-400"
+              >
+                {shortcutLabel}
+              </button>
             </div>
 
             {/* Mobile Menu */}
             <div className="md:hidden">
               <MobileMenu
-                items={navigationItems}
+                items={items}
                 socialLinks={socialLinks}
                 onNavigate={handleNavigate}
               />
             </div>
           </div>
         </div>
+        <ScrollProgress />
       </header>
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        navigationItems={navigationItems}
+        socialLinks={socialLinks}
+        onNavigate={handleNavigate}
+        onBookCall={onBookCall}
+      />
 
       {/* Main Content */}
       <main id="main-content" tabIndex={-1}>

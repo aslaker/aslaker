@@ -43,6 +43,14 @@ const canonicalUrl = "https://adamslaker.dev/";
 		<!-- Favicon -->
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<link rel="alternate" type="application/rss+xml" title="Adam Slaker" href="/rss.xml" />
+
+		<!-- Without JavaScript nothing scrolls into view, so show everything the animations would reveal. -->
+		<noscript>
+			<style>
+				.reveal[data-shown='false'] { opacity: 1; transform: none; filter: none; }
+				.decode-char[data-state='hidden'], .type-rest { opacity: 1 !important; }
+			</style>
+		</noscript>
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
 		<PortfolioApp client:load />

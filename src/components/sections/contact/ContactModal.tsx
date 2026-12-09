@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { FocusTrap } from 'focus-trap-react'
 import type { ContactFormData, TopicOption, TopicValue, CalendarConfig } from '../../../types'
+import { contactEmail } from '../../../data/site-data'
 
 type ModalStep = 'form' | 'calendar' | 'success'
 
@@ -25,6 +26,7 @@ export function ContactModal({
 }: ContactModalProps) {
   const [step, setStep] = useState<ModalStep>('form')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState(false)
   const [formData, setFormData] = useState<ContactFormData>({
     name: '',
     email: '',
@@ -119,6 +121,7 @@ export function ContactModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
+    setSubmitError(false)
     try {
       await onFormSubmit(formData)
       // Open calendar in new tab after successful form submission
@@ -127,6 +130,7 @@ export function ContactModal({
       onBookingComplete?.()
     } catch (error) {
       console.error('Form submission failed:', error)
+      setSubmitError(true)
     } finally {
       setIsSubmitting(false)
     }
@@ -343,6 +347,17 @@ export function ContactModal({
                   />
                 </div>
 
+                {submitError && (
+                  <p role="alert" className="font-mono text-xs text-red-400" style={{ animation: 'fx-line-in 0.25s var(--ease-out-soft) both' }}>
+                    <span aria-hidden="true">✗ </span>
+                    Couldn&apos;t send that. Try again, or email{' '}
+                    <a href={`mailto:${contactEmail}`} className="underline hover:text-red-300">
+                      {contactEmail}
+                    </a>
+                    .
+                  </p>
+                )}
+
                 <button
                   type="submit"
                   disabled={isSubmitting}
@@ -352,27 +367,16 @@ export function ContactModal({
                   <span className="relative flex items-center justify-center gap-2">
                     {isSubmitting ? (
                       <>
-                        <svg
-                          className="h-4 w-4 animate-spin"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          aria-hidden="true"
-                        >
-                          <circle
-                            className="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="4"
-                          />
-                          <path
-                            className="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                          />
-                        </svg>
-                        Processing...
+                        <span aria-hidden="true" className="flex items-center gap-0.5">
+                          {[0, 1, 2, 3, 4].map((i) => (
+                            <span
+                              key={i}
+                              className="h-3 w-1.5 bg-zinc-900"
+                              style={{ animation: `fx-bar 0.9s ease-in-out ${i * 0.12}s infinite` }}
+                            />
+                          ))}
+                        </span>
+                        Sending...
                       </>
                     ) : (
                       <>
@@ -388,7 +392,10 @@ export function ContactModal({
 
           {step === 'success' && (
             <div className="animate-fadeIn flex min-h-[300px] flex-col items-center justify-center text-center">
-              <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-lime-500/30 bg-lime-500/10">
+              <div
+                className="mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-lime-500/30 bg-lime-500/10"
+                style={{ animation: 'fx-pop 0.5s var(--ease-spring) both' }}
+              >
                 <svg
                   className="h-8 w-8 text-lime-500"
                   fill="none"
@@ -411,14 +418,12 @@ export function ContactModal({
                 Your details have been submitted. A calendar window opened in a new tab—pick a time that works for you!
               </p>
               <div className="space-y-2 font-mono text-xs text-zinc-500">
-                <p>
-                  <span className="text-zinc-600">&gt;</span> Details synced to HubSpot{' '}
-                  <span className="text-lime-500">&#10003;</span>
-                </p>
-                <p>
-                  <span className="text-zinc-600">&gt;</span> Calendar opened in new tab{' '}
-                  <span className="text-lime-500">&#10003;</span>
-                </p>
+                {['Details synced to HubSpot', 'Calendar opened in new tab'].map((line, i) => (
+                  <p key={line} style={{ animation: `fx-line-in 0.3s var(--ease-out-soft) ${0.25 + i * 0.22}s both` }}>
+                    <span className="text-zinc-600">&gt;</span> {line}{' '}
+                    <span className="text-lime-500">&#10003;</span>
+                  </p>
+                ))}
               </div>
               <a
                 href={calendarConfig.embedUrl}

@@ -235,6 +235,9 @@ export const localTechLabsCallout: LocalTechLabsCallout = {
 // Contact
 // =============================================================================
 
+/** Public contact address, shown on the contact section and copied by the command palette. */
+export const contactEmail = "hello@adamslaker.dev";
+
 export const topicOptions: TopicOption[] = [
 	{
 		id: "strategic-ai",
