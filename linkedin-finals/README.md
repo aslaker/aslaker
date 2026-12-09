@@ -18,4 +18,6 @@ This repo is public, so only drop posts you've already published.
 
 ## Drafts for blog posts
 
+LinkedIn drafts are only made automatically for new blog posts, not for merged PRs. For a post about a code change, run `/linkedin-post` yourself.
+
 Every Monday, and whenever you run it by hand from the Actions tab, the "Draft LinkedIn Posts From Blog" workflow checks the blog for posts published since its last weekly run that have no LinkedIn draft yet. In a week with no new post it drafts nothing, and it never redrafts an older post unless you name its slug when you run it by hand. For each one it opens a PR that adds a short teaser to `linkedin-drafts/`, ending with a link to the post, so readers go to adamslaker.dev for the rest. Its final goes here like any other, named after the draft ID in that file.
