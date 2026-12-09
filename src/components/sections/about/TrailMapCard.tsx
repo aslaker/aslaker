@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import type { MountainBikingInterest, RidingArea, Trail } from '../../../types'
+import { trackPointer } from '../../../lib/pointer'
+import { CountUp } from '../../ui/CountUp'
 
 interface TrailMapCardProps {
   interest: MountainBikingInterest
+  /** True once the card is on screen; the route line then draws itself. */
+  revealed?: boolean
   onHover?: () => void
 }
 
@@ -164,8 +168,46 @@ function AreaAccordion({
   )
 }
 
+// A decorative route across the card, with start and finish pins.
+const ROUTE = 'M10 50 C 90 48, 120 16, 200 22 S 320 52, 400 38 S 530 6, 610 16 S 740 30, 790 8'
+
+function TrailRoute({ revealed }: { revealed: boolean }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 800 60" fill="none" className="mb-4 block h-auto w-full overflow-visible">
+      <path d={ROUTE} stroke="rgba(var(--theme-primary-rgb), 0.18)" strokeWidth="2" strokeDasharray="2 7" strokeLinecap="round" />
+      <path
+        d={ROUTE}
+        pathLength={1}
+        stroke="var(--theme-primary)"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeDasharray="1"
+        style={{
+          strokeDashoffset: revealed ? 0 : 1,
+          transition: 'stroke-dashoffset 2.2s cubic-bezier(0.45, 0, 0.2, 1) 0.2s',
+          filter: 'drop-shadow(0 0 5px rgba(var(--theme-primary-rgb), 0.7))',
+        }}
+      />
+      <circle cx="10" cy="50" r="5" fill="var(--theme-secondary)" />
+      <circle
+        cx="790"
+        cy="8"
+        r="5"
+        fill="var(--theme-primary)"
+        style={{
+          transformBox: 'fill-box',
+          transformOrigin: 'center',
+          opacity: revealed ? undefined : 0,
+          animation: revealed ? 'fx-pop 0.45s var(--ease-spring) 2.3s both' : 'none',
+        }}
+      />
+    </svg>
+  )
+}
+
 export function TrailMapCard({
   interest,
+  revealed = true,
   onHover,
 }: TrailMapCardProps) {
   const [expandedAreas, setExpandedAreas] = useState<Set<string>>(new Set())
@@ -197,26 +239,11 @@ export function TrailMapCard({
   return (
     <div
       onMouseEnter={onHover}
-      className="group relative flex h-full w-full flex-col rounded-lg bg-zinc-950 p-5 text-left transition-all duration-300 sm:p-6"
-      style={{
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        borderColor: 'rgba(var(--theme-primary-dark-rgb), 0.3)',
-      }}
-      onMouseOver={(e) => {
-        e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-rgb), 0.6)'
-        e.currentTarget.style.boxShadow = '0 0 30px rgba(var(--theme-primary-dark-rgb), 0.15)'
-      }}
-      onMouseOut={(e) => {
-        e.currentTarget.style.borderColor = 'rgba(var(--theme-primary-dark-rgb), 0.3)'
-        e.currentTarget.style.boxShadow = 'none'
-      }}
+      onPointerMove={trackPointer}
+      className="spotlight-card theme-border-faint hover:theme-border-strong hover:theme-glow-card border transition-[border-color,box-shadow] duration-300 group relative flex h-full w-full flex-col rounded-lg bg-zinc-950 p-5 text-left sm:p-6"
     >
       <div className="pointer-events-none absolute inset-0 rounded-lg bg-[repeating-linear-gradient(0deg,transparent,transparent_2px,rgba(0,0,0,0.1)_2px,rgba(0,0,0,0.1)_4px)] opacity-50" />
-      <div
-        className="pointer-events-none absolute inset-0 rounded-lg opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: 'linear-gradient(to bottom, rgba(var(--theme-primary-dark-rgb), 0.05), transparent)' }}
-      />
+      <div className="spotlight-glow pointer-events-none absolute inset-0 rounded-lg opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
 
       <div className="pointer-events-none absolute inset-0 rounded-lg opacity-5" aria-hidden="true">
         <svg className="h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -280,18 +307,18 @@ export function TrailMapCard({
 
         <div className="hidden items-center gap-4 sm:flex">
           <div className="text-right">
-            <div className="font-mono text-xl font-bold" style={{ color: 'var(--theme-primary)' }}>{allTrails.length}</div>
+            <CountUp value={allTrails.length} className="block font-mono text-xl font-bold" style={{ color: 'var(--theme-primary)' }} />
             <div className="font-mono text-xs text-zinc-500">trails</div>
           </div>
           <div className="h-8 w-px bg-zinc-800" />
           <div className="text-right">
-            <div className="font-mono text-xl font-bold" style={{ color: 'var(--theme-secondary)' }}>
-              {exploredAreas.length}
-            </div>
+            <CountUp value={exploredAreas.length} className="block font-mono text-xl font-bold" style={{ color: 'var(--theme-secondary)' }} />
             <div className="font-mono text-xs text-zinc-500">areas</div>
           </div>
         </div>
       </div>
+
+      <TrailRoute revealed={revealed} />
 
       <div className="mb-4 flex flex-wrap items-center gap-4 rounded border border-zinc-800 bg-zinc-900/50 px-4 py-2.5">
         <span className="font-mono text-xs text-zinc-500">Difficulty:</span>
@@ -357,9 +384,7 @@ export function TrailMapCard({
             <p className="font-mono text-xs text-zinc-500">{interest.coaching.organization}</p>
           </div>
           <div className="text-right">
-            <div className="font-mono text-lg font-bold" style={{ color: 'var(--theme-secondary)' }}>
-              {interest.coaching.yearsExperience}+
-            </div>
+            <CountUp value={interest.coaching.yearsExperience} suffix="+" className="block font-mono text-lg font-bold" style={{ color: 'var(--theme-secondary)' }} />
             <div className="font-mono text-xs text-zinc-500">years coaching</div>
           </div>
         </div>

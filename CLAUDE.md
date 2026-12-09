@@ -55,6 +55,12 @@ npm run test:run # Run tests once
 - Custom fonts: Space Grotesk (headings), Inter (body), JetBrains Mono (code)
 - User-selectable fonts via FontContext with localStorage persistence
 
+**Motion:**
+- The Motion section of `src/styles/global.css` holds the shared pieces: `fx-*` keyframes, `.reveal` (scroll reveal via `data-shown`), `.spotlight-card` (border lit under the pointer; pair with `trackPointer` from `src/lib/pointer.ts`), `.btn-press` / `.btn-trace`, and theme-aware hover utilities like `hover:theme-glow`. Prefer these to `onMouseEnter` style swaps
+- Hooks in `src/hooks/`: `useInView` (reveal once on scroll), `useTypewriter`, `useCountUp` (or the `CountUp` component), `useScrollSpy` (nav underline). Pure timing helpers live in `src/lib/motion.ts`
+- Everything turns off under `prefers-reduced-motion`, and `index.astro` has a `<noscript>` rule so revealed content shows without JavaScript
+- ⌘K, Ctrl+K or `/` opens the command palette (`src/components/shell/CommandPalette.tsx`)
+
 **Local development with EmDash:**
 - Copy `.dev.vars.example` to `.dev.vars` so EmDash uses the local URL
 - `npm run dev`, then open `/_emdash/api/setup/dev-bypass?redirect=/_emdash/admin` to skip passkey setup locally (dev server only)

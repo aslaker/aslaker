@@ -127,6 +127,258 @@
 	}
 }
 
+/* =============================================================================
+ * Motion
+ * Shared easing, keyframes and effect classes. Effects animate transform and
+ * opacity only, and the prefers-reduced-motion block below switches them off.
+ * Keyframe names start with fx- so they can't collide with Tailwind's.
+ * ========================================================================== */
+:root {
+	--ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes fx-blink {
+	50% { opacity: 0; }
+}
+
+@keyframes fx-drift {
+	0%, 100% { transform: translateY(0) scale(1); }
+	50% { transform: translateY(-20px) scale(1.05); }
+}
+
+@keyframes fx-drop {
+	0% { transform: translateY(-4px); opacity: 0; }
+	30% { opacity: 1; }
+	100% { transform: translateY(34px); opacity: 0; }
+}
+
+/* Pink and cyan appear only here, as a split-channel flicker. */
+@keyframes fx-glitch {
+	0%, 100% { transform: translate(0); }
+	25% { transform: translate(-3px, 1px) skewX(-4deg); text-shadow: -3px 0 rgba(244, 114, 182, 0.85), 3px 0 rgba(34, 211, 238, 0.85); }
+	50% { transform: translate(3px, -1px); text-shadow: 3px 0 rgba(244, 114, 182, 0.85), -3px 0 rgba(34, 211, 238, 0.85); }
+	75% { transform: translate(-1px, 0) skewX(3deg); text-shadow: -2px 0 rgba(244, 114, 182, 0.85), 2px 0 rgba(34, 211, 238, 0.85); }
+}
+
+@keyframes fx-ping {
+	0% { transform: scale(1); opacity: 0.8; }
+	100% { transform: scale(2.8); opacity: 0; }
+}
+
+/* Draws an SVG path that has pathLength="1" and stroke-dasharray="1". */
+@keyframes fx-draw {
+	from { stroke-dashoffset: 1; }
+	to { stroke-dashoffset: 0; }
+}
+
+@keyframes fx-pop {
+	0% { transform: scale(0); opacity: 0; }
+	60% { transform: scale(1.4); opacity: 1; }
+	100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes fx-line-in {
+	from { opacity: 0; transform: translateX(-6px); }
+	to { opacity: 1; transform: none; }
+}
+
+@keyframes fx-palette-in {
+	from { opacity: 0; transform: translateY(-10px) scale(0.98); }
+	to { opacity: 1; transform: none; }
+}
+
+@keyframes fx-bar {
+	0%, 100% { opacity: 0.25; }
+	50% { opacity: 1; }
+}
+
+/* Theme-aware colors for hover states, usable with variants (hover:theme-glow). */
+@utility theme-text {
+	color: var(--theme-primary);
+}
+
+@utility theme-border {
+	border-color: var(--theme-primary);
+}
+
+@utility theme-border-dim {
+	border-color: rgba(var(--theme-primary-rgb), 0.5);
+}
+
+@utility theme-border-faint {
+	border-color: rgba(var(--theme-primary-dark-rgb), 0.3);
+}
+
+@utility theme-border-strong {
+	border-color: rgba(var(--theme-primary-rgb), 0.6);
+}
+
+@utility theme-tint {
+	background-color: rgba(var(--theme-primary-rgb), 0.1);
+}
+
+@utility theme-glow {
+	box-shadow: 0 0 30px rgba(var(--theme-primary-rgb), 0.4);
+}
+
+@utility theme-glow-soft {
+	box-shadow: 0 0 20px rgba(var(--theme-primary-rgb), 0.2);
+}
+
+@utility theme-glow-card {
+	box-shadow: 0 0 30px rgba(var(--theme-primary-dark-rgb), 0.15);
+}
+
+/* The soft shadow under a card that has lifted on hover. */
+@utility theme-glow-lift {
+	box-shadow: 0 22px 44px -22px rgba(var(--theme-primary-rgb), 0.45);
+}
+
+@layer components {
+	/* Blinking terminal cursor. */
+	.fx-cursor {
+		animation: fx-blink 1s steps(1) infinite;
+	}
+
+	/* Scroll reveal: data-shown="false" until the element scrolls into view (useInView). */
+	.reveal {
+		transition:
+			opacity 0.7s var(--ease-out-soft),
+			transform 0.7s var(--ease-out-soft),
+			filter 0.7s ease;
+	}
+	.reveal[data-shown='false'] {
+		opacity: 0;
+		transform: translateY(16px);
+	}
+	.reveal-down[data-shown='false'] {
+		transform: translateY(-12px);
+	}
+	.reveal-blur[data-shown='false'] {
+		transform: translateY(24px) scale(0.98);
+		filter: blur(6px);
+	}
+
+	/* A card border that lights up under the pointer. trackPointer() sets --mx and --my. */
+	.spotlight-card {
+		--mx: 50%;
+		--my: 0%;
+	}
+	.spotlight-card::before {
+		content: '';
+		position: absolute;
+		inset: -1px;
+		z-index: 2;
+		padding: 1px;
+		border-radius: inherit;
+		pointer-events: none;
+		background: radial-gradient(240px circle at var(--mx) var(--my), rgba(var(--theme-primary-rgb), 0.9), transparent 70%);
+		-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+		-webkit-mask-composite: xor;
+		mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+		opacity: 0;
+		transition: opacity 0.3s ease;
+	}
+	.spotlight-card:hover::before,
+	.spotlight-card:focus-visible::before {
+		opacity: 1;
+	}
+	.spotlight-glow {
+		background: radial-gradient(320px circle at var(--mx) var(--my), rgba(var(--theme-primary-rgb), 0.07), transparent 70%);
+	}
+
+	/* Buttons: press feedback, and a border that traces itself on hover. */
+	.btn-press {
+		transition:
+			scale 0.15s ease,
+			translate 0.25s var(--ease-out-soft),
+			box-shadow 0.3s ease,
+			background-color 0.25s ease,
+			border-color 0.25s ease,
+			color 0.25s ease;
+	}
+	.btn-press:active {
+		scale: 0.96;
+	}
+	.btn-trace {
+		background-image:
+			linear-gradient(var(--theme-primary), var(--theme-primary)),
+			linear-gradient(var(--theme-primary), var(--theme-primary)),
+			linear-gradient(var(--theme-primary), var(--theme-primary)),
+			linear-gradient(var(--theme-primary), var(--theme-primary));
+		background-position: left top, right top, right bottom, left bottom;
+		background-size: 0 1px, 1px 0, 0 1px, 1px 0;
+		background-repeat: no-repeat;
+		background-origin: border-box;
+		transition:
+			background-size 0.45s var(--ease-out-soft),
+			background-color 0.25s ease,
+			scale 0.15s ease,
+			color 0.25s ease;
+	}
+	.btn-trace:hover,
+	.btn-trace:focus-visible {
+		background-size: 100% 1px, 1px 100%, 100% 1px, 1px 100%;
+	}
+
+	/* Hero: decode intro, pointer spotlight on the dot grid, and the name's glitch. */
+	.decode-char[data-state='hidden'] {
+		opacity: 0;
+	}
+	.decode-char[data-state='scrambling'] {
+		color: rgba(var(--theme-primary-rgb), 0.6);
+	}
+	.hero-name {
+		display: inline-block;
+		transition: text-shadow 0.5s ease;
+	}
+	.hero-name.is-decoded {
+		text-shadow: 0 0 28px rgba(var(--theme-primary-rgb), 0.35);
+	}
+	.hero-name:hover {
+		animation: fx-glitch 0.38s steps(3) 1;
+	}
+	.hero-spotlight {
+		--mx: 50%;
+		--my: 45%;
+	}
+	.hero-dots {
+		background-image: radial-gradient(rgba(var(--theme-primary-rgb), 0.09) 1px, transparent 1.6px);
+		background-size: 28px 28px;
+	}
+	.hero-dots-lit {
+		background-image: radial-gradient(rgba(var(--theme-primary-rgb), 0.8) 1.2px, transparent 1.9px);
+		background-size: 28px 28px;
+		-webkit-mask-image: radial-gradient(circle 230px at var(--mx) var(--my), #000, transparent);
+		mask-image: radial-gradient(circle 230px at var(--mx) var(--my), #000, transparent);
+		opacity: 0;
+		transition: opacity 0.4s ease;
+	}
+	.hero-glow {
+		background: radial-gradient(circle 560px at var(--mx) var(--my), rgba(var(--theme-primary-rgb), 0.08), transparent 65%);
+		opacity: 0;
+		transition: opacity 0.4s ease;
+	}
+	.hero-spotlight:hover .hero-dots-lit,
+	.hero-spotlight:hover .hero-glow {
+		opacity: 1;
+	}
+	@media (hover: none) {
+		.hero-dots-lit,
+		.hero-glow {
+			display: none;
+		}
+	}
+
+	/* Header scroll-progress bar. */
+	.scroll-progress {
+		background: linear-gradient(90deg, var(--theme-secondary), var(--theme-primary));
+		box-shadow: 0 0 10px rgba(var(--theme-primary-rgb), 0.7);
+		will-change: transform;
+	}
+}
+
 /* Screen reader only - accessibility */
 .sr-only {
 	border: 0;
@@ -160,6 +412,12 @@
 	.animate-blink,
 	.animate-wave {
 		animation: none !important;
+	}
+
+	/* Pointer spotlights follow the cursor across the hero; hide them. */
+	.hero-dots-lit,
+	.hero-glow {
+		display: none !important;
 	}
 }
 

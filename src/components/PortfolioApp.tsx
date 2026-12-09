@@ -109,7 +109,11 @@ export function PortfolioApp() {
     <ThemeProvider>
       <FontProvider>
         <MatrixBackground />
-        <AppShell navigationItems={withBlogNav(navigationItems, hasPosts)} socialLinks={socialLinks}>
+        <AppShell
+          navigationItems={withBlogNav(navigationItems, hasPosts)}
+          socialLinks={socialLinks}
+          onBookCall={handleContactClick}
+        >
         <Hero
           hero={hero}
           socialLinks={socialLinks}
