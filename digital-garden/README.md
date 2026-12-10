@@ -21,7 +21,7 @@ About once a week, pick the best seeds and shape them: give each one a working t
 2. Write the one sentence under `## Seed` and set `planted` to today.
 3. Commit it on a branch and open a PR (`main` only takes PRs). The GitHub web editor's "Propose changes" does this in one step.
 
-You can also just tell Claude the idea and ask it to plant it.
+You can also just tell Claude the idea and ask it to plant it. Claude uses the `blog-router` skill (`.claude/skills/blog-router/`), which plants ideas here on a PR that merges itself, and saves full drafts to `blog-drafts/` on a draft PR that waits for you.
 
 ## Front matter
 

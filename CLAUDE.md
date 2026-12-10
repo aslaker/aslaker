@@ -82,6 +82,6 @@ npm run test:run # Run tests once
 - Repo workflows live as skills in `.claude/skills/<name>/SKILL.md` (commands are legacy; don't add `.claude/commands/`). Invoke one as `/<name>`
 - Content: `update-site-data`, `sync-readme`
 - LinkedIn: `linkedin-post`, `linkedin-blog-post`, `capture-linkedin-final`, `learn-linkedin-finals`, `synthesize-linkedin-feedback`, with the shared voice in `writing-style/`
-- Blog: `learn-blog-finals` (draft/final loop for blog posts, sharing `synthesize-linkedin-feedback` and `writing-style/`)
+- Blog: `blog-router` (saves an idea to `digital-garden/` on a normal PR, or a full draft to `blog-drafts/` on a GitHub draft PR), `learn-blog-finals` (draft/final loop for blog posts, sharing `synthesize-linkedin-feedback` and `writing-style/`)
 - Site quality: `accessibility-audit`, `seo-audit`, `implement-specs`, and `optimize`, which runs all three
 - GitHub workflows call skills by their slash name, so renaming a skill means updating `.github/workflows/`

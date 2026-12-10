@@ -8,4 +8,6 @@ Every blog post Claude drafts for adamslaker.dev is saved here first, untouched,
 
 This repo is public, so a draft here can be read before the post goes live.
 
+Claude saves drafts here with the `blog-router` skill, on a GitHub draft PR so nothing merges before you've read it. Ideas that aren't posts yet go in `digital-garden/` instead.
+
 See `.claude/skills/writing-style/README.md` for the whole loop.
