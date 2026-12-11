@@ -1,7 +1,7 @@
 ---
 stage: seed
 planted: 2026-12-10
-tended: 2026-12-10
+tended: 2026-12-11
 title:
 point:
 audience:
@@ -20,6 +20,10 @@ From a voice brainstorm on Dec 10, 2026. Quotes are Adam's words, lightly cleane
 
 - [The patterns didn't change. The speed did.](../blog-drafts/the-patterns-didnt-change-the-speed-did.md): introduced one-way and two-way doors, and shipping as many low and medium risk changes automatically as possible. This post would be that idea in practice.
 - Attention is the currency now (`blog-drafts/attention-is-the-currency-now.md`, on draft PR 69 when this was planted): one-way doors are what earn an interruption. This post is about how the rest gets out of the way.
+
+### Related
+
+- [Teaching an agent my voice](teaching-an-agent-my-voice.md): tunes voice rules from his edits the way this one tunes the classifier's rules from real PRs.
 
 ### Start with my personal site
 
