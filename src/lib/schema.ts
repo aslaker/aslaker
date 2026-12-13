@@ -1,6 +1,6 @@
 /** JSON-LD for the site, linked by @id so search engines see one person. */
 
-import { identity, socialLinks } from '../data/site-data'
+import { identity, services, socialLinks } from '../data/site-data'
 import type { Writing } from '../types'
 
 const PERSON_ID = `${identity.url}/#person`
@@ -14,7 +14,7 @@ const person = (): Node => ({
   '@type': 'Person',
   '@id': PERSON_ID,
   name: identity.name,
-  url: `${identity.url}/`,
+  url: `${identity.url}/about`,
   jobTitle: identity.jobTitles,
   address: {
     '@type': 'PostalAddress',
@@ -72,12 +72,40 @@ export function blogPostGraph(post: { writing: Writing; url: string; description
       image,
       datePublished: writing.publishedAt,
       dateModified: writing.updatedAt ?? writing.publishedAt,
-      author: { '@type': 'Person', '@id': PERSON_ID, name: identity.name, url: `${identity.url}/` },
+      author: { '@type': 'Person', '@id': PERSON_ID, name: identity.name, url: `${identity.url}/about` },
       keywords: writing.tags,
     },
     breadcrumbs([home, blog, [writing.title, url]]),
   )
 }
+
+const AREAS = ['Madison, Wisconsin', 'Dane County, Wisconsin', 'Milwaukee, Wisconsin', 'Midwest', 'United States']
+
+export const profileGraph = () =>
+  graph(
+    person(),
+    business(),
+    website(),
+    { '@type': 'ProfilePage', '@id': `${identity.url}/about`, mainEntity: { '@id': PERSON_ID } },
+    breadcrumbs([home, ['About', `${identity.url}/about`]]),
+  )
+
+export const consultingGraph = () =>
+  graph(
+    person(),
+    business(),
+    website(),
+    ...services.map((service) => ({
+      '@type': 'Service',
+      '@id': `${identity.url}/consulting#${service.id}`,
+      name: service.title,
+      description: service.description,
+      url: `${identity.url}/consulting`,
+      provider: { '@id': BUSINESS_ID },
+      areaServed: AREAS,
+    })),
+    breadcrumbs([home, ['Consulting', `${identity.url}/consulting`]]),
+  )
 
 /** Serialized for a script tag: post text can't close it early. */
 export function toJsonLd(data: Node): string {

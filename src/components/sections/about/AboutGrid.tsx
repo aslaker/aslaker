@@ -227,6 +227,11 @@ export function AboutGrid({
             </span>
             Explore Services
           </button>
+          <p className="mt-4">
+            <a href="/about" className="font-mono text-sm underline underline-offset-4" style={{ color: 'var(--theme-primary)' }}>
+              More about me
+            </a>
+          </p>
         </div>
       </div>
 

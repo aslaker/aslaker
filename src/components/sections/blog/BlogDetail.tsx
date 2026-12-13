@@ -278,7 +278,7 @@ export function BlogDetail({
               </time>
             )}
             <span className="text-zinc-700">•</span>
-            <a href="/#about" rel="author" className="transition-colors hover:text-lime-400">
+            <a href="/about" rel="author" className="transition-colors hover:text-lime-400">
               Adam Slaker
             </a>
             <span className="text-zinc-700">•</span>

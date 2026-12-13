@@ -1,0 +1,9 @@
+---
+import PageDocument from '../components/pages/PageDocument.astro'
+import { aboutPage } from '../data/pages'
+import { profileGraph, toJsonLd } from '../lib/schema'
+
+export const prerender = true
+---
+
+<PageDocument page={aboutPage} jsonLd={toJsonLd(profileGraph())} />

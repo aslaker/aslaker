@@ -64,6 +64,7 @@ const jsonLd = toJsonLd(blogPostGraph({ writing, url, description, image: ogImag
 		<meta name="description" content={description} />
 		<meta name="generator" content={Astro.generator} />
 		<link rel="canonical" href={url} />
+		<link rel="alternate" type="text/markdown" href={`/blog/${writing.slug}.md`} />
 		{seo.robots && <meta name="robots" content={seo.robots} />}
 		<script type="application/ld+json" is:inline set:html={jsonLd} />
 

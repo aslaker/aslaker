@@ -26,7 +26,15 @@ Use these everywhere, spelled the same way. Do not add a fact that isn't here wi
 | Profiles | https://github.com/aslaker, https://linkedin.com/in/adam-slaker |
 | Email | hello@adamslaker.dev |
 
-No employer appears anywhere. Experience and credentials come only from projects Adam has co-founded; ask which those are before presenting a project as his.
+No employer appears anywhere. Experience and credentials come only from Adam's own companies and projects:
+
+| Project | Relationship |
+|---|---|
+| Aperant, Tasterra | co-founder |
+| Spanreedr | LocalTech Labs product |
+| Ephemeris | personal pet project |
+
+10+ years in software. Clients: early stage founders, small engineering teams, and leaders at large companies struggling to start with AI. Remote first; in person around the Midwest, farther only occasionally. Engagement length is the client's choice; the weekly shape is agreed in conversation. Page copy lives in `src/data/pages.ts`.
 
 LocalTech Labs markets websites and AI voice agents to home services companies. This site is Adam's personal expertise. Link the two, but don't copy its keywords here or the two sites compete.
 
@@ -50,8 +58,8 @@ One page owns each cluster. Two pages chasing the same phrase split the signal.
 | URL | Job | State in December 2026 |
 |---|---|---|
 | `/` | Who Adam is, links to everything | exists |
-| `/about` | Bio, experience, profiles; the author page every post links to | to build |
-| `/consulting` | Services, how engagements work, areas served | to build |
+| `/about` | Bio, experience, profiles; the author page every post links to | exists |
+| `/consulting` | Services, how engagements work, areas served | exists |
 | `/blog`, `/blog/<slug>` | Expertise and citations | exists |
 | `/projects/<slug>` | Case study | only once there are 300+ words of real detail |
 
