@@ -1,6 +1,6 @@
 ---
 name: implement-specs
-description: Implement the pending accessibility and SEO remediation specs in docs/*/specs/pending/, in dependency order, verifying the build and tests after each wave and committing per wave. Use after accessibility-audit or seo-audit has written specs, when asked to fix the audit findings, or as the last stage of optimize. Only run it when asked, since it changes source code and makes commits.
+description: Implement the pending accessibility and SEO remediation specs in docs/*/specs/pending/, in dependency order, verifying the build and tests after each wave and committing per wave. Use after accessibility-audit or seo has written specs, when asked to fix the audit findings, or as the last stage of optimize. Only run it when asked, since it changes source code and makes commits.
 disable-model-invocation: true
 ---
 
