@@ -1,4 +1,5 @@
 ---
+import Fonts from '../../components/common/Fonts.astro'
 import '../../styles/global.css'
 import { getImage } from 'astro:assets'
 import { decodeSlug, getEmDashCollection, getEmDashEntry, getSeoMeta } from 'emdash'
@@ -95,6 +96,7 @@ const jsonLd = toJsonLd(blogPostGraph({ writing, url, description, image: ogImag
 		<!-- Favicon -->
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<link rel="alternate" type="application/rss+xml" title="Adam Slaker" href="/rss.xml" />
+		<Fonts />
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
 		<BlogDetailPage writing={writing} relatedWritings={related} client:load>

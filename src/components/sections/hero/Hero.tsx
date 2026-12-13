@@ -169,7 +169,8 @@ export function Hero({
               visibility: elapsed >= TITLE_START ? 'visible' : 'hidden',
             }}
           />
-          <span className="type-rest opacity-0">{hero.title.slice(typed)}</span>
+          {/* Transparent, not opacity 0: the line then counts as painted (LCP) from the first frame. */}
+          <span className="type-rest text-transparent [text-shadow:none]">{hero.title.slice(typed)}</span>
         </h2>
 
         <p

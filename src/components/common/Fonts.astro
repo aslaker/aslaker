@@ -1,0 +1,13 @@
+---
+// Web fonts load without blocking the first paint; text shows in the fallback
+// face until they arrive. The second sheet holds the fonts a visitor can pick.
+const sheets = [
+	'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap',
+	'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Sora:wght@300;400;500;600;700&family=Manrope:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Bricolage+Grotesque:wght@300;400;500;600;700&display=swap',
+]
+---
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+{sheets.map((href) => <link rel="stylesheet" href={href} media="print" onload="this.media='all'" />)}
+<noscript>{sheets.map((href) => <link rel="stylesheet" href={href} />)}</noscript>

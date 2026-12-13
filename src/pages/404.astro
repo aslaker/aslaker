@@ -1,4 +1,5 @@
 ---
+import Fonts from '../components/common/Fonts.astro'
 // Rendered on demand (not prerendered) so blog pages can rewrite to it for
 // a missing post. Astro also serves it for any unknown path.
 import '../styles/global.css'
@@ -12,6 +13,7 @@ import '../styles/global.css'
 		<meta name="robots" content="noindex" />
 		<title>Not found | Adam Slaker</title>
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<Fonts />
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
 		<main class="flex min-h-screen items-center justify-center px-4">

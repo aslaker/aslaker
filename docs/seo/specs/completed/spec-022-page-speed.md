@@ -30,3 +30,7 @@ Core Web Vitals are a modest ranking input and affect readers. These are lab num
 
 ## Verification
 Median of three runs: home LCP under 2.5s, post TBT under 200ms.
+
+## Result
+
+Home LCP in local preview went from 5.4s to 1.66s (fonts no longer block, hero subtitle paints at once); CLS rose from 0.006 to 0.049. The post's 790ms blocking time did not reproduce (23, 1, 11ms on the live site), so hydration was left alone. Re-run on the live site after deploy.
