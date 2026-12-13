@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PortableTextBlock } from 'emdash'
 import { portableTextToMarkdown } from 'emdash/client'
-import { extractText, imageUrl, postToMarkdown, readingTime, relatedWritings, tagsInUse, toWriting, type PostEntry } from './blog'
+import { postDescription, summarize, extractText, imageUrl, postToMarkdown, readingTime, relatedWritings, tagsInUse, toWriting, type PostEntry } from './blog'
 
 const block = (text: string): PortableTextBlock =>
   ({ _type: 'block', _key: text, style: 'normal', markDefs: [], children: [{ _type: 'span', _key: 's', text, marks: [] }] }) as unknown as PortableTextBlock
@@ -100,5 +100,24 @@ describe('blog helpers', () => {
         '',
       ].join('\n'),
     )
+  })
+})
+
+describe('post descriptions', () => {
+  const block = (text: string) => ({ _type: 'block', _key: text, children: [{ _type: 'span', text }] })
+
+  it('collapses a multi-line excerpt and cuts at a word', () => {
+    const result = summarize(`First line.\n${'word '.repeat(80)}`)
+    expect(result).not.toContain('\n')
+    expect(result.length).toBeLessThanOrEqual(160)
+    expect(result.endsWith('word…')).toBe(true)
+  })
+
+  it('leaves a short description alone', () => {
+    expect(postDescription('Short and clear.', [])).toBe('Short and clear.')
+  })
+
+  it('falls back to the first paragraph when there is no excerpt', () => {
+    expect(postDescription('  ', [block(''), block('Opening line.'), block('Second.')])).toBe('Opening line.')
   })
 })

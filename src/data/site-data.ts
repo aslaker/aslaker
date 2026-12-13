@@ -18,6 +18,26 @@ import type {
 } from "../types";
 
 // =============================================================================
+// Identity (structured data)
+// =============================================================================
+
+/** Facts search engines read about Adam. Keep them in step with the visible copy. */
+export const identity = {
+	name: "Adam Slaker",
+	url: "https://adamslaker.dev",
+	jobTitles: ["AI Consultant", "Agentic Engineer", "Fractional CTO"],
+	location: { city: "Madison", region: "WI", country: "US" },
+	knowsAbout: [
+		"Agentic engineering",
+		"Multi-agent systems",
+		"AI consulting",
+		"Fractional CTO services",
+		"Full-stack development",
+	],
+	business: { name: "LocalTech Labs", url: "https://localtechlabs.io" },
+};
+
+// =============================================================================
 // Navigation
 // =============================================================================
 

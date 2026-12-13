@@ -29,6 +29,7 @@ export interface PostEntry {
     content?: PortableTextBlock[]
     publishedAt: Date | null
     createdAt: Date
+    updatedAt?: Date
     terms?: Record<string, { label: string }[]>
   }
 }
@@ -86,9 +87,28 @@ export function toWriting(post: PostEntry): Writing {
     headerImage: image,
     imageAlt: data.featured_image?.alt ?? '',
     publishedAt: published.toISOString(),
+    updatedAt: data.updatedAt?.toISOString(),
     readTime: readingTime(data.content),
     tags: (data.terms?.tag ?? []).map((term) => term.label),
   }
+}
+
+const DESCRIPTION_LENGTH = 160
+
+/** One line of at most `max` characters, cut at a word boundary. */
+export function summarize(text: string, max = DESCRIPTION_LENGTH): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  if (line.length <= max) return line
+  const cut = line.slice(0, max)
+  const space = cut.lastIndexOf(' ')
+  return `${cut.slice(0, space > 0 ? space : max - 1).replace(/[\s,;:.]+$/, '')}…`
+}
+
+/** A post's meta description: the given text, or its first paragraph. */
+export function postDescription(text: string | null | undefined, blocks: PortableTextBlock[] | undefined): string {
+  if (text?.trim()) return summarize(text)
+  const first = blocks?.find((block) => extractText([block]).trim())
+  return summarize(first ? extractText([first]) : '')
 }
 
 /** Posts that share the most tags with `writing`, best match first. */

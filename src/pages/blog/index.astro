@@ -5,6 +5,7 @@ import { getEmDashCollection } from 'emdash'
 import { BlogListPage } from '../../components/BlogListPage'
 import { tagsInUse, toWriting } from '../../lib/blog'
 import { withThumbnails } from '../../lib/blog-images'
+import { blogIndexGraph, toJsonLd } from '../../lib/schema'
 
 const title = 'Blog | Adam Slaker'
 const description = 'Technical writing on AI/agentic engineering, cloud infrastructure, and building things that work.'
@@ -27,6 +28,7 @@ const tags = tagsInUse(writings)
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<meta name="description" content={description} />
 		<link rel="canonical" href="https://adamslaker.dev/blog" />
+		<script type="application/ld+json" is:inline set:html={toJsonLd(blogIndexGraph())} />
 		<meta name="generator" content={Astro.generator} />
 
 		<!-- Open Graph -->
