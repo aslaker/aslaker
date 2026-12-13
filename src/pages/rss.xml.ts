@@ -15,11 +15,12 @@ export const GET: APIRoute = async (context) => {
 		title: 'Adam Slaker',
 		description: 'Building intelligent systems that think, adapt, and ship.',
 		site: context.site ?? context.url.origin,
+		trailingSlash: false,
 		items: entries.map(toWriting).map((writing) => ({
 			title: writing.title,
 			pubDate: new Date(writing.publishedAt),
 			description: writing.excerpt,
-			link: `/blog/${writing.slug}/`,
+			link: `/blog/${writing.slug}`,
 			categories: writing.tags,
 		})),
 	})

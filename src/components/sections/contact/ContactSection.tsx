@@ -110,10 +110,10 @@ export function ContactSection({ onContactClick }: ContactSectionProps) {
 				</div>
 
 				<div className="reveal reveal-down delay-150" data-shown={headerInView}>
-					<h1 className="mb-4 text-3xl font-medium text-zinc-100 sm:text-4xl">
+					<h2 className="mb-4 text-3xl font-medium text-zinc-100 sm:text-4xl">
 						<span style={{ color: "var(--theme-primary-dark)" }}># </span>
 						Let&apos;s Build Something
-					</h1>
+					</h2>
 					<p className="mb-8 max-w-lg text-lg leading-relaxed text-zinc-300">
 						Whether you&apos;re looking to integrate AI into your product, need
 						a technical partner, or want to explore what&apos;s

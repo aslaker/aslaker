@@ -20,7 +20,12 @@ export default defineConfig({
 	integrations: [
 		react(),
 		mdx(),
-		sitemap(),
+		// Prerendered pages only; EmDash's /sitemap.xml lists the posts. URLs
+		// have no trailing slash, matching the canonical tags.
+		sitemap({
+			filter: (page) => !page.includes('/_emdash'),
+			serialize: (item) => ({ ...item, url: item.url.replace(/(?<=\.dev\/.+)\/$/, '') }),
+		}),
 		emdash({
 			// Binding names must match wrangler.jsonc.
 			// session + coalesce match EmDash's Cloudflare templates: reads a

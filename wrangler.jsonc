@@ -5,6 +5,12 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"main": "./src/worker.ts",
 
+	// The home page is prerendered. Without this, Cloudflare serves it as a
+	// static file and the redirect in src/worker.ts never runs.
+	"assets": {
+		"run_worker_first": ["/*", "!/_astro/*", "!/fonts/*", "!/projects/*"]
+	},
+
 	"observability": {
 		"logs": {
 			"enabled": true,
