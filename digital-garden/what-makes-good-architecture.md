@@ -22,4 +22,4 @@ From a voice call on Dec 13, 2026. Adam's words: "So the thought about architect
 
 ### Related
 
-- [The patterns didn't change, the speed did](../blog-drafts/the-patterns-didnt-change-the-speed-did.md) names architecture as one of the things still worth learning.
+- [The patterns didn't change. The speed did.](../blog-drafts/the-patterns-didnt-change-the-speed-did.md) names architecture as one of the things still worth learning.
