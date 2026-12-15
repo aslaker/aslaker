@@ -57,6 +57,7 @@ export const hero: Hero = {
 	name: "Adam Slaker",
 	title: "AI Consultant & Agentic Engineer",
 	tagline: "Building intelligent systems that think, adapt, and ship.",
+	location: "Based in Madison, Wisconsin. Working with teams locally and remotely.",
 	// Booking a call is the one ask; projects are the secondary path.
 	primaryCta: {
 		label: "Book a Call",

@@ -157,6 +157,7 @@ export interface Hero {
   name: string
   title: string
   tagline: string
+  location: string
   primaryCta: CtaButton
   secondaryCta: CtaButton
 }

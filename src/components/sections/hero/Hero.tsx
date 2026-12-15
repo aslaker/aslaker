@@ -178,6 +178,7 @@ export function Hero({
           data-shown={showContent}
         >
           {hero.tagline}
+          <span className="mt-3 block font-mono text-sm text-zinc-400">{hero.location}</span>
         </p>
 
         {/* CTAs */}
