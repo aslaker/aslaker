@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { FontProvider } from '../context/FontContext'
 import { ThemeProvider } from '../context/ThemeContext'
 import { AppShell } from './shell'
@@ -10,9 +10,9 @@ import { ContactSection, ContactModal } from './sections/contact'
 import { SectionDivider } from './ui/SectionDivider'
 import { MatrixBackground } from './common/MatrixBackground'
 import type { ContactFormData } from '../types'
+import { submitToHubSpot } from '../lib/hubspot'
 import {
   navigationItems,
-  withBlogNav,
   hero,
   socialLinks,
   projects,
@@ -25,54 +25,8 @@ import {
   calendarConfig,
 } from '../data/site-data'
 
-// HubSpot form submission helper
-async function submitToHubSpot(data: ContactFormData): Promise<void> {
-  const PORTAL_ID = '244730943'
-  const FORM_ID = 'b37ab0cf-6d37-4402-84bd-db2f039e971e'
-
-  const nameParts = data.name.trim().split(/\s+/)
-  const firstName = nameParts[0] || ''
-  const lastName = nameParts.slice(1).join(' ') || ''
-
-  const response = await fetch(
-    `https://api.hsforms.com/submissions/v3/integration/submit/${PORTAL_ID}/${FORM_ID}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: [
-          { name: 'firstname', value: firstName },
-          { name: 'lastname', value: lastName },
-          { name: 'email', value: data.email },
-          { name: 'company', value: data.company || '' },
-          { name: 'topic', value: data.topic },
-          { name: 'message', value: data.message },
-        ],
-      }),
-    }
-  )
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}))
-    console.error('HubSpot submission failed:', errorData)
-    throw new Error('Failed to submit form')
-  }
-}
-
 export function PortfolioApp() {
   const [isContactModalOpen, setIsContactModalOpen] = useState(false)
-  const [hasPosts, setHasPosts] = useState(false)
-
-  // The page is prerendered, so ask the Worker whether a post is published.
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch('/blog-status.json', { signal: controller.signal })
-      .then((res) => (res.ok ? (res.json() as Promise<{ hasPosts?: boolean }>) : null))
-      .then((data) => setHasPosts(Boolean(data?.hasPosts)))
-      .catch(() => {})
-    return () => controller.abort()
-  }, [])
-
   const handleContactClick = () => {
     setIsContactModalOpen(true)
   }
@@ -110,7 +64,7 @@ export function PortfolioApp() {
       <FontProvider>
         <MatrixBackground />
         <AppShell
-          navigationItems={withBlogNav(navigationItems, hasPosts)}
+          navigationItems={navigationItems}
           socialLinks={socialLinks}
           onBookCall={handleContactClick}
         >

@@ -76,6 +76,7 @@ export interface Writing {
   /** Alt text for the post's image, from EmDash. Empty means decorative. */
   imageAlt?: string
   publishedAt: string
+  updatedAt?: string
   readTime: number
   tags: string[]
 }
@@ -156,6 +157,7 @@ export interface Hero {
   name: string
   title: string
   tagline: string
+  location: string
   primaryCta: CtaButton
   secondaryCta: CtaButton
 }

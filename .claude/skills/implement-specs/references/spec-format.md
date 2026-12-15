@@ -1,6 +1,6 @@
 # Remediation Spec Format
 
-Shared by `accessibility-audit`, `seo-audit` and `implement-specs`. One file per issue, named `spec-NNN-short-description.md`, in `docs/<domain>/specs/pending/`. Numbers run per domain, starting after the highest existing number in `pending/`, `in-progress/` and `completed/`.
+Shared by `accessibility-audit`, `seo` and `implement-specs`. One file per issue, named `spec-NNN-short-description.md`, in `docs/<domain>/specs/pending/`. Numbers run per domain, starting after the highest existing number in `pending/`, `in-progress/` and `completed/`.
 
 ## Frontmatter
 

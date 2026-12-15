@@ -18,6 +18,9 @@ export const GET: APIRoute = async ({ params }) => {
 		headers: {
 			'Content-Type': 'text/markdown; charset=utf-8',
 			'Cache-Control': 'public, max-age=300',
+			// A copy for tools to read: keep it out of search and point at the page.
+			'X-Robots-Tag': 'noindex',
+			Link: `<https://adamslaker.dev/blog/${encodeURIComponent(slug)}>; rel="canonical"`,
 		},
 	})
 }

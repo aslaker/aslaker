@@ -1,10 +1,6 @@
 @import 'tailwindcss';
 
-/* Google Fonts - Base fonts */
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
-
-/* User-selectable fonts (the non-LLM choices) */
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Sora:wght@300;400;500;600;700&family=Manrope:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Bricolage+Grotesque:wght@300;400;500;600;700&display=swap');
+/* Web fonts are linked from src/components/common/Fonts.astro. */
 
 /* Default theme colors - will be overridden by ThemeContext */
 :root {

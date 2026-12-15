@@ -1,0 +1,5 @@
+name: audit-after-changes
+description: >
+  A good result runs the live check, judges findings against references/strategy.md,
+  writes or updates specs without duplicating open ones, recommends no per-city pages,
+  and changes no source code.

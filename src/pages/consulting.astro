@@ -1,0 +1,9 @@
+---
+import PageDocument from '../components/pages/PageDocument.astro'
+import { consultingPage } from '../data/pages'
+import { consultingGraph, toJsonLd } from '../lib/schema'
+
+export const prerender = true
+---
+
+<PageDocument page={consultingPage} jsonLd={toJsonLd(consultingGraph())} />

@@ -208,11 +208,12 @@ export function BlogDetail({
   children,
   hero,
 }: BlogDetailProps) {
-  const formattedDate = new Date(writing.publishedAt).toLocaleDateString('en-US', {
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  })
+  const formatDate = (date: string) =>
+    new Date(date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  const formattedDate = formatDate(writing.publishedAt)
+  // Shown only when the post changed on a later day than it was published.
+  const updated = writing.updatedAt && formatDate(writing.updatedAt)
+  const updatedDate = updated === formattedDate ? undefined : updated
 
   const renderedContent = useMemo(() => parseMarkdown(writing.content), [writing.content])
 
@@ -271,6 +272,15 @@ export function BlogDetail({
               <span className="text-lime-500/70">//</span>
               {formattedDate}
             </time>
+            {updatedDate && (
+              <time dateTime={writing.updatedAt} className="flex items-center gap-1.5">
+                Updated {updatedDate}
+              </time>
+            )}
+            <span className="text-zinc-700">•</span>
+            <a href="/about" rel="author" className="transition-colors hover:text-lime-400">
+              Adam Slaker
+            </a>
             <span className="text-zinc-700">•</span>
             <span className="flex items-center gap-1.5">
               <svg

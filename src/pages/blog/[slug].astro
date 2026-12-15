@@ -1,10 +1,12 @@
 ---
+import Fonts from '../../components/common/Fonts.astro'
 import '../../styles/global.css'
 import { getImage } from 'astro:assets'
-import { decodeSlug, getEmDashCollection, getEmDashEntry } from 'emdash'
+import { decodeSlug, getEmDashCollection, getEmDashEntry, getSeoMeta } from 'emdash'
 import { Image, PortableText } from 'emdash/ui'
 import { BlogDetailPage } from '../../components/BlogDetailPage'
-import { relatedWritings, toWriting } from '../../lib/blog'
+import { postDescription, relatedWritings, toWriting } from '../../lib/blog'
+import { blogPostGraph, toJsonLd } from '../../lib/schema'
 import { HERO_HEIGHT, HERO_WIDTH, resizedImageUrl, withThumbnails } from '../../lib/blog-images'
 
 const slug = decodeSlug(Astro.params.slug)
@@ -28,19 +30,30 @@ const related = await withThumbnails(
 	Astro.url.origin,
 )
 
-const title = `${writing.title} | Adam Slaker`
-const description = writing.excerpt
-const url = `https://adamslaker.dev/blog/${writing.slug}`
+// Whatever is typed into the entry's SEO panel wins over the post's own fields.
+const seo = getSeoMeta(post, {
+	siteTitle: 'Adam Slaker',
+	siteUrl: 'https://adamslaker.dev',
+	path: `/blog/${writing.slug}`,
+})
+const title = seo.title
+const description = postDescription(seo.description, post.data.content)
+const url = seo.canonical ?? `https://adamslaker.dev/blog/${writing.slug}`
 // A 1200x630 JPEG of the post's hero image, or the site's share image when it has none.
 const shareImage = await resizedImageUrl(getImage, writing.headerImage, Astro.url.origin, {
 	width: HERO_WIDTH,
 	height: HERO_HEIGHT,
 	format: 'jpg',
 })
-const ogImage = new URL(shareImage || '/og-image.png', 'https://adamslaker.dev').href
+const ogImage = seo.ogImage ?? new URL(shareImage || '/og-image.png', 'https://adamslaker.dev').href
 // Both the resized hero and the site image are 1200x630; an unresized outside image isn't.
-const ogImageIs1200x630 = !shareImage || shareImage !== writing.headerImage
-const ogImageAlt = shareImage ? writing.imageAlt : 'Adam Slaker, AI Consultant and Agentic Engineer'
+const ogImageIs1200x630 = !seo.ogImage && (!shareImage || shareImage !== writing.headerImage)
+const ogImageAlt = seo.ogImage
+	? writing.title
+	: shareImage
+		? writing.imageAlt
+		: 'Adam Slaker, AI Consultant and Agentic Engineer'
+const jsonLd = toJsonLd(blogPostGraph({ writing, url, description, image: ogImage }))
 ---
 
 <!doctype html>
@@ -51,6 +64,9 @@ const ogImageAlt = shareImage ? writing.imageAlt : 'Adam Slaker, AI Consultant a
 		<meta name="description" content={description} />
 		<meta name="generator" content={Astro.generator} />
 		<link rel="canonical" href={url} />
+		<link rel="alternate" type="text/markdown" href={`/blog/${writing.slug}.md`} />
+		{seo.robots && <meta name="robots" content={seo.robots} />}
+		<script type="application/ld+json" is:inline set:html={jsonLd} />
 
 		<!-- Open Graph -->
 		<meta property="og:title" content={title} />
@@ -81,6 +97,7 @@ const ogImageAlt = shareImage ? writing.imageAlt : 'Adam Slaker, AI Consultant a
 		<!-- Favicon -->
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<link rel="alternate" type="application/rss+xml" title="Adam Slaker" href="/rss.xml" />
+		<Fonts />
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
 		<BlogDetailPage writing={writing} relatedWritings={related} client:load>

@@ -18,31 +18,36 @@ import type {
 } from "../types";
 
 // =============================================================================
+// Identity (structured data)
+// =============================================================================
+
+/** Facts search engines read about Adam. Keep them in step with the visible copy. */
+export const identity = {
+	name: "Adam Slaker",
+	url: "https://adamslaker.dev",
+	jobTitles: ["AI Consultant", "Agentic Engineer", "Fractional CTO"],
+	location: { city: "Madison", region: "WI", country: "US" },
+	knowsAbout: [
+		"Agentic engineering",
+		"Multi-agent systems",
+		"AI consulting",
+		"Fractional CTO services",
+		"Full-stack development",
+	],
+	business: { name: "LocalTech Labs", url: "https://localtechlabs.io" },
+};
+
+// =============================================================================
 // Navigation
 // =============================================================================
 
 export const navigationItems: NavigationItem[] = [
 	{ label: "Projects", href: "#projects" },
-	{ label: "About", href: "#about" },
-	{ label: "Consulting", href: "#consulting" },
+	{ label: "About", href: "/about" },
+	{ label: "Consulting", href: "/consulting" },
+	{ label: "Blog", href: "/blog" },
 	{ label: "Contact", href: "#contact" },
 ];
-
-// Shown before Contact once a post is published (see withBlogNav).
-export const blogNavItem: NavigationItem = { label: "Blog", href: "/blog" };
-
-/** Adds the Blog link before Contact when the blog has a published post. */
-export function withBlogNav(
-	items: NavigationItem[],
-	hasPosts: boolean,
-): NavigationItem[] {
-	if (!hasPosts || items.some((item) => item.href === blogNavItem.href)) {
-		return items;
-	}
-	const contactIndex = items.findIndex((item) => item.href === "#contact");
-	const at = contactIndex === -1 ? items.length : contactIndex;
-	return [...items.slice(0, at), blogNavItem, ...items.slice(at)];
-}
 
 // =============================================================================
 // Hero
@@ -52,6 +57,7 @@ export const hero: Hero = {
 	name: "Adam Slaker",
 	title: "AI Consultant & Agentic Engineer",
 	tagline: "Building intelligent systems that think, adapt, and ship.",
+	location: "Based in Madison, Wisconsin. Working with teams locally and remotely.",
 	// Booking a call is the one ask; projects are the secondary path.
 	primaryCta: {
 		label: "Book a Call",
@@ -222,12 +228,12 @@ export const consultingCta: CTA = {
 	text: "Book a Call",
 	subtext: "30-minute conversation to explore how I can help",
 	href: "#contact",
-	attribution: "via Local Tech Labs",
+	attribution: "via LocalTech Labs",
 };
 
 export const localTechLabsCallout: LocalTechLabsCallout = {
-	text: "Run a home services business? Local Tech Labs builds fast websites and AI voice agents for home services companies.",
-	linkText: "See what Local Tech Labs builds",
+	text: "Run a home services business? LocalTech Labs builds fast websites and AI voice agents for home services companies.",
+	linkText: "See what LocalTech Labs builds",
 	href: "https://localtechlabs.io",
 };
 

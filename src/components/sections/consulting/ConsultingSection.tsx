@@ -93,6 +93,9 @@ export function ConsultingSection({
             <p className="mt-1 font-mono text-xs text-zinc-600 italic">
               {cta.attribution}
             </p>
+            <a href="/consulting" className="mt-3 inline-block font-mono text-sm underline underline-offset-4" style={{ color: 'var(--theme-primary)' }}>
+              How engagements work
+            </a>
           </div>
 
           <div className="reveal text-center delay-150" data-shown={ctaInView}>
