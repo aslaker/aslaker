@@ -47,6 +47,7 @@ export const css = {
 	}),
 	rowTitle: { fontSize: 14, fontWeight: 500, textTransform: "none", color: "var(--text-color-kumo-strong)" } satisfies S,
 	rowMeta: { fontSize: 12, color: "var(--text-color-kumo-subtle)" } satisfies S,
+	problem: { fontSize: 12, color: "var(--text-color-kumo-danger)", lineHeight: 1.4 } satisfies S,
 	link: { color: "var(--text-color-kumo-link)", display: "inline-flex", gap: 4, alignItems: "center", textDecoration: "none" } satisfies S,
 	facts: { display: "grid", gridTemplateColumns: "90px 1fr", gap: "8px 12px", margin: "14px 0 0", fontSize: 14 } satisfies S,
 	dt: { color: "var(--text-color-kumo-subtle)" } satisfies S,

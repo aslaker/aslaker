@@ -41,3 +41,6 @@ data.db-*
 .bmad-loop/cache/
 .bmad-loop/policy.toml
 _bmad/render/
+
+# Writing Studio sessions (dev only)
+.studio/

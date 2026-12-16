@@ -100,3 +100,4 @@ Verify: Adam runs two panel rounds on a ready idea, pins v2, creates the EmDash 
 - Human step: Adam creates a personal access token (scopes `content:read`, `content:write`, `schema:read`) per the source doc's spike results and adds it to `.dev.vars`. The story adds the token variable, commented, to `.dev.vars.example`.
 - Open question: Real-session cost of the Opus/Sonnet split (REQ-25). Record the reported cost of one panel round in the PR; Adam decides whether to change it.
 - High-risk check beyond the criteria: after hand-off, confirm in the EmDash admin that the post's status is draft, not published, and no other post changed.
+- From story 1: studio agents get Read, Grep and Glob pre-approved for any path (allowedTools in plugins/writing-studio/src/server/agent.ts), so scope or deny reads of .dev.vars and .wrangler/ before the EmDash token lands in .dev.vars.

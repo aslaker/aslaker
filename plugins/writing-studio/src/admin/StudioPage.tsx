@@ -1,5 +1,6 @@
-// PROTOTYPE: works end to end on synthetic data (synthetic.ts). Nothing here
-// reads files, calls a model or writes to EmDash; state lives in this page.
+// The Writing Studio page. Garden ideas, drafts and drafting sessions come
+// from the dev-only /__studio middleware, where the Drafter runs through the
+// Claude Agent SDK. Shaping is still synthetic (synthetic.ts) until story 3.
 import { Badge, Button } from "@cloudflare/kumo";
 import {
   ArrowBendUpLeft,
@@ -19,51 +20,41 @@ import {
 } from "@phosphor-icons/react";
 import * as React from "react";
 
+import type { SessionView } from "../server/types.ts";
+import {
+  getDrafts,
+  getEmDashDrafts,
+  getGarden,
+  getSession,
+  sendTurn,
+  startSession,
+  stopTurn,
+  StudioApiError,
+} from "./api";
 import {
   agents,
-  drafts,
-  garden as initialGarden,
   shapingProposals,
-  type AgentReply,
+  type DraftItem,
+  type GardenEntry,
   type GardenItem,
-  type ShapingProposal,
+  type Status,
 } from "./mock";
-import { css } from "./styles";
 import {
-  draftRound,
-  firstDraft,
-  gardenPreview,
-  shapingRound,
-  type Field,
-  type Target,
-} from "./synthetic";
-
-type Phase = "idle" | "shaping" | "drafting" | "handedOff";
-type Status =
-  "seed" | "growing" | "ready" | "drafting" | "in EmDash" | "published";
-
-interface Round {
-  id: number;
-  kind: "shaping" | "drafting";
-  user?: { text: string; target: Target };
-  replies: AgentReply[];
-}
-
-interface Session {
-  phase: Phase;
-  rounds: Round[];
-  proposal: ShapingProposal;
-  changed: Field[];
-  edited: Field[];
-  draft: string;
-  version: number;
-  pinned: number | null;
-  versions: Record<number, string>;
-}
+  draftingSession,
+  emptySession,
+  type Phase,
+  type Round,
+  type Session,
+} from "./session";
+import { css } from "./styles";
+import { gardenPreview, shapingRound, type Field, type Target } from "./synthetic";
 
 const TODAY = "2026-12-16";
 const FIELDS: Field[] = ["title", "point", "audience"];
 const SHAPERS = ["clio", "skeptic"];
+const DRAFTERS = ["drafter"];
+const FIRST_MESSAGE = "Write the first draft.";
+const SELECTED_KEY = "writing-studio:selected";
 
 const statusOrder: Status[] = [
   "seed",
@@ -89,6 +80,7 @@ const statusHelp: Record<Status, string> = {
   published: "Live on the site",
 };
 
+const isIdea = (g: GardenEntry): g is GardenItem => g.error === undefined;
 const needsShaping = (g: GardenItem) => !g.title || !g.point || !g.audience;
 const fromSlug = (slug: string) => {
   const w = slug.replaceAll("-", " ");
@@ -96,60 +88,139 @@ const fromSlug = (slug: string) => {
 };
 const agentName = (id: string) =>
   id === "all" ? "Whole panel" : (agents.find((a) => a.id === id)?.name ?? id);
-const emptySession = (g: GardenItem): Session => ({
-  phase: "idle",
-  rounds: [],
-  proposal: {
-    title: g.title ?? "",
-    point: g.point ?? "",
-    audience: g.audience ?? "",
-  },
-  changed: [],
-  edited: [],
-  draft: "",
-  version: 0,
-  pinned: null,
-  versions: {},
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+const readSelected = () => {
+  try {
+    return localStorage.getItem(SELECTED_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const toDraftItem = (d: {
+  slug: string;
+  title: string;
+  created?: string;
+  words: number;
+}): DraftItem => ({
+  key: `blog-drafts:${d.slug}`,
+  title: d.title,
+  where: "blog-drafts",
+  date: d.created,
+  words: d.words,
 });
 
 export function StudioPage() {
   const [tab, setTab] = React.useState<"garden" | "drafts">("garden");
-  const [garden, setGarden] = React.useState(initialGarden);
-  const [selectedSlug, setSelectedSlug] = React.useState(
-    initialGarden[0]!.slug,
+  const [garden, setGarden] = React.useState<GardenEntry[] | null>(null);
+  const [gardenError, setGardenError] = React.useState<string | null>(null);
+  const [fileDrafts, setFileDrafts] = React.useState<DraftItem[]>([]);
+  const [fileDraftsError, setFileDraftsError] = React.useState<string | null>(
+    null,
+  );
+  const [emdashDrafts, setEmdashDrafts] = React.useState<DraftItem[]>([]);
+  const [emdashError, setEmdashError] = React.useState<string | null>(null);
+  const [selectedSlug, setSelectedSlug] = React.useState<string | null>(
+    readSelected,
   );
   const [sessions, setSessions] = React.useState<Record<string, Session>>({});
-  const [panel, setPanel] = React.useState<string[]>(agents.map((a) => a.id));
+  /** Why an idea's session couldn't load or start, or its last send failed. */
+  const [problems, setProblems] = React.useState<Record<string, string>>({});
+  /** The Drafter's text so far, for each idea with a turn running. */
+  const [streams, setStreams] = React.useState<Record<string, string>>({});
+  const [starting, setStarting] = React.useState(false);
   const [target, setTarget] = React.useState<Target>("all");
   const [message, setMessage] = React.useState("");
   const [withNotes, setWithNotes] = React.useState(true);
   const [listOpen, setListOpen] = React.useState(false);
   const [viewVersion, setViewVersion] = React.useState<number | null>(null);
-  const [stream, setStream] = React.useState<{
-    slug: string;
-    roundId: number;
-    tick: number;
-  } | null>(null);
   const nextId = React.useRef(1);
 
-  const selected = garden.find((g) => g.slug === selectedSlug)!;
-  const session = sessions[selected.slug] ?? emptySession(selected);
-  const shaping = needsShaping(selected);
-  const streaming = stream?.slug === selected.slug;
+  const ideas = garden?.filter(isIdea) ?? [];
+  const selected = ideas.find((g) => g.slug === selectedSlug) ?? ideas[0];
+  const session = selected
+    ? (sessions[selected.slug] ?? emptySession(selected))
+    : null;
+  const streamText = selected ? streams[selected.slug] : undefined;
+  const streaming = streamText !== undefined;
+  const problem = selected ? problems[selected.slug] : undefined;
 
-  const statusOf = (g: GardenItem): Status => {
-    const p = sessions[g.slug]?.phase;
-    if (g.stage === "published") return "published";
-    if (p === "handedOff") return "in EmDash";
-    if (p === "drafting") return "drafting";
-    return g.stage;
+  const setProblem = (slug: string, text: string | null) =>
+    setProblems(({ [slug]: _, ...rest }) =>
+      text === null ? rest : { ...rest, [slug]: text },
+    );
+
+  const loadGarden = React.useCallback(async () => {
+    try {
+      setGarden(await getGarden());
+      setGardenError(null);
+    } catch (err) {
+      setGardenError(errorText(err));
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadGarden();
+    getDrafts().then(
+      (files) => {
+        setFileDrafts(files.map(toDraftItem));
+        setFileDraftsError(null);
+      },
+      (err) => setFileDraftsError(errorText(err)),
+    );
+    getEmDashDrafts().then(setEmdashDrafts, (err) =>
+      setEmdashError(errorText(err)),
+    );
+  }, [loadGarden]);
+
+  /** Loads the idea's session from disk into the page. */
+  const loadSession = async (item: GardenItem) => {
+    try {
+      const view = await getSession(item.slug);
+      if (!view) {
+        throw new Error(
+          `The session for ${item.slug} is missing from .studio/sessions/.`,
+        );
+      }
+      setSessions((all) => ({
+        ...all,
+        [item.slug]: draftingSession(item, view),
+      }));
+      return view;
+    } catch (err) {
+      setProblem(item.slug, `Couldn't open the session: ${errorText(err)}`);
+      return null;
+    }
   };
 
-  const update = (fn: (s: Session) => Session) =>
+  // Opening an idea that has a drafting session (or reloading with one
+  // open) shows that session with every earlier turn.
+  const openSlug = selected?.status === "drafting" ? selected.slug : null;
+  const opened = openSlug ? sessions[openSlug]?.phase === "drafting" : false;
+  React.useEffect(() => {
+    if (selected && openSlug && !opened) void loadSession(selected);
+    // Keyed on the slug: `selected` is a new object after every garden fetch,
+    // and loadSession only uses state setters.
+  }, [openSlug, opened]);
+
+  const select = (slug: string) => {
+    setSelectedSlug(slug);
+    setViewVersion(null);
+    try {
+      localStorage.setItem(SELECTED_KEY, slug);
+    } catch {
+      // Private mode: the selection just won't survive a reload.
+    }
+  };
+
+  const update = (fn: (s: Session) => Session) => {
+    if (!selected) return;
     setSessions((all) => ({
       ...all,
       [selected.slug]: fn(all[selected.slug] ?? emptySession(selected)),
     }));
+  };
 
   const addRound = (
     s: Session,
@@ -159,56 +230,85 @@ export function StudioPage() {
     return [{ ...s, rounds: [...s.rounds, { ...round, id }] }, id];
   };
 
-  // Fake streaming: reveal the newest round a few characters at a time.
-  React.useEffect(() => {
-    if (!stream) return;
-    const round = sessions[stream.slug]?.rounds.find(
-      (r) => r.id === stream.roundId,
-    );
-    const longest = Math.max(
-      0,
-      ...(round?.replies.map((r) => r.text.length) ?? [0]),
-    );
-    if (stream.tick * 12 >= longest) {
-      setStream(null);
-      return;
+  /** Sends one message to the Drafter and streams the reply into the page. */
+  const draftTurn = async (item: GardenItem, text: string) => {
+    const slug = item.slug;
+    setProblem(slug, null);
+    setStreams((s) => ({ ...s, [slug]: "" }));
+    setSessions((all) => {
+      const s = all[slug];
+      if (!s) return all;
+      const round: Round = {
+        id: s.rounds.length + 1,
+        kind: "drafting",
+        user: { text, target: "drafter" },
+        replies: [{ agentId: "drafter", text: "", version: s.version + 1 }],
+      };
+      return { ...all, [slug]: { ...s, rounds: [...s.rounds, round] } };
+    });
+    const end = await sendTurn(slug, text, {
+      onDelta: (t) =>
+        setStreams((s) =>
+          s[slug] === undefined ? s : { ...s, [slug]: s[slug] + t },
+        ),
+      onReset: () =>
+        setStreams((s) => (s[slug] === undefined ? s : { ...s, [slug]: "" })),
+    });
+    // Keep the streamed text up until the saved turns load, so the draft
+    // pane doesn't fall back to the previous version in between.
+    const view = await loadSession(item);
+    setStreams(({ [slug]: _, ...rest }) => rest);
+    // A failed reply is saved and shows in the thread. A send that never
+    // reached the Drafter (a 409, say) isn't, so say so by the composer.
+    const last = view?.turns[view.turns.length - 1];
+    if (end.type === "error" && !(last?.role === "agent" && last.error)) {
+      setProblem(slug, `The message didn't go through: ${end.message}`);
+      // Give Adam his words back unless he has started typing again.
+      setMessage((m) => m || text);
     }
-    const t = setTimeout(
-      () => setStream((s) => (s ? { ...s, tick: s.tick + 1 } : s)),
-      25,
-    );
-    return () => clearTimeout(t);
-  }, [stream, sessions]);
+  };
+
+  const startDrafting = async () => {
+    if (!selected || starting) return;
+    const item = selected;
+    setStarting(true);
+    setProblem(item.slug, null);
+    setViewVersion(null);
+    try {
+      let view: SessionView;
+      try {
+        view = await startSession(item.slug);
+      } catch (err) {
+        // Started elsewhere (another tab, say): open that session instead.
+        if (!(err instanceof StudioApiError && err.status === 409)) throw err;
+        await loadSession(item);
+        void loadGarden();
+        return;
+      }
+      setSessions((all) => ({
+        ...all,
+        [item.slug]: draftingSession(item, view),
+      }));
+      void loadGarden();
+      setStarting(false);
+      await draftTurn(item, FIRST_MESSAGE);
+    } catch (err) {
+      setProblem(item.slug, `Couldn't start drafting: ${errorText(err)}`);
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const stop = () => {
-    if (!stream) return;
-    const cut = stream.tick * 12;
-    setSessions((all) => {
-      const s = all[stream.slug]!;
-      return {
-        ...all,
-        [stream.slug]: {
-          ...s,
-          rounds: s.rounds.map((r) =>
-            r.id === stream.roundId
-              ? {
-                  ...r,
-                  replies: r.replies.map((x) => ({
-                    ...x,
-                    text:
-                      x.text.slice(0, cut) +
-                      (x.text.length > cut ? " [stopped]" : ""),
-                  })),
-                }
-              : r,
-          ),
-        },
-      };
-    });
-    setStream(null);
+    if (!selected) return;
+    const slug = selected.slug;
+    stopTurn(slug).catch((err) =>
+      setProblem(slug, `Couldn't stop the Drafter: ${errorText(err)}`),
+    );
   };
 
   const startShaping = () => {
+    if (!selected) return;
     const seed = shapingProposals[selected.slug] ?? {
       title: fromSlug(selected.slug),
       point: selected.seed,
@@ -217,7 +317,7 @@ export function StudioPage() {
     const fresh = emptySession(selected);
     const res = shapingRound(null, "all", fresh.proposal, selected, 0, seed);
     const proposal = { ...fresh.proposal, ...res.changes };
-    const [s, id] = addRound(
+    const [s] = addRound(
       {
         ...fresh,
         phase: "shaping",
@@ -228,76 +328,39 @@ export function StudioPage() {
     );
     update(() => s);
     setTarget("all");
-    setStream({ slug: selected.slug, roundId: id, tick: 0 });
-  };
-
-  const startDrafting = () => {
-    setViewVersion(null);
-    const fresh = emptySession(selected);
-    const draft = firstDraft(selected);
-    const res = draftRound(null, "all", draft, 0, panel);
-    const [s, id] = addRound(
-      {
-        ...fresh,
-        phase: "drafting",
-        draft,
-        version: 1,
-        versions: { 1: draft },
-      },
-      { kind: "drafting", replies: res.replies },
-    );
-    update(() => s);
-    setTarget("all");
-    setStream({ slug: selected.slug, roundId: id, tick: 0 });
   };
 
   const send = () => {
     const text = message.trim();
-    if (!text || streaming) return;
-    const seed = shapingProposals[selected.slug] ?? session.proposal;
-    // Compute from the current session so the new round's id is known synchronously.
-    const s = session;
-    let next: Session;
-    let id: number;
-    if (s.phase === "shaping") {
-      const res = shapingRound(
-        text,
-        target,
-        s.proposal,
-        selected,
-        s.rounds.length,
-        seed,
-      );
-      const changed = Object.keys(res.changes) as Field[];
-      [next, id] = addRound(
-        {
-          ...s,
-          proposal: { ...s.proposal, ...res.changes },
-          changed,
-          edited: s.edited.filter((f) => !changed.includes(f)),
-        },
-        { kind: "shaping", user: { text, target }, replies: res.replies },
-      );
-    } else {
-      const res = draftRound(text, target, s.draft, s.version, panel);
-      const drafterRan = res.replies.some((r) => r.agentId === "drafter");
-      const version = drafterRan ? s.version + 1 : s.version;
-      [next, id] = addRound(
-        {
-          ...s,
-          draft: res.draft,
-          version,
-          versions: drafterRan
-            ? { ...s.versions, [version]: res.draft }
-            : s.versions,
-        },
-        { kind: "drafting", user: { text, target }, replies: res.replies },
-      );
-    }
-    update(() => next);
+    if (!text || streaming || !selected || !session) return;
     setViewVersion(null);
     setMessage("");
-    setStream({ slug: selected.slug, roundId: id, tick: 0 });
+    if (session.phase === "drafting") {
+      void draftTurn(selected, text);
+      return;
+    }
+    // Shaping is synthetic until story 3.
+    const s = session;
+    const seed = shapingProposals[selected.slug] ?? s.proposal;
+    const res = shapingRound(
+      text,
+      target,
+      s.proposal,
+      selected,
+      s.rounds.length,
+      seed,
+    );
+    const changed = Object.keys(res.changes) as Field[];
+    const [next] = addRound(
+      {
+        ...s,
+        proposal: { ...s.proposal, ...res.changes },
+        changed,
+        edited: s.edited.filter((f) => !changed.includes(f)),
+      },
+      { kind: "shaping", user: { text, target }, replies: res.replies },
+    );
+    update(() => next);
   };
 
   const editField = (f: Field, value: string) =>
@@ -316,19 +379,22 @@ export function StudioPage() {
         .map((x) => `${agentName(x.agentId)}: ${x.summary}`),
     ]);
 
+  // Synthetic: changes the list in this page only. Story 3 writes the file.
   const writeToGarden = () => {
+    if (!selected || !session) return;
     const preview = gardenPreview(selected, session.proposal, null, TODAY);
     const stage = preview.text.match(/stage: (\w+)/)![1] as GardenItem["stage"];
     const notes = withNotes ? shapingNotes(session) : [];
     setGarden((gs) =>
-      gs.map((g) =>
-        g.slug === selected.slug
+      (gs ?? []).map((g) =>
+        g.slug === selected.slug && isIdea(g)
           ? {
               ...g,
               title: session.proposal.title || undefined,
               point: session.proposal.point || undefined,
               audience: session.proposal.audience || undefined,
               stage,
+              status: stage,
               tended: TODAY,
               notes: [...(g.notes ?? []), ...notes],
             }
@@ -338,14 +404,26 @@ export function StudioPage() {
     update(() => emptySession(selected));
   };
 
-  const createDraft = () => update((s) => ({ ...s, phase: "handedOff" }));
-
-  const inSession = session.phase === "shaping" || session.phase === "drafting";
+  const inSession =
+    session?.phase === "shaping" || session?.phase === "drafting";
+  const drafting = session?.phase === "drafting";
   const showList = !inSession || listOpen;
-  const latestRound = session.rounds[session.rounds.length - 1];
-  const reveal = (roundId: number) =>
-    streaming && stream!.roundId === roundId ? stream!.tick * 12 : Infinity;
+  // While the Drafter writes, its text so far shows as the next version.
+  const shown =
+    session && drafting && streamText !== undefined
+      ? {
+          ...session,
+          version: session.version + 1,
+          versions: {
+            ...session.versions,
+            [session.version + 1]: streamText,
+          },
+        }
+      : session;
+  const liveRoundId =
+    streaming && session ? session.rounds[session.rounds.length - 1]?.id : undefined;
 
+  const draftRows = [...fileDrafts, ...emdashDrafts];
   const list = (
     <aside
       style={{
@@ -366,41 +444,90 @@ export function StudioPage() {
           >
             {t === "garden" ? <Leaf size={14} /> : <FileText size={14} />}
             {t === "garden"
-              ? `Garden (${garden.length})`
-              : `Drafts (${drafts.length})`}
+              ? `Garden (${garden?.length ?? 0})`
+              : `Drafts (${draftRows.length})`}
           </button>
         ))}
       </div>
       <ul style={css.list}>
-        {tab === "garden"
-          ? garden.map((g) => (
-              <li key={g.slug}>
-                <button
-                  style={css.row(selected.slug === g.slug)}
-                  onClick={() => setSelectedSlug(g.slug)}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: 8,
-                    }}
-                  >
-                    <span style={css.rowTitle}>
-                      {g.title ?? fromSlug(g.slug)}
-                    </span>
-                    <StatusBadge status={statusOf(g)} />
-                  </div>
-                  <span style={css.rowMeta}>
-                    tended {g.tended} · {g.words} words
-                    {sessions[g.slug]?.phase === "shaping" ? " · shaping…" : ""}
-                  </span>
-                </button>
+        {tab === "garden" ? (
+          <>
+            {garden === null && !gardenError && (
+              <li style={css.rowMeta}>Loading ideas…</li>
+            )}
+            {gardenError && (
+              <li style={css.problem}>
+                Couldn't load digital-garden/: {gardenError}
               </li>
-            ))
-          : drafts.map((d) => (
-              <li key={d.slug}>
-                <div style={css.row(false)}>
+            )}
+            {garden?.map((g) =>
+              isIdea(g) ? (
+                <li key={g.slug}>
+                  <button
+                    style={css.row(selected?.slug === g.slug)}
+                    onClick={() => select(g.slug)}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={css.rowTitle}>
+                        {g.title ?? fromSlug(g.slug)}
+                      </span>
+                      <StatusBadge status={g.status} />
+                    </div>
+                    <span style={css.rowMeta}>
+                      {g.tended ? `tended ${g.tended} · ` : ""}
+                      {g.words} words
+                      {sessions[g.slug]?.phase === "shaping"
+                        ? " · shaping…"
+                        : ""}
+                      {streams[g.slug] !== undefined ? " · writing…" : ""}
+                    </span>
+                  </button>
+                </li>
+              ) : (
+                <li key={g.slug}>
+                  <button
+                    disabled
+                    style={{ ...css.row(false), cursor: "not-allowed" }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={css.rowTitle}>{g.slug}.md</span>
+                      <span style={{ flex: "none" }}>
+                        <Badge variant="error">can't read</Badge>
+                      </span>
+                    </div>
+                    <span style={css.problem}>{g.error}</span>
+                  </button>
+                </li>
+              ),
+            )}
+          </>
+        ) : (
+          <>
+            {fileDraftsError && (
+              <li style={css.problem}>
+                Couldn't load blog-drafts/: {fileDraftsError}
+              </li>
+            )}
+            {emdashError && (
+              <li style={css.problem}>
+                Couldn't load EmDash drafts: {emdashError}
+              </li>
+            )}
+            {draftRows.map((d) => (
+              <li key={d.key}>
+                <div style={{ ...css.row(false), cursor: "default" }}>
                   <div
                     style={{
                       display: "flex",
@@ -418,11 +545,17 @@ export function StudioPage() {
                     </span>
                   </div>
                   <span style={css.rowMeta}>
-                    {d.updated} · {d.words} words
+                    {[
+                      d.date &&
+                        `${d.where === "emdash" ? "updated" : "created"} ${d.date}`,
+                      d.words !== undefined && `${d.words} words`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                   <span style={{ ...css.rowMeta, marginTop: 6 }}>
-                    {d.where === "emdash" ? (
-                      <a href="#" style={css.link}>
+                    {d.href ? (
+                      <a href={d.href} style={css.link}>
                         Open in editor <ArrowSquareOut size={12} />
                       </a>
                     ) : (
@@ -432,6 +565,8 @@ export function StudioPage() {
                 </div>
               </li>
             ))}
+          </>
+        )}
       </ul>
       {tab === "garden" && <StatusLegend />}
     </aside>
@@ -445,10 +580,10 @@ export function StudioPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <h1 style={css.h1}>Writing Studio</h1>
               <Badge variant="beta">Local only</Badge>
-              <Badge variant="outline">Prototype · synthetic agents</Badge>
+              <Badge variant="outline">Shaping is synthetic</Badge>
             </div>
             <p style={css.subtle}>
-              Shape an idea, draft it with a panel of agents in your voice, then
+              Shape an idea, draft it with the Drafter in your voice, then
               finish it in the editor.
             </p>
           </div>
@@ -465,11 +600,21 @@ export function StudioPage() {
       >
         {showList && list}
 
-        {inSession ? (
+        {!selected || !session || !shown ? (
+          <section style={css.card}>
+            <p style={{ ...css.dd, margin: 0 }}>
+              {gardenError
+                ? "The garden list didn't load. Is the dev server running?"
+                : garden === null
+                  ? "Loading ideas…"
+                  : "No readable ideas in digital-garden/ yet."}
+            </p>
+          </section>
+        ) : inSession ? (
           <div style={css.workspace}>
             <SessionBar
               item={selected}
-              status={statusOf(selected)}
+              status={selected.status}
               phase={session.phase}
               listOpen={listOpen}
               onToggleList={() => setListOpen((o) => !o)}
@@ -496,41 +641,35 @@ export function StudioPage() {
                     />
                   </div>
                 ) : (
+                  // Pin and Create EmDash draft arrive with story 2.
                   <DraftPane
-                    session={session}
-                    viewVersion={viewVersion ?? session.version}
+                    session={shown}
+                    viewVersion={viewVersion ?? shown.version}
                     onView={setViewVersion}
-                    onPin={(v) => update((s) => ({ ...s, pinned: v }))}
-                    onCreate={createDraft}
-                    streamingText={
-                      streaming && latestRound
-                        ? (() => {
-                            const d = latestRound.replies.find(
-                              (r) => r.agentId === "drafter",
-                            );
-                            return d
-                              ? d.text.slice(0, reveal(latestRound.id))
-                              : undefined;
-                          })()
-                        : undefined
-                    }
+                    streamingText={streamText}
                     busy={streaming}
                   />
                 )}
               </section>
               <ThreadPane
                 session={session}
-                reveal={reveal}
+                liveRoundId={liveRoundId}
                 streaming={streaming}
-                target={target}
+                target={drafting ? "drafter" : target}
                 setTarget={setTarget}
-                targets={session.phase === "shaping" ? SHAPERS : panel}
+                targets={drafting ? DRAFTERS : SHAPERS}
+                allLabel={drafting ? undefined : "Clio and the Skeptic"}
+                sendNotice={
+                  drafting
+                    ? "Sends your message and the draft to Anthropic."
+                    : undefined
+                }
+                problem={problem}
                 message={message}
                 setMessage={setMessage}
                 onSend={send}
                 onStop={stop}
                 onView={(v) => setViewVersion(v)}
-                onPin={(v) => update((s) => ({ ...s, pinned: v }))}
               />
             </div>
           </div>
@@ -543,41 +682,53 @@ export function StudioPage() {
               minWidth: 0,
             }}
           >
-            <Steps phase={session.phase} shaping={shaping} />
-            <IdeaCard item={selected} status={statusOf(selected)} />
+            <Steps phase={session.phase} shaping={needsShaping(selected)} />
+            <IdeaCard item={selected} status={selected.status} />
             {session.phase === "idle" && (
               <div style={css.card}>
-                {shaping ? (
-                  <>
-                    <p style={{ ...css.dd, fontSize: 14, margin: 0 }}>
-                      This idea is missing a{" "}
-                      {[
-                        !selected.title && "title",
-                        !selected.point && "point",
-                        !selected.audience && "audience",
-                      ]
-                        .filter(Boolean)
-                        .join(", ")}
-                      . Clio and the Skeptic will help you find{" "}
-                      {selected.title || selected.point || selected.audience
-                        ? "the rest"
-                        : "them"}{" "}
-                      before anything gets drafted.
-                    </p>
-                    <StartRow
-                      icon={<NotePencil />}
-                      label="Shape this idea"
-                      onClick={startShaping}
-                    />
-                  </>
+                {selected.status === "drafting" ? (
+                  <p style={{ ...css.dd, fontSize: 14, margin: 0 }}>
+                    {problem ?? "Opening the drafting session…"}
+                  </p>
                 ) : (
                   <>
-                    <PanelPicker panel={panel} setPanel={setPanel} />
+                    {needsShaping(selected) && (
+                      <>
+                        <p style={{ ...css.dd, fontSize: 14, margin: 0 }}>
+                          This idea is missing a{" "}
+                          {[
+                            !selected.title && "title",
+                            !selected.point && "point",
+                            !selected.audience && "audience",
+                          ]
+                            .filter(Boolean)
+                            .join(", ")}
+                          . You can shape it with Clio and the Skeptic first,
+                          or draft it as it is.
+                        </p>
+                        <StartRow
+                          icon={<NotePencil />}
+                          label="Shape this idea (synthetic)"
+                          notice="Synthetic agents. Nothing leaves this machine."
+                          variant="secondary"
+                          onClick={startShaping}
+                        />
+                      </>
+                    )}
                     <StartRow
                       icon={<Sparkle />}
-                      label="Start drafting"
-                      onClick={startDrafting}
+                      label={starting ? "Starting…" : "Start drafting"}
+                      disabled={starting}
+                      onClick={() => void startDrafting()}
                     />
+                    {problem && (
+                      <p
+                        role="alert"
+                        style={{ ...css.problem, margin: "10px 0 0" }}
+                      >
+                        {problem}
+                      </p>
+                    )}
                   </>
                 )}
               </div>
@@ -594,6 +745,7 @@ export function StudioPage() {
     </div>
   );
 }
+
 function IdeaCard({ item, status }: { item: GardenItem; status: Status }) {
   return (
     <div style={css.card}>
@@ -650,25 +802,35 @@ function StartRow({
   icon,
   label,
   onClick,
+  disabled,
+  variant = "primary",
+  notice = "Sends this idea and your voice files to Anthropic.",
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
+  disabled?: boolean;
+  variant?: "primary" | "secondary";
+  notice?: string;
 }) {
   return (
     <div
       style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 14 }}
     >
-      <Button variant="primary" icon={icon} onClick={onClick}>
+      <Button
+        variant={variant}
+        icon={icon}
+        onClick={onClick}
+        disabled={disabled}
+      >
         {label}
       </Button>
-      <span style={css.muted}>
-        Sends this idea and your voice files to Anthropic.
-      </span>
+      <span style={css.muted}>{notice}</span>
     </div>
   );
 }
 
+/** Choosing the panel. Hidden until Clio, the Editor and the Skeptic join (story 2). */
 function PanelPicker({
   panel,
   setPanel,
@@ -812,16 +974,20 @@ const newParas = (text: string, prev?: string) => {
   return new Set(text.split("\n\n").flatMap((p, i) => (old.has(p) ? [] : [i])));
 };
 
+/** A one-line Markdown heading (#, ## or ###) as its text, or undefined. */
+const headingText = (p: string) => /^#{1,3} (.*)$/.exec(p)?.[1];
+
 function DraftPane(props: {
   session: Session;
   viewVersion: number;
   onView: (v: number) => void;
-  onPin: (v: number) => void;
-  onCreate: () => void;
+  /** Pin and hand-off; their buttons stay hidden without these (story 2). */
+  onPin?: (v: number) => void;
+  onCreate?: () => void;
   streamingText?: string;
   busy: boolean;
 }) {
-  const { session, viewVersion } = props;
+  const { session, viewVersion, onPin, onCreate } = props;
   const [showChanges, setShowChanges] = React.useState(true);
   const versions = Object.keys(session.versions)
     .map(Number)
@@ -832,7 +998,7 @@ function DraftPane(props: {
       ? props.streamingText
       : (session.versions[viewVersion] ?? "");
   const changed =
-    showChanges && !props.streamingText
+    showChanges && props.streamingText === undefined
       ? newParas(text, session.versions[viewVersion - 1])
       : new Set<number>();
   const pinned = session.pinned === viewVersion;
@@ -891,15 +1057,17 @@ function DraftPane(props: {
               Show changes
             </label>
           )}
-          <Button
-            size="xs"
-            variant={pinned ? "secondary" : "outline"}
-            icon={<PushPin />}
-            onClick={() => props.onPin(viewVersion)}
-            disabled={props.busy && isLatest}
-          >
-            {pinned ? "Pinned" : `Pin v${viewVersion}`}
-          </Button>
+          {onPin && (
+            <Button
+              size="xs"
+              variant={pinned ? "secondary" : "outline"}
+              icon={<PushPin />}
+              onClick={() => onPin(viewVersion)}
+              disabled={props.busy && isLatest}
+            >
+              {pinned ? "Pinned" : `Pin v${viewVersion}`}
+            </Button>
+          )}
         </span>
       </header>
       {summary && viewVersion > 1 && (
@@ -908,76 +1076,93 @@ function DraftPane(props: {
         </div>
       )}
       <article style={css.doc}>
-        {text.split("\n\n").map((p, i) =>
-          p.startsWith("## ") ? (
+        {!text && props.streamingText === undefined && (
+          <p style={css.muted}>
+            No draft yet. Send the Drafter a message to get one.
+          </p>
+        )}
+        {text.split("\n\n").map((p, i) => {
+          const heading = headingText(p);
+          return heading !== undefined ? (
             <h3
               key={i}
               style={{ ...css.docH, ...(changed.has(i) ? css.changed : {}) }}
             >
-              {p.slice(3)}
+              {heading}
             </h3>
           ) : (
             <p
               key={i}
               style={{
                 margin: "0 0 14px",
+                whiteSpace: "pre-wrap",
                 ...(changed.has(i) ? css.changed : {}),
               }}
             >
               {p}
             </p>
-          ),
-        )}
+          );
+        })}
         {props.streamingText !== undefined && isLatest && (
           <span style={css.caret}>▍</span>
         )}
       </article>
-      <footer style={css.paneFoot}>
-        <Button
-          variant="primary"
-          size="sm"
-          icon={<UploadSimple />}
-          disabled={!session.pinned || props.busy}
-          onClick={props.onCreate}
-        >
-          Create EmDash draft{session.pinned ? ` from v${session.pinned}` : ""}
-        </Button>
-        <span style={css.muted}>
-          {session.pinned
-            ? "Saves the first draft, creates the post, links the idea."
-            : "Pin a version first."}
-        </span>
-      </footer>
+      {onCreate && (
+        <footer style={css.paneFoot}>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<UploadSimple />}
+            disabled={!session.pinned || props.busy}
+            onClick={onCreate}
+          >
+            Create EmDash draft
+            {session.pinned ? ` from v${session.pinned}` : ""}
+          </Button>
+          <span style={css.muted}>
+            {session.pinned
+              ? "Saves the first draft, creates the post, links the idea."
+              : "Pin a version first."}
+          </span>
+        </footer>
+      )}
     </>
   );
 }
 
 function ThreadPane(props: {
   session: Session;
-  reveal: (roundId: number) => number;
+  /** The round whose Drafter reply is streaming. */
+  liveRoundId?: number;
   streaming: boolean;
   target: Target;
   setTarget: (t: Target) => void;
   targets: string[];
+  /** The "everyone" option in Send to; none when there's one agent. */
+  allLabel?: string;
+  /** Where Send sends your words, shown beside it. */
+  sendNotice?: string;
+  /** Why the last send failed, if it did. */
+  problem?: string;
   message: string;
   setMessage: (m: string) => void;
   onSend: () => void;
   onStop: () => void;
   onView: (v: number) => void;
-  onPin: (v: number) => void;
+  /** Pinning; its buttons stay hidden without this (story 2). */
+  onPin?: (v: number) => void;
 }) {
-  const { session } = props;
+  const { session, onPin } = props;
   const scroller = React.useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
   const shapingPhase = session.phase === "shaping";
   const lastId = session.rounds[session.rounds.length - 1]?.id;
-  const tick = props.streaming ? props.reveal(lastId ?? -1) : 0;
 
   // Keep the newest message in view as rounds arrive and stream.
   React.useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [session.rounds.length, tick, props.streaming]);
+  }, [session.rounds.length, props.streaming]);
 
   return (
     <section style={css.pane} aria-label="Conversation">
@@ -991,7 +1176,6 @@ function ThreadPane(props: {
       </header>
       <div ref={scroller} style={css.thread}>
         {session.rounds.map((r) => {
-          const reveal = props.reveal(r.id);
           const isLatest = r.id === lastId;
           return (
             <div key={r.id} style={{ display: "grid", gap: 8 }}>
@@ -1018,7 +1202,8 @@ function ThreadPane(props: {
                 .map((x) => {
                   const a = agents.find((g) => g.id === x.agentId)!;
                   const key = `${r.id}:${x.agentId}`;
-                  const live = reveal !== Infinity && reveal < x.text.length;
+                  const live =
+                    r.id === props.liveRoundId && x.agentId === "drafter";
                   const isDraft =
                     x.agentId === "drafter" && x.version !== undefined;
                   const open = expanded[key] ?? isLatest;
@@ -1041,11 +1226,19 @@ function ThreadPane(props: {
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap",
                             flex: 1,
+                            ...(x.error !== undefined ? css.problem : {}),
                           }}
+                          title={x.error}
                         >
                           {isDraft
-                            ? `wrote v${x.version}${x.summary ? ` · ${x.summary}` : ""}`
-                            : x.summary}
+                            ? live
+                              ? `writing v${x.version}…`
+                              : `wrote v${x.version}${x.summary ? ` · ${x.summary}` : ""}`
+                            : x.stopped
+                              ? "stopped"
+                              : x.error !== undefined
+                                ? `failed: ${x.error}`
+                                : x.summary}
                         </span>
                         {!live && !isDraft && (
                           <button
@@ -1059,43 +1252,44 @@ function ThreadPane(props: {
                       </div>
                       {isDraft ? (
                         <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            icon={<Eye />}
-                            onClick={() => props.onView(x.version!)}
-                          >
-                            View
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant={
-                              session.pinned === x.version
-                                ? "secondary"
-                                : "ghost"
-                            }
-                            icon={<PushPin />}
-                            onClick={() => props.onPin(x.version!)}
-                            disabled={live}
-                          >
-                            {session.pinned === x.version ? "Pinned" : "Pin"}
-                          </Button>
+                          {!live && (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              icon={<Eye />}
+                              onClick={() => props.onView(x.version!)}
+                            >
+                              View
+                            </Button>
+                          )}
+                          {onPin && (
+                            <Button
+                              size="xs"
+                              variant={
+                                session.pinned === x.version
+                                  ? "secondary"
+                                  : "ghost"
+                              }
+                              icon={<PushPin />}
+                              onClick={() => onPin(x.version!)}
+                              disabled={live}
+                            >
+                              {session.pinned === x.version ? "Pinned" : "Pin"}
+                            </Button>
+                          )}
                           {live && <span style={css.muted}>writing…</span>}
                         </div>
-                      ) : (
+                      ) : x.text ? (
                         <>
                           <div
                             style={{
                               ...css.msgBody,
-                              ...(open || live ? {} : css.clamp),
+                              ...(open ? {} : css.clamp),
                             }}
                           >
-                            {reveal === Infinity
-                              ? x.text
-                              : x.text.slice(0, reveal)}
-                            {live && <span style={css.caret}>▍</span>}
+                            {x.text}
                           </div>
-                          {!live && x.text.length > 160 && (
+                          {x.text.length > 160 && (
                             <button
                               style={css.moreBtn}
                               onClick={() =>
@@ -1106,7 +1300,7 @@ function ThreadPane(props: {
                             </button>
                           )}
                         </>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1145,17 +1339,25 @@ function ThreadPane(props: {
             style={css.select}
             aria-label="Send to"
           >
-            <option value="all">
-              {shapingPhase ? "Clio and the Skeptic" : "Whole panel"}
-            </option>
+            {props.allLabel && <option value="all">{props.allLabel}</option>}
             {props.targets.map((id) => (
               <option key={id} value={id}>
                 {agentName(id)}
               </option>
             ))}
           </select>
-          <span style={{ ...css.muted, marginLeft: "auto" }}>⌘↵ to send</span>
+          {props.sendNotice && (
+            <span style={css.muted}>{props.sendNotice}</span>
+          )}
+          <span style={{ ...css.muted, marginLeft: "auto", flex: "none" }}>
+            ⌘↵ to send
+          </span>
         </div>
+        {props.problem && (
+          <div role="alert" style={css.problem}>
+            {props.problem}
+          </div>
+        )}
         <div style={{ display: "flex", gap: 8, alignItems: "end" }}>
           <textarea
             value={props.message}
@@ -1194,6 +1396,7 @@ function ThreadPane(props: {
     </section>
   );
 }
+
 function ProposalCard(props: {
   session: Session;
   item: GardenItem;

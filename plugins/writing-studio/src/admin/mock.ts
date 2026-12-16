@@ -1,27 +1,8 @@
-// PROTOTYPE mock data. The real studio reads digital-garden/, blog-drafts/
-// and EmDash drafts through the dev-only /__studio middleware.
+// Synthetic panel data for the prototype's shaping step (story 3 makes it
+// real) and the agent roster. Garden ideas and drafts come from the dev-only
+// /__studio middleware; their types live in ../server/types.ts.
 
-export type Stage = "seed" | "growing" | "ready" | "published";
-
-export interface GardenItem {
-	slug: string;
-	stage: Stage;
-	title?: string;
-	seed: string;
-	point?: string;
-	audience?: string;
-	tended: string;
-	words: number;
-	notes?: string[];
-}
-
-export interface DraftItem {
-	slug: string;
-	title: string;
-	where: "blog-drafts" | "emdash";
-	updated: string;
-	words: number;
-}
+export type { DraftItem, GardenEntry, GardenItem, Stage, Status } from "../server/types.ts";
 
 export interface Agent {
 	id: string;
@@ -39,54 +20,11 @@ export interface AgentReply {
 	version?: number;
 	/** One line on what this reply changed. */
 	summary?: string;
+	/** Drafter only: Adam stopped the reply; `text` is what streamed. */
+	stopped?: boolean;
+	/** Drafter only: the reply failed with this error. */
+	error?: string;
 }
-
-export const garden: GardenItem[] = [
-	{
-		slug: "teaching-an-agent-my-voice",
-		stage: "growing",
-		title: "Teaching an agent my voice",
-		seed: "Voice rules turn me into a caricature of myself, so my bet is that an agent learns my voice better from the edits I make to its drafts than from a list of rules about how I write.",
-		point: "An agent learns a voice from the edits you make, not from rules you write down.",
-		audience: "Developers and writers using AI to draft in their own voice",
-		tended: "2026-12-11",
-		words: 362,
-	},
-	{
-		slug: "two-way-doors-in-practice",
-		stage: "seed",
-		seed: "Auto-merge whatever is low risk and easy to roll back, and decide what counts as \"low risk\" by asking who gets hurt and whether the door swings both ways.",
-		tended: "2026-12-11",
-		words: 1056,
-	},
-	{
-		slug: "what-makes-good-architecture",
-		stage: "seed",
-		seed: "\"It's not about good architecture, it's about a good architect.\"",
-		tended: "2026-12-14",
-		words: 488,
-	},
-	{
-		slug: "from-their-site-to-your-pitch-in-an-hour",
-		stage: "seed",
-		seed: "A redesign of a prospect's own site gets their attention in a way a cold email never will, and a skill can take it from their live site to a mailer with a QR code in about an hour.",
-		tended: "2026-12-10",
-		words: 226,
-	},
-	{
-		slug: "static-today-editable-tomorrow",
-		stage: "seed",
-		seed: "A static site turns every small edit into a paid hour of someone's time, so a skill that wires the site to a shared CMS lets the client make those edits themselves.",
-		tended: "2026-12-10",
-		words: 232,
-	},
-];
-
-export const drafts: DraftItem[] = [
-	{ slug: "attention-is-the-currency-now", title: "Attention is the currency now", where: "blog-drafts", updated: "2026-12-10", words: 1175 },
-	{ slug: "the-patterns-didnt-change-the-speed-did", title: "The patterns didn't change. The speed did.", where: "blog-drafts", updated: "2026-12-08", words: 989 },
-	{ slug: "why-i-moved-the-blog-to-emdash", title: "Why I moved the blog to EmDash", where: "emdash", updated: "2026-12-14", words: 640 },
-];
 
 export const agents: Agent[] = [
 	{ id: "drafter", name: "Drafter", role: "Writes the full post in your voice", model: "Opus", color: "var(--color-kumo-badge-blue)" },

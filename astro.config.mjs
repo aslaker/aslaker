@@ -8,9 +8,12 @@ import { d1, r2 } from '@emdash-cms/cloudflare';
 import { defineConfig } from 'astro/config';
 import emdash from 'emdash/astro';
 import { writingStudioPlugin } from '@local/emdash-writing-studio';
+import { writingStudioDev } from '@local/emdash-writing-studio/dev';
 
-// The Writing Studio (PROTOTYPE) exists only under `astro dev`.
-// See docs/plans/2026-12-15-writing-studio.md.
+// The Writing Studio (PROTOTYPE) exists only under `astro dev`, and
+// `npm run build` fails if dist/ has studio code. writingStudioDev() checks
+// Astro's command itself. See docs/plans/2026-12-15-writing-studio.md.
+// EmDash reads its plugin list once and has no hook to add one later, so its plugin checks the CLI arguments.
 const isDev = process.argv.includes('dev');
 
 // https://astro.build/config
@@ -41,6 +44,7 @@ export default defineConfig({
 			storage: r2({ binding: 'MEDIA' }),
 			plugins: isDev ? [writingStudioPlugin()] : [],
 		}),
+		writingStudioDev(),
 	],
 	vite: {
 		css: {

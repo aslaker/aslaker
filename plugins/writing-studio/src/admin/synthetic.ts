@@ -1,6 +1,6 @@
-// PROTOTYPE: synthetic agents. Simple rules that react to what you type, so
-// the flow can be tested without calling a model. The real studio replaces
-// this file with Agent SDK sessions behind /__studio.
+// PROTOTYPE: synthetic shaping agents. Simple rules that react to what you
+// type, so the shaping flow works without calling a model. Drafting is real
+// (the Drafter behind /__studio); story 3 replaces this file.
 import { titleOptions, type AgentReply, type GardenItem, type ShapingProposal } from "./mock";
 
 export type Field = keyof ShapingProposal;
@@ -9,11 +9,6 @@ export type Target = "all" | string;
 export interface ShapingResult {
 	replies: AgentReply[];
 	changes: Partial<ShapingProposal>;
-}
-
-export interface DraftResult {
-	replies: AgentReply[];
-	draft: string;
 }
 
 const quoted = (msg: string) => msg.match(/["“]([^"”]{3,})["”]/)?.[1]?.trim();
@@ -108,71 +103,6 @@ export function shapingRound(
 	}
 
 	return { replies, changes };
-}
-
-/** Builds the first draft from the shaped idea. */
-export function firstDraft(item: GardenItem): string {
-	const title = item.title ?? cap(item.slug.replaceAll("-", " "));
-	return [
-		`## ${title}`,
-		item.seed,
-		item.point ?? "",
-		item.audience ? `If you're one of the ${item.audience.toLowerCase()}, here's what that looks like in practice.` : "",
-		"[Synthetic draft. The real Drafter writes the full post in your voice from VOICE.md, LEARNED.md and SAMPLES.md.]",
-	]
-		.filter(Boolean)
-		.join("\n\n");
-}
-
-const commentFor = (agentId: string, msg: string | null, version: number) => {
-	if (agentId === "clio")
-		return msg && has(msg, "hook", "open", "intro")
-			? "The new opening lands. Leave it alone now."
-			: `v${version}: the hook is still the second paragraph. Move it up and cut the first line.`;
-	if (agentId === "editor")
-		return `v${version} against LEARNED.md (synthetic): watch for "So I…" openers and add one concrete number.`;
-	return msg && has(msg, "example", "story", "concrete")
-		? "The example earns the point now. I'm satisfied."
-		: `v${version} still asks the reader to take your word for it. Add one concrete example.`;
-};
-
-/** One drafting round. Only the Drafter changes the draft; the others comment. */
-export function draftRound(msg: string | null, target: Target, draft: string, version: number, panel: string[]): DraftResult {
-	const replies: AgentReply[] = [];
-	let next = draft;
-	let summary = "First draft";
-
-	if (msg !== null && (target === "all" || target === "drafter")) {
-		const paras = draft.split("\n\n");
-		if (has(msg, "hook", "open", "intro", "lead")) {
-			const [head, ...rest] = paras;
-			const strongest = rest.find((p) => !p.startsWith("[")) ?? rest[0]!;
-			next = [head, strongest, ...rest.filter((p) => p !== strongest)].join("\n\n");
-			summary = "Moved the strongest line to the opening";
-		} else if (has(msg, "short", "tighten", "cut", "trim")) {
-			next = paras.filter((p, i) => i < 2 || p.startsWith("[") || i !== paras.length - 2).join("\n\n");
-			summary = "Cut a paragraph";
-		} else if (has(msg, "example", "story", "concrete")) {
-			const i = paras.findIndex((p) => p.startsWith("["));
-			paras.splice(i === -1 ? paras.length : i, 0, "Here's a concrete case. [Synthetic example paragraph.]");
-			next = paras.join("\n\n");
-			summary = "Added an example";
-		} else {
-			const q = quoted(msg);
-			next = `${draft}\n\n${q ? q : `[Synthetic revision for: "${msg}"]`}`;
-			summary = "Revised from your note";
-		}
-	}
-
-	const drafterRuns = msg === null || target === "all" || target === "drafter";
-	if (drafterRuns) replies.push({ agentId: "drafter", text: next, version: msg === null ? 1 : version + 1, summary });
-
-	for (const id of panel.filter((p) => p !== "drafter")) {
-		if (target === "all" || target === id || msg === null) {
-			replies.push({ agentId: id, text: commentFor(id, msg, drafterRuns ? (msg === null ? 1 : version + 1) : version) });
-		}
-	}
-	return { replies, draft: next };
 }
 
 /** The front matter the hand-off to the garden file would write. */
