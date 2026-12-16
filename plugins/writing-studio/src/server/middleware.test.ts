@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -7,63 +7,123 @@ import path from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { denyTool, READ_TOOLS, type QueryFn } from "./agent.ts";
+import { READ_DENY_RULES, READ_TOOLS, type QueryFn } from "./agent.ts";
+import { parseFrontMatter } from "./files.ts";
+import { createInput, emdashBody } from "./handoff.ts";
 import { createStudioMiddleware } from "./middleware.ts";
-import { makeRepo, messageStart, result, systemInit, textDelta, untilAborted } from "./test-fixtures.ts";
-import type { SessionFile, TurnLine } from "./types.ts";
+import {
+	createdPost,
+	handOffReply,
+	makeRepo,
+	messageStart,
+	result,
+	systemInit,
+	textDelta,
+	untilAborted,
+} from "./test-fixtures.ts";
+import type { SessionFile, SessionView, TurnLine } from "./types.ts";
 
 const SLUG = "two-way-doors-in-practice";
+/** The idea with a title, so it can be handed off. */
+const TITLED = "teaching-an-agent-my-voice";
 const TERMINAL = ["done", "stopped", "error"];
+const PANEL = ["drafter", "clio", "editor", "skeptic"];
+const TOKEN = "test-token-not-real";
 
 interface Call {
+	agent: string;
 	prompt: string;
 	options: Options;
 }
 
-/**
- * A stub query() that records each call. `script(n)` gives the messages for
- * call n and what happens after them: "end", "wait" (until aborted) or an
- * error to throw.
- */
-function stubQuery(script: (n: number) => { messages: SDKMessage[]; then?: "end" | "wait" | Error }) {
-	const calls: Call[] = [];
-	const query: QueryFn = async function* ({ prompt, options }) {
-		calls.push({ prompt, options });
-		const { messages, then = "end" } = script(calls.length);
-		for (const m of messages) yield m;
-		if (then === "wait") await untilAborted(options.abortController?.signal);
-		else if (then instanceof Error) throw then;
-	};
-	return { query, calls };
+/** Which agent a query is for, from its options: the hand-off or a panel role. */
+function agentOf(options: Options): string {
+	if (options.mcpServers && "emdash" in options.mcpServers) return "handoff";
+	const sp = options.systemPrompt;
+	const append = typeof sp === "object" && "append" in sp ? (sp.append ?? "") : "";
+	return /^You are (?:the )?(Drafter|Clio|Editor|Skeptic)\b/.exec(append)?.[1]?.toLowerCase() ?? "unknown";
 }
 
-/** INV-4, INV-7, INV-8: every query runs locked down at the repo root with project settings. */
+type Script = (c: { agent: string; n: number; prompt: string; options: Options }) => {
+	messages: SDKMessage[];
+	then?: "end" | "wait" | Error;
+	/** Awaited before the messages, so a test can hold a call open. */
+	before?: Promise<unknown>;
+};
+
+/** The post slug the hand-off prompt asks for. */
+const askedSlug = (prompt: string) => /"slug":"([^"]+)"/.exec(prompt)?.[1] ?? TITLED;
+
+/** A reply that streams `text` in one delta and ends with a success result. */
+const reply = (sdk: string, text: string, cost = 0.01) => [
+	systemInit(sdk),
+	messageStart(sdk),
+	textDelta(sdk, text),
+	result(sdk, "success", { total_cost_usd: cost }),
+];
+
+/** Each agent's default reply; the Drafter's ends with a change note. */
+const defaultScript: Script = ({ agent, n, prompt }) => {
+	if (agent === "handoff") return { messages: handOffReply(createdPost("01POST", askedSlug(prompt))) };
+	if (agent === "drafter") {
+		const note = n === 1 ? "First draft" : `Revision ${n}`;
+		return { messages: reply("sdk-drafter", `# Draft ${n}\n\nBody ${n}.\n<!-- change: ${note} -->`, 0.3) };
+	}
+	return { messages: reply(`sdk-${agent}`, `${agent} comment ${n}`) };
+};
+
+/**
+ * A stub query() that records each call. `script` gives the messages for an
+ * agent's nth call and what happens after them: "end", "wait" (until
+ * aborted) or an error to throw. Every call waits a moment before it ends,
+ * so calls that run in parallel overlap.
+ */
+function stubQuery(script: Script = defaultScript) {
+	const calls: Call[] = [];
+	let active = 0;
+	let maxActive = 0;
+	const query: QueryFn = async function* ({ prompt, options }) {
+		const agent = agentOf(options);
+		const n = calls.filter((c) => c.agent === agent).length + 1;
+		calls.push({ agent, prompt, options });
+		active += 1;
+		maxActive = Math.max(maxActive, active);
+		try {
+			const { messages, then = "end", before } = script({ agent, n, prompt, options });
+			if (before) await Promise.race([before, untilAborted(options.abortController?.signal)]);
+			for (const m of messages) yield m;
+			await new Promise((r) => setTimeout(r, 5));
+			if (then === "wait") await untilAborted(options.abortController?.signal);
+			else if (then instanceof Error) throw then;
+		} finally {
+			active -= 1;
+		}
+	};
+	return { query, calls, maxActive: () => maxActive, of: (agent: string) => calls.filter((c) => c.agent === agent) };
+}
+
+/** INV-4, INV-7, INV-8: every panel query runs locked down at the repo root with project settings. */
 function expectLockedDown(options: Options, root: string) {
 	expect(options).toMatchObject({
 		cwd: root,
 		settingSources: ["project"],
+		skills: ["writing-style"],
 		strictMcpConfig: true,
 		mcpServers: {},
 		settings: { disableClaudeAiConnectors: true, disableAllHooks: true },
 	});
 	expect(options.tools).toEqual(READ_TOOLS);
-	expect(options.allowedTools).toEqual(READ_TOOLS);
-	expect(options.canUseTool).toBe(denyTool);
+	expect(options.allowedTools).toEqual(["Skill"]);
+	expect(options.disallowedTools).toEqual(READ_DENY_RULES);
+	expect(typeof options.canUseTool).toBe("function");
 }
-
-const draftReply = (sdk: string, ...chunks: string[]) => [
-	systemInit(sdk),
-	messageStart(sdk),
-	...chunks.map((c) => textDelta(sdk, c)),
-	result(sdk),
-];
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
 	while (cleanups.length) await cleanups.pop()!();
 });
 
-async function setup(query: QueryFn = stubQuery(() => ({ messages: [] })).query) {
+async function setup(query: QueryFn = stubQuery().query) {
 	const { root, cleanup } = await makeRepo();
 	const handle = createStudioMiddleware({ root, query });
 	const server = createServer((req, res) =>
@@ -73,7 +133,8 @@ async function setup(query: QueryFn = stubQuery(() => ({ messages: [] })).query)
 		}),
 	);
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const base = `http://${host}`;
 	cleanups.push(cleanup, () => {
 		server.closeAllConnections();
 		return new Promise((resolve) => server.close(resolve));
@@ -85,23 +146,30 @@ async function setup(query: QueryFn = stubQuery(() => ({ messages: [] })).query)
 			headers: { Origin: base, "Content-Type": "application/json", ...init.headers },
 			body: init.json === undefined ? init.body : JSON.stringify(init.json),
 		});
-	const sessionFile = (file: string) => path.join(root, ".studio", "sessions", SLUG, file);
-	const turns = async () =>
-		(await readFile(sessionFile("turns.jsonl"), "utf8"))
+	const sessionFile = (file: string, slug = SLUG) => path.join(root, ".studio", "sessions", slug, file);
+	const turns = async (slug = SLUG) =>
+		(await readFile(sessionFile("turns.jsonl", slug), "utf8"))
 			.split("\n")
 			.filter(Boolean)
 			.map((l) => JSON.parse(l) as TurnLine);
-	const session = async () => JSON.parse(await readFile(sessionFile("session.json"), "utf8")) as SessionFile;
-	return { root, base, call, sessionFile, turns, session };
+	const session = async (slug = SLUG) => JSON.parse(await readFile(sessionFile("session.json", slug), "utf8")) as SessionFile;
+	const start = (slug = SLUG) => call("/sessions", { method: "POST", json: { slug } });
+	return { root, base, host, call, sessionFile, turns, session, start };
 }
+
+type Call_ = Awaited<ReturnType<typeof setup>>["call"];
 
 /** Opens a turn and reads its server-sent events as they arrive. */
 async function openTurn(
-	call: Awaited<ReturnType<typeof setup>>["call"],
+	call: Call_,
 	text: string,
-	signal?: AbortSignal,
+	{ slug = SLUG, target, signal }: { slug?: string; target?: string; signal?: AbortSignal } = {},
 ) {
-	const res = await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text }, signal });
+	const res = await call(`/sessions/${slug}/turn`, {
+		method: "POST",
+		json: { text, ...(target === undefined ? {} : { target }) },
+		signal,
+	});
 	const events: { event: string; data: Record<string, unknown> }[] = [];
 	const reader = res.body!.getReader();
 	const decoder = new TextDecoder();
@@ -138,6 +206,9 @@ async function openTurn(
 	};
 }
 
+const turnAll = async (call: Call_, text: string, opts?: Parameters<typeof openTurn>[2]) =>
+	(await openTurn(call, text, opts)).readAll();
+
 describe("origin check", () => {
 	it("refuses a request from another origin with 403", async () => {
 		const { call } = await setup();
@@ -146,6 +217,7 @@ describe("origin check", () => {
 		expect((await call("/garden", { headers: evil })).status).toBe(403);
 		expect((await call("/sessions", { method: "POST", headers: evil, json: { slug: SLUG } })).status).toBe(403);
 		expect((await call("/sessions", { method: "POST", headers: { Origin: "null" }, json: { slug: SLUG } })).status).toBe(403);
+		expect((await call(`/sessions/${SLUG}/hand-off`, { method: "POST", headers: evil, json: {} })).status).toBe(403);
 	});
 
 	it("allows the dev server's own origin and requests with no Origin", async () => {
@@ -199,16 +271,17 @@ describe("lists", () => {
 		const { call } = await setup();
 		expect((await call("/nope")).status).toBe(404);
 		expect((await call("/garden", { method: "POST", json: {} })).status).toBe(404);
+		expect((await call(`/sessions/${SLUG}/publish`, { method: "POST", json: {} })).status).toBe(404);
 	});
 });
 
 describe("sessions", () => {
 	it("POST /sessions creates the session files and marks the idea drafting", async () => {
-		const { call, sessionFile } = await setup();
-		const res = await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		const { call, sessionFile, start } = await setup();
+		const res = await start();
 
 		expect(res.status).toBe(201);
-		expect(await res.json()).toMatchObject({ session: { slug: SLUG, source: { garden: SLUG } }, turns: [] });
+		expect(await res.json()).toMatchObject({ session: { slug: SLUG, source: { garden: SLUG }, agents: {} }, turns: [] });
 		for (const file of ["session.json", "turns.jsonl", "current.md"]) {
 			await expect(access(sessionFile(file))).resolves.toBeUndefined();
 		}
@@ -229,132 +302,305 @@ describe("sessions", () => {
 	});
 
 	it("GET /sessions/:slug returns the session and turns, or 404", async () => {
-		const { call } = await setup();
+		const { call, start } = await setup();
 		expect((await call(`/sessions/${SLUG}`)).status).toBe(404);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		await start();
 		const res = await call(`/sessions/${SLUG}`);
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({ session: { slug: SLUG }, turns: [] });
 	});
 });
 
-describe("turns", () => {
-	it("streams delta events before done and saves both turns", async () => {
-		const { query, calls } = stubQuery(() => ({ messages: draftReply("sdk-1", "# Who gets hurt", "\n\nBody.") }));
-		const { call, turns, session, root } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+describe("panel turns", () => {
+	it("starts all four agents before any ends and streams each one's events (REQ-20)", async () => {
+		const stub = stubQuery();
+		const { call, turns, session, root, start } = await setup(stub.query);
+		await start();
 
 		const turn = await openTurn(call, "Write the first draft.");
 		expect(turn.res.headers.get("content-type")).toMatch(/text\/event-stream/);
 		const events = await turn.readAll();
 
-		expect(events.map((e) => e.event)).toEqual(["reset", "delta", "delta", "done"]);
-		expect(events.filter((e) => e.event === "delta").map((e) => e.data.text)).toEqual(["# Who gets hurt", "\n\nBody."]);
-		expect(await turns()).toEqual([
-			{ role: "user", text: "Write the first draft.", at: expect.any(String) },
-			{ role: "agent", agentId: "drafter", text: "# Who gets hurt\n\nBody.", at: expect.any(String) },
-		]);
-		expect((await session()).agents.drafter.sdkSessionId).toBe("sdk-1");
-
-		// The first turn carries the garden file and runs locked down at the repo root.
-		const garden = await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8");
-		expect(calls[0]!.prompt).toContain(garden.trim());
-		expect(calls[0]!.prompt).toContain("Write the first draft.");
-		expectLockedDown(calls[0]!.options, root);
-		expect(calls[0]!.options.resume).toBeUndefined();
-	});
-
-	it("resumes the saved SDK session on the next turn and sends only the message", async () => {
-		const { query, calls } = stubQuery(() => ({ messages: draftReply("sdk-1", "Draft") }));
-		const { call, session, root } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
-
-		await (await openTurn(call, "Write the first draft.")).readAll();
-		await (await openTurn(call, "Tighten it up")).readAll();
-
-		expect(calls[1]!.options.resume).toBe("sdk-1");
-		expect(calls[1]!.prompt).toBe("Tighten it up");
-		expectLockedDown(calls[1]!.options, root);
-		expect((await session()).agents.drafter.sdkSessionId).toBe("sdk-1");
-	});
-
-	it("drops a saved SDK session the CLI no longer has, so the next turn starts fresh", async () => {
-		const { query, calls } = stubQuery((n) =>
-			n === 2
-				? {
-						messages: [
-							result("sdk-1", "error_during_execution", {
-								errors: ["No conversation found with session ID: sdk-1"],
-							}),
-						],
-					}
-				: { messages: draftReply(n === 1 ? "sdk-1" : "sdk-2", "Draft") },
-		);
-		const { call, session, turns, root } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
-
-		await (await openTurn(call, "Write the first draft.")).readAll();
-		const resumed = await (await openTurn(call, "Tighten it up")).readAll();
-
-		expect(calls[1]!.options.resume).toBe("sdk-1");
-		expect(resumed.at(-1)).toEqual({
-			event: "error",
-			data: { message: "No conversation found with session ID: sdk-1" },
+		expect(stub.maxActive()).toBe(4);
+		expect(stub.calls.map((c) => c.agent).sort()).toEqual([...PANEL].sort());
+		for (const kind of ["delta", "reset", "reply"]) {
+			const agents = events.filter((e) => e.event === kind).map((e) => e.data.agent);
+			expect(agents.sort(), kind).toEqual([...PANEL].sort());
+		}
+		expect(events.find((e) => e.event === "delta" && e.data.agent === "clio")?.data.text).toBe("clio comment 1");
+		expect(events.filter((e) => TERMINAL.includes(e.event))).toEqual([{ event: "done", data: {} }]);
+		expect(events.at(-1)?.event).toBe("done");
+		expect(events.find((e) => e.event === "reply" && e.data.agent === "drafter")?.data).toEqual({
+			agent: "drafter",
+			outcome: "done",
+			version: 1,
+			summary: "First draft",
 		});
-		expect((await turns()).at(-1)).toMatchObject({ role: "agent", error: expect.stringMatching(/No conversation found/) });
-		expect((await session()).agents.drafter).toEqual({});
+		expect(events.find((e) => e.event === "reply" && e.data.agent === "skeptic")?.data).toEqual({ agent: "skeptic", outcome: "done" });
 
-		await (await openTurn(call, "Try again")).readAll();
+		const saved = await turns();
+		expect(saved[0]).toEqual({ role: "user", text: "Write the first draft.", at: expect.any(String), target: "all" });
+		expect(saved.slice(1).map((t) => (t.role === "agent" ? t.agentId : "user")).sort()).toEqual([...PANEL].sort());
+		expect(saved.find((t) => t.role === "agent" && t.agentId === "drafter")).toEqual({
+			role: "agent",
+			agentId: "drafter",
+			text: "# Draft 1\n\nBody 1.",
+			at: expect.any(String),
+			version: 1,
+			summary: "First draft",
+			costUsd: 0.3,
+		});
+		expect(saved.find((t) => t.role === "agent" && t.agentId === "editor")).toEqual({
+			role: "agent",
+			agentId: "editor",
+			text: "editor comment 1",
+			at: expect.any(String),
+			costUsd: 0.01,
+		});
+		expect((await session()).agents).toEqual({
+			drafter: { sdkSessionId: "sdk-drafter" },
+			clio: { sdkSessionId: "sdk-clio" },
+			editor: { sdkSessionId: "sdk-editor" },
+			skeptic: { sdkSessionId: "sdk-skeptic" },
+		});
+
+		// The first turn carries the garden file, and every agent runs locked down at the repo root.
 		const garden = await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8");
-		expect(calls[2]!.options.resume).toBeUndefined();
-		expect(calls[2]!.prompt).toContain(garden.trim());
-		expect(calls[2]!.prompt).toContain("Try again");
-		expect((await session()).agents.drafter.sdkSessionId).toBe("sdk-2");
+		for (const c of stub.calls) {
+			expect(c.prompt, c.agent).toContain(garden.trim());
+			expect(c.prompt, c.agent).toContain("Write the first draft.");
+			expectLockedDown(c.options, root);
+			expect(c.options.resume).toBeUndefined();
+		}
+		// REQ-25: the Drafter on Opus, the commenters on Sonnet.
+		expect(Object.fromEntries(stub.calls.map((c) => [c.agent, c.options.model]))).toEqual({
+			drafter: "opus",
+			clio: "sonnet",
+			editor: "sonnet",
+			skeptic: "sonnet",
+		});
+		// Round one: there's no draft yet, so the commenters comment on the idea.
+		expect(stub.of("clio")[0]!.prompt).toContain("the Drafter is writing the first one now");
+	});
+
+	it("resumes each agent's own session and gives the commenters the latest version (REQ-20, REQ-22)", async () => {
+		const stub = stubQuery();
+		const { call, start } = await setup(stub.query);
+		await start();
+
+		await turnAll(call, "Write the first draft.");
+		await turnAll(call, "Lead with the hook");
+
+		const second = stub.calls.slice(4);
+		expect(Object.fromEntries(second.map((c) => [c.agent, c.options.resume]))).toEqual({
+			drafter: "sdk-drafter",
+			clio: "sdk-clio",
+			editor: "sdk-editor",
+			skeptic: "sdk-skeptic",
+		});
+		for (const c of second.filter((c) => c.agent !== "drafter")) {
+			expect(c.prompt).toContain('<draft version="1">\n# Draft 1\n\nBody 1.\n</draft>');
+			expect(c.prompt).not.toContain("<garden-idea>");
+			expect(c.prompt).toMatch(/Adam's message to the panel:\n\nLead with the hook$/);
+		}
+		// The commenters know the Drafter is revising the version they see.
+		for (const c of second.filter((c) => c.agent !== "drafter")) {
+			expect(c.prompt).toContain("The Drafter is revising v1 from Adam's message");
+		}
+		// The Drafter gets the message and what the panel said in round one, on the idea.
+		const drafter = second.find((c) => c.agent === "drafter")!.prompt;
+		expect(drafter.startsWith("Lead with the hook\n\n<panel-comments>")).toBe(true);
+		for (const line of [
+			"Clio (on the idea): clio comment 1",
+			"Editor (on the idea): editor comment 1",
+			"Skeptic (on the idea): skeptic comment 1",
+		]) {
+			expect(drafter).toContain(line);
+		}
+	});
+
+	it("gives the Drafter only the unseen, finished comments, each labelled with the version it read", async () => {
+		// Round 1 to all (the Skeptic fails), round 2 to Clio only, round 3 to all.
+		const stub = stubQuery((c) =>
+			c.agent === "skeptic" && c.n === 1
+				? { messages: [result("sdk-skeptic", "error_during_execution", { errors: ["API overloaded"] })] }
+				: defaultScript(c),
+		);
+		const { call, start } = await setup(stub.query);
+		await start();
+
+		await turnAll(call, "Write the first draft.");
+		await turnAll(call, "Is the title right?", { target: "clio" });
+		await turnAll(call, "Lead with the hook");
+
+		const drafter = stub.of("drafter")[1]!.prompt;
+		const comments = /<panel-comments>[\s\S]*?\n\n([\s\S]*)\n<\/panel-comments>/.exec(drafter)![1]!.split("\n\n");
+		// Round one's replies land in the order they finish.
+		expect(comments.sort()).toEqual(
+			["Clio (on the idea): clio comment 1", "Editor (on the idea): editor comment 1", "Clio (on v1): clio comment 2"].sort(),
+		);
+	});
+
+	it("doesn't count a failed Drafter turn as having seen the comments", async () => {
+		const stub = stubQuery((c) =>
+			c.agent === "drafter" && c.n === 2
+				? { messages: [result("sdk-drafter", "error_during_execution", { errors: ["API overloaded"] })] }
+				: defaultScript(c),
+		);
+		const { call, start } = await setup(stub.query);
+		await start();
+
+		await turnAll(call, "Write the first draft.");
+		await turnAll(call, "Lead with the hook");
+		await turnAll(call, "Try again", { target: "drafter" });
+
+		const third = stub.of("drafter")[2]!.prompt;
+		for (const line of ["Clio (on the idea): clio comment 1", "Clio (on v1): clio comment 2", "Skeptic (on v1): skeptic comment 2"]) {
+			expect(third).toContain(line);
+		}
+	});
+
+	it("sends to one agent only (REQ-21), and refuses an unknown target", async () => {
+		const stub = stubQuery();
+		const { call, turns, session, start } = await setup(stub.query);
+		await start();
+
+		const events = await turnAll(call, "Is this title any good?", { target: "clio" });
+
+		expect(stub.calls.map((c) => c.agent)).toEqual(["clio"]);
+		expect(stub.calls[0]!.prompt).toMatch(/There's no draft yet\. Comment on the idea\.[\s\S]*Adam's message to you:/);
+		expect(events.filter((e) => e.event === "reply")).toEqual([{ event: "reply", data: { agent: "clio", outcome: "done" } }]);
+		expect(await turns()).toEqual([
+			{ role: "user", text: "Is this title any good?", at: expect.any(String), target: "clio" },
+			{ role: "agent", agentId: "clio", text: "clio comment 1", at: expect.any(String), costUsd: 0.01 },
+		]);
+		expect((await session()).agents).toEqual({ clio: { sdkSessionId: "sdk-clio" } });
+
+		for (const target of ["everyone", "Drafter", 3]) {
+			const res = await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text: "Hi", target } });
+			expect(res.status, String(target)).toBe(400);
+			expect(((await res.json()) as { error: string }).error).toMatch(/Unknown target/);
+		}
+		expect(await turns()).toHaveLength(2);
+	});
+
+	it("saves numbered versions with change summaries, and none for a stopped Drafter (REQ-23)", async () => {
+		const texts: Record<number, string> = {
+			1: "# Title\n\nOne.\n\nTwo.",
+			2: "# Title\n\nOne.\n\nTwo.\n\nAn example.\n<!-- change: Added an example -->",
+			4: "# Title\n\nOne changed.\n\nTwo.\n\nAn example.",
+		};
+		const stub = stubQuery(({ agent, n }) =>
+			agent === "drafter" && n === 3
+				? { messages: [systemInit("sdk-drafter"), messageStart("sdk-drafter"), textDelta("sdk-drafter", "# Half")], then: "wait" }
+				: { messages: reply("sdk-drafter", texts[n] ?? "") },
+		);
+		const { call, turns, start } = await setup(stub.query);
+		await start();
+
+		const r1 = await turnAll(call, "Write the first draft.", { target: "drafter" });
+		const r2 = await turnAll(call, "Add an example", { target: "drafter" });
+		const r3 = await openTurn(call, "Cut it", { target: "drafter" });
+		await r3.readUntil(() => r3.events.some((e) => e.event === "delta"));
+		await call(`/sessions/${SLUG}/stop`, { method: "POST", json: {} });
+		await r3.readAll();
+		await turnAll(call, "Sharper first paragraph", { target: "drafter" });
+
+		const replies = (await turns()).filter((t) => t.role === "agent");
+		expect(replies.map((t) => [t.text, t.version ?? null, t.summary ?? null, t.stopped ?? null])).toEqual([
+			["# Title\n\nOne.\n\nTwo.", 1, "First draft", null],
+			["# Title\n\nOne.\n\nTwo.\n\nAn example.", 2, "Added an example", null],
+			["# Half", null, null, true],
+			["# Title\n\nOne changed.\n\nTwo.\n\nAn example.", 3, "Changed 1 of 4 paragraphs", null],
+		]);
+		expect(r1.find((e) => e.event === "reply")?.data).toMatchObject({ version: 1, summary: "First draft" });
+		expect(r2.find((e) => e.event === "reply")?.data).toMatchObject({ version: 2, summary: "Added an example" });
+		expect(r3.events.find((e) => e.event === "reply")?.data).toEqual({ agent: "drafter", outcome: "stopped" });
+	});
+
+	it("drops a dead SDK session for that agent only (REQ-20)", async () => {
+		const stub = stubQuery((c) =>
+			c.agent === "clio" && c.n === 2
+				? { messages: [result("sdk-clio", "error_during_execution", { errors: ["No conversation found with session ID: sdk-clio"] })] }
+				: defaultScript(c),
+		);
+		const { call, session, root, start } = await setup(stub.query);
+		await start();
+
+		await turnAll(call, "Write the first draft.");
+		const failed = await turnAll(call, "Tighten it up");
+		expect(failed.find((e) => e.event === "reply" && e.data.agent === "clio")?.data).toEqual({
+			agent: "clio",
+			outcome: "error",
+			error: "No conversation found with session ID: sdk-clio",
+		});
+		expect(failed.at(-1)?.event).toBe("done");
+		expect((await session()).agents).toEqual({
+			drafter: { sdkSessionId: "sdk-drafter" },
+			clio: {},
+			editor: { sdkSessionId: "sdk-editor" },
+			skeptic: { sdkSessionId: "sdk-skeptic" },
+		});
+
+		await turnAll(call, "Try again");
+		const garden = await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8");
+		const third = stub.calls.slice(8);
+		const clio = third.find((c) => c.agent === "clio")!;
+		expect(clio.options.resume).toBeUndefined();
+		expect(clio.prompt).toContain(garden.trim());
+		expect(clio.prompt).toContain('<draft version="2">');
+		expect(third.find((c) => c.agent === "editor")!.options.resume).toBe("sdk-editor");
+		expect((await session()).agents.clio).toEqual({ sdkSessionId: "sdk-clio" });
 	});
 
 	it("keeps the saved SDK session when a resumed turn fails for another reason", async () => {
-		const { query, calls } = stubQuery((n) =>
-			n === 2
-				? { messages: [result("sdk-1", "error_during_execution", { errors: ["API overloaded"] })] }
-				: { messages: draftReply("sdk-1", "Draft") },
+		const stub = stubQuery((c) =>
+			c.agent === "drafter" && c.n === 2
+				? { messages: [result("sdk-drafter", "error_during_execution", { errors: ["API overloaded"] })] }
+				: defaultScript(c),
 		);
-		const { call, session } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		const { call, session, turns, start } = await setup(stub.query);
+		await start();
 
-		await (await openTurn(call, "Write the first draft.")).readAll();
-		const failed = await (await openTurn(call, "Tighten it up")).readAll();
-		expect(failed.at(-1)).toEqual({ event: "error", data: { message: "API overloaded" } });
-		expect((await session()).agents.drafter.sdkSessionId).toBe("sdk-1");
+		await turnAll(call, "Write the first draft.", { target: "drafter" });
+		const failed = await turnAll(call, "Tighten it up", { target: "drafter" });
+		expect(failed.filter((e) => e.event === "reply" || TERMINAL.includes(e.event))).toEqual([
+			{ event: "reply", data: { agent: "drafter", outcome: "error", error: "API overloaded" } },
+			{ event: "done", data: {} },
+		]);
+		expect((await turns()).at(-1)).toMatchObject({ role: "agent", agentId: "drafter", error: "API overloaded" });
+		expect((await turns()).at(-1)).not.toHaveProperty("version");
+		expect((await session()).agents.drafter?.sdkSessionId).toBe("sdk-drafter");
 
-		await (await openTurn(call, "Try again")).readAll();
-		expect(calls[2]!.options.resume).toBe("sdk-1");
-		expect(calls[2]!.prompt).toBe("Try again");
+		await turnAll(call, "Try again", { target: "drafter" });
+		expect(stub.calls[2]!.options.resume).toBe("sdk-drafter");
+		expect(stub.calls[2]!.prompt).toBe("Try again");
 	});
 
-	it("stops a running turn, sends stopped and saves the partial text", async () => {
-		const { query, calls } = stubQuery(() => ({
-			messages: [systemInit("sdk-1"), messageStart("sdk-1"), textDelta("sdk-1", "Partial")],
+	it("stops every running agent, sends stopped and saves the partial texts", async () => {
+		const stub = stubQuery(({ agent }) => ({
+			messages: [systemInit(`sdk-${agent}`), messageStart(`sdk-${agent}`), textDelta(`sdk-${agent}`, `${agent} partial`)],
 			then: "wait",
 		}));
-		const { call, turns, session } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		const { call, turns, session, start } = await setup(stub.query);
+		await start();
 
 		const turn = await openTurn(call, "Write the first draft.");
-		await turn.readUntil(() => turn.events.some((e) => e.event === "delta"));
+		await turn.readUntil(() => turn.events.filter((e) => e.event === "delta").length === 4);
 		const stop = await call(`/sessions/${SLUG}/stop`, { method: "POST", json: {} });
 		expect(await stop.json()).toEqual({ stopped: true });
 		const events = await turn.readAll();
 
-		expect(events.map((e) => e.event)).toEqual(["reset", "delta", "stopped"]);
-		expect(calls[0]!.options.abortController?.signal.aborted).toBe(true);
-		expect((await turns())[1]).toEqual({
-			role: "agent",
-			agentId: "drafter",
-			text: "Partial",
-			at: expect.any(String),
-			stopped: true,
-		});
-		expect((await session()).agents.drafter.sdkSessionId).toBe("sdk-1");
+		expect(events.filter((e) => TERMINAL.includes(e.event))).toEqual([{ event: "stopped", data: {} }]);
+		expect(events.filter((e) => e.event === "reply").map((e) => e.data.outcome)).toEqual(["stopped", "stopped", "stopped", "stopped"]);
+		for (const c of stub.calls) expect(c.options.abortController?.signal.aborted).toBe(true);
+		const lines = (await turns()).filter((t) => t.role === "agent");
+		expect(lines).toHaveLength(4);
+		for (const line of lines) {
+			expect(line).toMatchObject({ stopped: true, text: `${line.role === "agent" ? line.agentId : ""} partial` });
+			expect(line).not.toHaveProperty("version");
+		}
+		expect((await session()).agents.drafter?.sdkSessionId).toBe("sdk-drafter");
 	});
 
 	it("answers Stop with 200 when nothing is running", async () => {
@@ -364,62 +610,399 @@ describe("turns", () => {
 		expect(await res.json()).toEqual({ stopped: false });
 	});
 
-	it("sends error when the query throws, saves it, and runs the next turn", async () => {
-		const { query } = stubQuery((n) =>
-			n === 1
-				? { messages: [messageStart("sdk-1"), textDelta("sdk-1", "Half")], then: new Error("CLI crashed") }
-				: { messages: draftReply("sdk-2", "Whole") },
+	it("saves an agent that throws as a failed reply, ends done, and runs the next turn", async () => {
+		const stub = stubQuery((c) =>
+			c.n === 1 && c.agent === "drafter"
+				? { messages: [messageStart("sdk-drafter"), textDelta("sdk-drafter", "Half")], then: new Error("CLI crashed") }
+				: defaultScript(c),
 		);
-		const { call, turns } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		const { call, turns, start } = await setup(stub.query);
+		await start();
 
-		const first = await (await openTurn(call, "Write the first draft.")).readAll();
-		expect(first.at(-1)).toEqual({ event: "error", data: { message: "CLI crashed" } });
-		expect(first.filter((e) => TERMINAL.includes(e.event))).toHaveLength(1);
+		const first = await turnAll(call, "Write the first draft.");
+		expect(first.filter((e) => TERMINAL.includes(e.event))).toEqual([{ event: "done", data: {} }]);
+		expect(first.find((e) => e.event === "reply" && e.data.agent === "drafter")?.data).toEqual({
+			agent: "drafter",
+			outcome: "error",
+			error: "CLI crashed",
+		});
 
-		const second = await (await openTurn(call, "Try again")).readAll();
+		const second = await turnAll(call, "Try again", { target: "drafter" });
 		expect(second.at(-1)?.event).toBe("done");
 
-		expect((await turns()).map((t) => (t.role === "agent" ? [t.text, t.error ?? null] : t.text))).toEqual([
-			"Write the first draft.",
-			["Half", "CLI crashed"],
-			"Try again",
-			["Whole", null],
+		const drafter = (await turns()).filter((t) => t.role === "agent" && t.agentId === "drafter");
+		expect(drafter.map((t) => (t.role === "agent" ? [t.text, t.error ?? null, t.version ?? null] : null))).toEqual([
+			["Half", "CLI crashed", null],
+			["# Draft 2\n\nBody 2.", null, 1],
 		]);
 	});
 
 	it("answers 409 while a turn runs, 400 for an empty message, 404 without a session", async () => {
-		const { query } = stubQuery(() => ({ messages: [messageStart("s")], then: "wait" }));
-		const { call } = await setup(query);
+		const stub = stubQuery(() => ({ messages: [messageStart("s")], then: "wait" }));
+		const { call, start } = await setup(stub.query);
 
 		expect((await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text: "Hi" } })).status).toBe(404);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		await start();
 		expect((await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text: "  " } })).status).toBe(400);
 		expect((await call(`/sessions/${SLUG}/turn`, { method: "POST", body: "nope" })).status).toBe(400);
 
 		const running = await openTurn(call, "Write the first draft.");
 		await running.readUntil(() => running.events.length > 0);
 		expect((await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text: "Again" } })).status).toBe(409);
+		expect((await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text: "Again", target: "clio" } })).status).toBe(409);
 
 		await call(`/sessions/${SLUG}/stop`, { method: "POST", json: {} });
 		expect((await running.readAll()).at(-1)?.event).toBe("stopped");
 	});
 
 	it("stops the turn when the client disconnects", async () => {
-		const { query, calls } = stubQuery(() => ({
+		const stub = stubQuery(() => ({
 			messages: [systemInit("sdk-1"), messageStart("sdk-1"), textDelta("sdk-1", "Before the tab closed")],
 			then: "wait",
 		}));
-		const { call, turns } = await setup(query);
-		await call("/sessions", { method: "POST", json: { slug: SLUG } });
+		const { call, turns, start } = await setup(stub.query);
+		await start();
 
 		const client = new AbortController();
-		const turn = await openTurn(call, "Write the first draft.", client.signal);
+		const turn = await openTurn(call, "Write the first draft.", { target: "drafter", signal: client.signal });
 		await turn.readUntil(() => turn.events.some((e) => e.event === "delta"));
 		client.abort();
 		await turn.cancel();
 
 		await vi.waitFor(async () => expect((await turns())[1]).toMatchObject({ stopped: true, text: "Before the tab closed" }));
-		expect(calls[0]!.options.abortController?.signal.aborted).toBe(true);
+		expect(stub.calls[0]!.options.abortController?.signal.aborted).toBe(true);
+	});
+
+	it("still runs a story 1 session: drafter-only agents and lines without target or version", async () => {
+		const stub = stubQuery();
+		const { call, sessionFile, turns, session, start } = await setup(stub.query);
+		await start();
+		await writeFile(
+			sessionFile("session.json"),
+			JSON.stringify({ slug: SLUG, source: { garden: SLUG }, agents: { drafter: { sdkSessionId: "sdk-old" } }, createdAt: "t" }),
+		);
+		await writeFile(
+			sessionFile("turns.jsonl"),
+			'{"role":"user","text":"Write the first draft.","at":"t"}\n{"role":"agent","agentId":"drafter","text":"# Old v1","at":"t"}\n',
+		);
+
+		await turnAll(call, "Now with the panel");
+		expect(stub.of("drafter")[0]!.options.resume).toBe("sdk-old");
+		expect(stub.of("clio")[0]!.prompt).toContain('<draft version="1">\n# Old v1\n</draft>');
+		expect((await turns()).find((t) => t.role === "agent" && t.agentId === "drafter" && t.at !== "t")).toMatchObject({ version: 2 });
+		expect((await session()).agents.drafter?.sdkSessionId).toBe("sdk-drafter");
+	});
+});
+
+describe("pin", () => {
+	it("writes the pinned version to current.md, re-pins, and keeps it after a reload (REQ-24)", async () => {
+		const { call, sessionFile, start } = await setup();
+		await start();
+		await turnAll(call, "Write the first draft.", { target: "drafter" });
+		await turnAll(call, "Again", { target: "drafter" });
+
+		const first = await call(`/sessions/${SLUG}/pin`, { method: "POST", json: { version: 1 } });
+		expect(first.status).toBe(200);
+		expect(((await first.json()) as SessionView).session.pinned).toBe(1);
+		expect(await readFile(sessionFile("current.md"), "utf8")).toBe("# Draft 1\n\nBody 1.\n");
+
+		const second = await call(`/sessions/${SLUG}/pin`, { method: "POST", json: { version: 2 } });
+		expect(((await second.json()) as SessionView).session.pinned).toBe(2);
+		expect(await readFile(sessionFile("current.md"), "utf8")).toBe("# Draft 2\n\nBody 2.\n");
+		expect(((await (await call(`/sessions/${SLUG}`)).json()) as SessionView).session.pinned).toBe(2);
+	});
+
+	it("answers 404 for an unknown version or session, 400 for a bad one", async () => {
+		const { call, start } = await setup();
+		expect((await call(`/sessions/${SLUG}/pin`, { method: "POST", json: { version: 1 } })).status).toBe(404);
+		await start();
+		await turnAll(call, "Write the first draft.", { target: "drafter" });
+		expect((await call(`/sessions/${SLUG}/pin`, { method: "POST", json: { version: 2 } })).status).toBe(404);
+		for (const version of [0, 1.5, "1", null]) {
+			expect((await call(`/sessions/${SLUG}/pin`, { method: "POST", json: { version } })).status, String(version)).toBe(400);
+		}
+	});
+});
+
+describe("hand-off", () => {
+	const today = () => {
+		const d = new Date();
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+	};
+
+	/** A titled idea with two versions, v2 pinned, and a token in .dev.vars. */
+	async function ready(stub = stubQuery(), { token = true } = {}) {
+		const env = await setup(stub.query);
+		const { call, root, start } = env;
+		if (token) await writeFile(path.join(root, ".dev.vars"), `SITE_URL=http://x\nEMDASH_TOKEN=${TOKEN}\n`);
+		await start(TITLED);
+		await turnAll(call, "Write the first draft.", { slug: TITLED, target: "drafter" });
+		await turnAll(call, "Again", { slug: TITLED, target: "drafter" });
+		await call(`/sessions/${TITLED}/pin`, { method: "POST", json: { version: 2 } });
+		const gardenPath = path.join(root, "digital-garden", `${TITLED}.md`);
+		const draftPath = path.join(root, "blog-drafts", `${TITLED}.md`);
+		const handOff = () => call(`/sessions/${TITLED}/hand-off`, { method: "POST", json: {} });
+		return { ...env, stub, gardenPath, draftPath, handOff, gardenBefore: await readFile(gardenPath, "utf8") };
+	}
+
+	it("writes the first draft, creates the post through the agent, links the idea and locks the session (REQ-26 to REQ-29)", async () => {
+		const { call, host, stub, gardenPath, draftPath, handOff, gardenBefore, session, root } = await ready();
+
+		const res = await handOff();
+		expect(res.status).toBe(200);
+		const view = (await res.json()) as SessionView;
+		const handoff = { postId: "01POST", slug: TITLED, status: "draft", at: expect.any(String), firstDraft: "written" };
+		expect(view.session.handoff).toEqual(handoff);
+		expect((await session(TITLED)).handoff).toEqual(handoff);
+
+		// REQ-26, REQ-27: the first-draft file, named for the title, with the pinned v2.
+		expect(await readFile(draftPath, "utf8")).toBe(
+			`---\ntitle: Teaching an agent my voice\ncreated: ${today()}\nsource: writing-studio\ngarden: ${TITLED}\n---\n\n# Draft 2\n\nBody 2.\n`,
+		);
+
+		// REQ-28: one hand-off agent, on the site MCP server with the token, asked for exactly this post.
+		const [agent, ...more] = stub.of("handoff");
+		expect(more).toEqual([]);
+		expect(agent!.options.mcpServers).toEqual({
+			emdash: {
+				type: "http",
+				url: `http://${host}/_emdash/api/mcp`,
+				headers: { Authorization: `Bearer ${TOKEN}` },
+				alwaysLoad: true,
+			},
+		});
+		expect(agent!.options).toMatchObject({ model: "sonnet", tools: [], settingSources: [], strictMcpConfig: true });
+		const expected = { title: "Teaching an agent my voice", slug: TITLED, body: emdashBody("# Draft 2\n\nBody 2.") };
+		expect(expected.body).toBe("Body 2.");
+		expect(agent!.prompt).toContain(JSON.stringify(createInput(expected)));
+		expect(
+			await agent!.options.canUseTool!("mcp__emdash__content_create", createInput(expected), {
+				signal: new AbortController().signal,
+				toolUseID: "t",
+			} as never),
+		).toEqual({ behavior: "allow" });
+
+		// REQ-29: the garden file gets post and nothing else.
+		const gardenAfter = await readFile(gardenPath, "utf8");
+		expect(gardenAfter).toBe(gardenBefore.replace("\npost:\n", `\npost: ${TITLED}\n`));
+		expect(gardenAfter).toContain("stage: growing");
+		const garden = (await (await call("/garden")).json()) as { slug: string; status: string }[];
+		expect(garden.find((g) => g.slug === TITLED)?.status).toBe("in EmDash");
+
+		// The lock: no more turns, pins or hand-offs, and no agent runs.
+		const callsBefore = stub.calls.length;
+		const locked = [
+			await call(`/sessions/${TITLED}/turn`, { method: "POST", json: { text: "One more" } }),
+			await call(`/sessions/${TITLED}/turn`, { method: "POST", json: { text: "One more", target: "clio" } }),
+			await call(`/sessions/${TITLED}/pin`, { method: "POST", json: { version: 1 } }),
+			await handOff(),
+		];
+		expect(locked.map((r) => r.status)).toEqual([409, 409, 409, 409]);
+		expect(stub.calls.length).toBe(callsBefore);
+		expect(await readFile(path.join(root, ".studio", "sessions", TITLED, "current.md"), "utf8")).toBe("# Draft 2\n\nBody 2.\n");
+	});
+
+	it("keeps a first-draft file that's already there, byte for byte, and hands off (INV-2)", async () => {
+		const { draftPath, handOff, session } = await ready();
+		await writeFile(draftPath, "---\ntitle: Earlier\n---\n\nThe real first draft.\n");
+		const before = await readFile(draftPath);
+
+		const res = await handOff();
+		expect(res.status).toBe(200);
+		expect((await readFile(draftPath)).equals(before)).toBe(true);
+		expect((await session(TITLED)).handoff).toMatchObject({ firstDraft: "kept", postId: "01POST" });
+	});
+
+	it.each([
+		["the query throws", { messages: [systemInit("h")], then: new Error("connect ECONNREFUSED") }, /ECONNREFUSED/],
+		["the MCP tool errors", { messages: handOffReply("[UNAUTHORIZED] Invalid API token", { isError: true }) }, /Invalid API token/],
+		["no content_create result", { messages: [systemInit("h"), result("h", "error_max_turns")] }, /error_max_turns/],
+	] as const)("answers 502 when %s, writes nothing, and a later hand-off runs (REQ-31)", async (_, failure, reason) => {
+		let attempt = 0;
+		const stub = stubQuery((c) => {
+			if (c.agent !== "handoff") return defaultScript(c);
+			attempt += 1;
+			return attempt === 1 ? { messages: [...failure.messages], then: "then" in failure ? failure.then : "end" } : defaultScript(c);
+		});
+		const { gardenPath, handOff, gardenBefore, session, draftPath } = await ready(stub);
+
+		const res = await handOff();
+		expect(res.status).toBe(502);
+		expect(((await res.json()) as { error: string }).error).toMatch(reason);
+		expect((await session(TITLED)).handoff).toBeUndefined();
+		expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore);
+		await expect(access(draftPath)).rejects.toThrow();
+
+		const retry = await handOff();
+		expect(retry.status).toBe(200);
+		expect((await session(TITLED)).handoff).toMatchObject({ postId: "01POST", firstDraft: "written" });
+		expect(await readFile(draftPath, "utf8")).toMatch(/\n# Draft 2\n\nBody 2\.\n$/);
+	});
+
+	it("saves the re-pinned version when a failed hand-off is retried after a re-pin", async () => {
+		let attempt = 0;
+		const stub = stubQuery((c) => {
+			if (c.agent !== "handoff") return defaultScript(c);
+			attempt += 1;
+			return attempt === 1 ? { messages: handOffReply("[INTERNAL_ERROR] Boom", { isError: true }) } : defaultScript(c);
+		});
+		const { call, handOff, draftPath, session } = await ready(stub);
+
+		expect((await handOff()).status).toBe(502);
+		await call(`/sessions/${TITLED}/pin`, { method: "POST", json: { version: 1 } });
+		expect((await handOff()).status).toBe(200);
+
+		expect(await readFile(draftPath, "utf8")).toMatch(/\n---\n\n# Draft 1\n\nBody 1\.\n$/);
+		expect(stub.of("handoff")[1]!.prompt).toContain('"content":"Body 1."');
+		expect((await session(TITLED)).handoff).toMatchObject({ firstDraft: "written" });
+	});
+
+	it("names the first draft and the post for the title, not the garden slug", async () => {
+		const stub = stubQuery();
+		const { call, root, start, session } = await setup(stub.query);
+		await writeFile(path.join(root, ".dev.vars"), `EMDASH_TOKEN=${TOKEN}\n`);
+		const garden = "good-architects";
+		const postSlug = "good-architects-not-good-architecture";
+		await start(garden);
+		await turnAll(call, "Write the first draft.", { slug: garden, target: "drafter" });
+		await call(`/sessions/${garden}/pin`, { method: "POST", json: { version: 1 } });
+
+		const res = await call(`/sessions/${garden}/hand-off`, { method: "POST", json: {} });
+		expect(res.status).toBe(200);
+
+		const file = await readFile(path.join(root, "blog-drafts", `${postSlug}.md`), "utf8");
+		expect(parseFrontMatter(file).data).toMatchObject({
+			title: "Good architects, not good architecture",
+			source: "writing-studio",
+			garden,
+		});
+		expect(stub.of("handoff")[0]!.prompt).toContain(`"slug":"${postSlug}"`);
+		expect((await session(garden)).handoff).toMatchObject({ slug: postSlug });
+		const gardenFile = parseFrontMatter(await readFile(path.join(root, "digital-garden", `${garden}.md`), "utf8"));
+		expect(gardenFile.data).toMatchObject({ post: postSlug, stage: "ready" });
+		await expect(access(path.join(root, "blog-drafts", `${garden}.md`))).rejects.toThrow();
+	});
+
+	it("blocks pin, turns and a second hand-off while the hand-off runs", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const stub = stubQuery((c) => (c.agent === "handoff" ? { ...defaultScript(c), before: gate } : defaultScript(c)));
+		const { call, handOff, session, sessionFile } = await ready(stub);
+
+		const running = handOff();
+		await vi.waitFor(() => expect(stub.of("handoff")).toHaveLength(1));
+		const during = [
+			await call(`/sessions/${TITLED}/pin`, { method: "POST", json: { version: 1 } }),
+			await call(`/sessions/${TITLED}/turn`, { method: "POST", json: { text: "One more", target: "clio" } }),
+			await handOff(),
+		];
+		expect(during.map((r) => r.status)).toEqual([409, 409, 409]);
+		expect(await call(`/sessions/${TITLED}/stop`, { method: "POST", json: {} }).then((r) => r.json())).toEqual({ stopped: false });
+
+		release();
+		expect((await running).status).toBe(200);
+		expect(stub.of("handoff")).toHaveLength(1);
+		expect(stub.of("clio")).toHaveLength(0);
+		expect((await session(TITLED)).pinned).toBe(2);
+		expect(await readFile(sessionFile("current.md", TITLED), "utf8")).toBe("# Draft 2\n\nBody 2.\n");
+	});
+
+	it("stops the hand-off agent when the client disconnects, freeing the session", async () => {
+		const stub = stubQuery((c) => (c.agent === "handoff" ? { messages: [systemInit("h")], then: "wait" } : defaultScript(c)));
+		const { call, session } = await ready(stub);
+
+		const client = new AbortController();
+		const request = call(`/sessions/${TITLED}/hand-off`, { method: "POST", json: {}, signal: client.signal }).catch((e: unknown) => e);
+		await vi.waitFor(() => expect(stub.of("handoff")).toHaveLength(1));
+		client.abort();
+		await request;
+
+		await vi.waitFor(() => expect(stub.of("handoff")[0]!.options.abortController?.signal.aborted).toBe(true));
+		await vi.waitFor(async () => {
+			const res = await call(`/sessions/${TITLED}/turn`, { method: "POST", json: { text: "Still there?", target: "clio" } });
+			expect(res.status).toBe(200);
+			await res.text();
+		});
+		expect((await session(TITLED)).handoff).toBeUndefined();
+	});
+
+	it("keeps the lock when linking the garden file fails after the post exists", async () => {
+		let gardenPath = "";
+		const stub = stubQuery((c) => {
+			if (c.agent !== "handoff") return defaultScript(c);
+			// The garden file goes away before EmDash answers.
+			return { ...defaultScript(c), before: rm(gardenPath) };
+		});
+		const env = await ready(stub);
+		gardenPath = env.gardenPath;
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		const res = await env.handOff();
+		expect(res.status).toBe(500);
+		expect(((await res.json()) as { error: string }).error).toMatch(/ENOENT/);
+		expect(logged).toHaveBeenCalled();
+		logged.mockRestore();
+		expect((await env.session(TITLED)).handoff).toMatchObject({ postId: "01POST" });
+		expect((await env.handOff()).status).toBe(409);
+		expect(stub.of("handoff")).toHaveLength(1);
+	});
+
+	it("answers 412 without EMDASH_TOKEN in .dev.vars, before any agent runs or file is written (REQ-31)", async () => {
+		const { stub, handOff, root, draftPath, session } = await ready(stubQuery(), { token: false });
+		const check = async () => {
+			const res = await handOff();
+			expect(res.status).toBe(412);
+			const { error } = (await res.json()) as { error: string };
+			expect(error).toContain("EMDASH_TOKEN");
+			expect(error).toContain(".dev.vars");
+			expect(stub.of("handoff")).toEqual([]);
+			await expect(access(draftPath)).rejects.toThrow();
+			expect((await session(TITLED)).handoff).toBeUndefined();
+		};
+		await check();
+		await writeFile(path.join(root, ".dev.vars"), "# EMDASH_TOKEN=commented-out\nOTHER=1\n");
+		await check();
+
+		// Read fresh: adding the token makes the next hand-off run.
+		await writeFile(path.join(root, ".dev.vars"), `EMDASH_TOKEN=${TOKEN}\n`);
+		expect((await handOff()).status).toBe(200);
+	});
+
+	it("answers 409 without a pin or a title, 404 without a session", async () => {
+		const stub = stubQuery();
+		const { call, root, start } = await setup(stub.query);
+		await writeFile(path.join(root, ".dev.vars"), `EMDASH_TOKEN=${TOKEN}\n`);
+		const handOff = (slug: string) => call(`/sessions/${slug}/hand-off`, { method: "POST", json: {} });
+
+		expect((await handOff(TITLED)).status).toBe(404);
+		await start(TITLED);
+		await turnAll(call, "Write the first draft.", { slug: TITLED, target: "drafter" });
+		const noPin = await handOff(TITLED);
+		expect(noPin.status).toBe(409);
+		expect(((await noPin.json()) as { error: string }).error).toMatch(/Pin a version first/);
+
+		await start(SLUG);
+		await turnAll(call, "Write the first draft.", { target: "drafter" });
+		await call(`/sessions/${SLUG}/pin`, { method: "POST", json: { version: 1 } });
+		const noTitle = await handOff(SLUG);
+		expect(noTitle.status).toBe(409);
+		expect(((await noTitle.json()) as { error: string }).error).toMatch(/has no title/);
+		expect(stub.of("handoff")).toEqual([]);
+	});
+
+	it("answers 409 while a turn runs", async () => {
+		const stub = stubQuery((c) =>
+			c.agent === "clio" && c.n === 1 ? { messages: [messageStart("sdk-clio")], then: "wait" } : defaultScript(c),
+		);
+		const { call, handOff } = await ready(stub);
+
+		const running = await openTurn(call, "Hmm?", { slug: TITLED, target: "clio" });
+		await running.readUntil(() => running.events.length > 0);
+		const res = await handOff();
+		expect(res.status).toBe(409);
+		expect(((await res.json()) as { error: string }).error).toMatch(/Wait for the panel/);
+		await call(`/sessions/${TITLED}/stop`, { method: "POST", json: {} });
+		await running.readAll();
+		expect(stub.of("handoff")).toEqual([]);
 	});
 });

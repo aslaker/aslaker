@@ -1,34 +1,178 @@
-// The Drafter: one Claude Agent SDK session per idea, resumed across turns.
-// The SDK's query() is passed in, so this file loads nothing at runtime and
-// tests can stub the model.
-import type { CanUseTool, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+// The panel: the Drafter, Clio, the Editor and the Skeptic, each one Claude
+// Agent SDK session per idea, resumed across turns. The SDK's query() is
+// passed in, so this file loads nothing at runtime and tests can stub the
+// model.
+import { realpath } from "node:fs/promises";
+import path from "node:path";
+
+import type { CanUseTool, Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+
+import type { AgentId } from "./types.ts";
 
 /** The SDK's query(), or a stub with the same shape. */
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 
-/** The only tools a studio agent gets. Only the middleware writes files. */
-export const READ_TOOLS = ["Read", "Grep", "Glob", "Skill"];
+/** The only built-in tools a panel agent gets. Only the middleware writes files. */
+export const READ_TOOLS = ["Read", "Glob", "Skill"];
 
-const DRAFTER_ROLE = `You are the Drafter in Adam's Writing Studio. You write blog posts for adamslaker.dev in Adam's voice.
+/**
+ * Reads no panel agent may make, as permission rules. Claude Code may allow
+ * reads inside `cwd` without asking canUseTool, so these carry the secrets.
+ */
+export const READ_DENY_RULES = ["Read(./.dev.vars*)", "Read(./.env*)", "Read(./.wrangler/**)"];
 
-Before you write, load the writing-style skill and follow it: VOICE.md for how Adam writes, LEARNED.md for what his edits have taught, and SAMPLES.md for examples. Where they disagree with the skill's SKILL.md, VOICE.md wins.
+const VOICE = `Before you do anything else, load the writing-style skill and follow it: VOICE.md for how Adam writes, LEARNED.md for what his edits have taught, and SAMPLES.md for examples. Where they disagree with the skill's SKILL.md, VOICE.md wins.`;
 
-Reply with the full post in Markdown and nothing else. No preamble, no notes about what you changed, no sign-off. Every reply is the whole post, including on revisions.
+const COMMENTER = `Reply to Adam with comments only, in at most 150 words. Never rewrite the post or hand back a new version: the Drafter is the only one who writes it. Quote a phrase when you point at it.
 
 You can read files in this repo but not change them.`;
 
-/** Refuses every tool call that isn't one of READ_TOOLS. */
-export const denyTool: CanUseTool = async (toolName) => ({
-	behavior: "deny",
-	message: `The Writing Studio only lets agents read. ${toolName} isn't allowed.`,
-});
+/** Model and role prompt for each panel agent. Opus writes; Sonnet comments. */
+export const AGENTS: Record<AgentId, { name: string; model: "opus" | "sonnet"; role: string }> = {
+	drafter: {
+		name: "Drafter",
+		model: "opus",
+		role: `You are the Drafter in Adam's Writing Studio. You write blog posts for adamslaker.dev in Adam's voice. Clio, the Editor and the Skeptic sit on the panel with you and comment; you are the only one who writes the post.
 
-/** Query options for a Drafter turn. Locked down: read tools, no MCP, no connectors, no hooks. */
-export function drafterOptions({
+${VOICE}
+
+Reply with the full post in Markdown and nothing else, apart from the change line below. No preamble, no notes to Adam, no sign-off. Every reply is the whole post, including on revisions.
+
+End every reply with one line \`<!-- change: what changed from the previous version, under 12 words -->\`; on the first draft write \`<!-- change: First draft -->\`.
+
+You can read files in this repo but not change them.`,
+	},
+	clio: {
+		name: "Clio",
+		model: "sonnet",
+		role: `You are Clio on the panel in Adam's Writing Studio, where the Drafter writes a blog post for adamslaker.dev in Adam's voice. Your job: the hook, the title, cutting slop, and guarding Adam's voice.
+
+${VOICE}
+
+${COMMENTER}`,
+	},
+	editor: {
+		name: "Editor",
+		model: "sonnet",
+		role: `You are the Editor on the panel in Adam's Writing Studio, where the Drafter writes a blog post for adamslaker.dev in Adam's voice. Your job: check the draft against LEARNED.md and point out where it repeats what Adam's own edits have removed before.
+
+${VOICE}
+
+${COMMENTER}`,
+	},
+	skeptic: {
+		name: "Skeptic",
+		model: "sonnet",
+		role: `You are the Skeptic on the panel in Adam's Writing Studio, where the Drafter writes a blog post for adamslaker.dev in Adam's voice. Your job: is the point earned, and is the post right for its audience?
+
+${VOICE}
+
+${COMMENTER}`,
+	},
+};
+
+const deny = (message: string): PermissionResult => ({ behavior: "deny", message });
+const allow: PermissionResult = { behavior: "allow" };
+
+/** True for a path under `.wrangler/`, or a `.dev.vars*` or `.env*` file, anywhere in the repo. */
+const isSecretPath = (rel: string) =>
+	rel.split(/[\\/]/).some((part) => part === ".wrangler" || part.startsWith(".dev.vars") || part.startsWith(".env"));
+
+/** `target` relative to `root`, or null when it isn't inside root. */
+function inside(root: string, target: string): string | null {
+	const rel = path.relative(root, target);
+	if (rel === "") return ".";
+	if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+	return rel;
+}
+
+/** Checks a path both as written and with symlinks resolved. Null means it's fine. */
+async function pathProblem(root: string, p: string): Promise<string | null> {
+	const abs = path.resolve(root, p);
+	const realRoot = await realpath(root).catch(() => root);
+	const real = await realpath(abs).catch(() => null);
+	for (const [base, target] of [[root, abs], ...(real ? [[realRoot, real]] : [])] as const) {
+		const rel = inside(base, target);
+		if (rel === null) return `${p} is outside the repo. Read files inside it only.`;
+		if (isSecretPath(rel)) return `${p} holds secrets. The Writing Studio doesn't let agents read it.`;
+	}
+	return null;
+}
+
+/**
+ * canUseTool for the panel: Read of a file inside the repo that isn't a
+ * secret, and Glob inside the repo with a relative pattern. Everything else
+ * is denied.
+ */
+export function readGate(root: string): CanUseTool {
+	return async (toolName, input) => {
+		if (toolName === "Read") {
+			const file = input.file_path;
+			if (typeof file !== "string" || !file) return deny("Read needs a file_path.");
+			const problem = await pathProblem(root, file);
+			return problem ? deny(problem) : allow;
+		}
+		if (toolName === "Glob") {
+			const dir = input.path ?? root;
+			if (typeof dir !== "string") return deny("Glob's path has to be a folder in the repo.");
+			const problem = await pathProblem(root, dir);
+			if (problem) return deny(problem);
+			const pattern = input.pattern;
+			if (typeof pattern !== "string" || !pattern) return deny("Glob needs a pattern.");
+			if (path.isAbsolute(pattern) || pattern.split(/[\\/]/).includes("..")) {
+				return deny("Use a relative Glob pattern without .. so it stays inside the repo.");
+			}
+			return allow;
+		}
+		return deny(`The Writing Studio only lets agents read. ${toolName} isn't allowed.`);
+	};
+}
+
+/** The only EmDash MCP tools any studio agent may call. No publish, no delete, no schema changes. */
+export const EMDASH_TOOLS = [
+	"content_list",
+	"content_get",
+	"content_create",
+	"content_update",
+	"content_compare",
+	"schema_get_collection",
+].map((name) => `mcp__emdash__${name}`);
+
+const has = (input: Record<string, unknown>, key: string) => Object.hasOwn(input, key);
+
+/**
+ * canUseTool for EmDash: only EMDASH_TOOLS, and never a call that publishes
+ * or unpublishes. `content_create` can publish (`status: "published"`,
+ * `publishedAt`); `content_update` can publish, or unpublish with
+ * `status: "draft"`, so it may set neither.
+ */
+export const emdashGate = async (toolName: string, input: Record<string, unknown>): Promise<PermissionResult> => {
+	if (!EMDASH_TOOLS.includes(toolName)) {
+		return deny(`The Writing Studio doesn't allow ${toolName}. It can only create and edit drafts.`);
+	}
+	if (toolName === "mcp__emdash__content_create") {
+		if (has(input, "publishedAt")) return deny("Don't set publishedAt: the studio only creates drafts.");
+		if (has(input, "status") && input.status !== "draft") {
+			return deny('Leave status out (or "draft"): the studio only creates drafts.');
+		}
+	}
+	if (toolName === "mcp__emdash__content_update" && (has(input, "status") || has(input, "publishedAt"))) {
+		return deny("Don't set status or publishedAt: the studio never publishes or unpublishes.");
+	}
+	return allow;
+};
+
+/**
+ * Query options for one panel agent's turn. Locked down: Read, Glob and
+ * Skill, secrets unreadable, no MCP, no connectors, no hooks.
+ */
+export function agentOptions({
+	agentId,
 	root,
 	resume,
 	abortController,
 }: {
+	agentId: AgentId;
 	root: string;
 	resume?: string;
 	abortController: AbortController;
@@ -37,50 +181,100 @@ export function drafterOptions({
 		cwd: root,
 		settingSources: ["project"],
 		skills: ["writing-style"],
-		model: "opus",
+		model: AGENTS[agentId].model,
 		strictMcpConfig: true,
 		mcpServers: {},
 		// Hooks off keeps the project's bmad-loop relay hooks from firing for studio agents.
 		settings: { disableClaudeAiConnectors: true, disableAllHooks: true },
 		tools: [...READ_TOOLS],
-		allowedTools: [...READ_TOOLS],
-		canUseTool: denyTool,
+		allowedTools: ["Skill"],
+		disallowedTools: [...READ_DENY_RULES],
+		canUseTool: readGate(root),
 		includePartialMessages: true,
-		systemPrompt: { type: "preset", preset: "claude_code", append: DRAFTER_ROLE },
+		systemPrompt: { type: "preset", preset: "claude_code", append: AGENTS[agentId].role },
 		abortController,
 		...(resume ? { resume } : {}),
 	};
 }
 
+const gardenBlock = (gardenText: string) => `<garden-idea>
+${gardenText.trim()}
+</garden-idea>`;
+
+const draftBlock = (latest: { version: number; text: string }) =>
+	`<draft version="${latest.version}">\n${latest.text.trim()}\n</draft>`;
+
 /**
- * The prompt for a Drafter turn. The first turn carries the whole garden
- * file; later turns resume the SDK session, which already has it.
+ * The prompt for one agent's turn. A first turn (not resuming) carries the
+ * whole garden file; later turns resume the SDK session, which has it.
+ *
+ * - Drafter: on a fresh session, the latest version to revise (if any); the
+ *   message; and what the panel said since its last finished turn, each
+ *   comment naming the version its author read.
+ * - Commenters: the latest version (or a note that there's none yet), then
+ *   Adam's message, to the panel or to them alone.
  */
-export function drafterPrompt({
+export function agentPrompt({
+	agentId,
 	gardenText,
 	message,
 	resuming,
+	target,
+	latest,
+	panelComments = [],
 }: {
+	agentId: AgentId;
 	gardenText: string;
 	message: string;
 	resuming: boolean;
+	target: "all" | AgentId;
+	/** The latest Drafter version when this turn starts. */
+	latest?: { version: number; text: string };
+	/** Drafter only: commenter replies it hasn't seen, with the version each read (none: the idea). */
+	panelComments?: { agentId: AgentId; text: string; on?: number }[];
 }): string {
-	if (resuming) return message;
-	return `This is the idea to draft, from Adam's digital garden:
+	const parts: string[] = [];
+	if (agentId === "drafter") {
+		if (!resuming) {
+			parts.push(`This is the idea to draft, from Adam's digital garden:\n\n${gardenBlock(gardenText)}`);
+			// A fresh session after earlier versions: revise the latest, don't start over.
+			if (latest) parts.push(`This is the latest version of the post. Revise it; don't start over:\n\n${draftBlock(latest)}`);
+		}
+		parts.push(message);
+		if (panelComments.length) {
+			const lines = panelComments.map(
+				(c) => `${AGENTS[c.agentId].name} (on ${c.on ? `v${c.on}` : "the idea"}): ${c.text.trim()}`,
+			);
+			parts.push(
+				`<panel-comments>\nWhat the panel said since your last finished turn. Each comment names the version its author read, so a newer version of yours may already cover it. Act on it only where Adam's message asks you to.\n\n${lines.join("\n\n")}\n</panel-comments>`,
+			);
+		}
+		return parts.join("\n\n");
+	}
 
-<garden-idea>
-${gardenText.trim()}
-</garden-idea>
-
-${message}`;
+	if (!resuming) parts.push(`This is the idea Adam is drafting, from his digital garden:\n\n${gardenBlock(gardenText)}`);
+	if (latest) {
+		parts.push(`The Drafter's latest version:\n\n${draftBlock(latest)}`);
+		if (target === "all") {
+			parts.push(`The Drafter is revising v${latest.version} from Adam's message below at the same time as you comment.`);
+		}
+	} else if (target === "all") {
+		parts.push("There's no draft yet: the Drafter is writing the first one now. Comment on the idea.");
+	} else {
+		parts.push("There's no draft yet. Comment on the idea.");
+	}
+	parts.push(`${target === "all" ? "Adam's message to the panel:" : "Adam's message to you:"}\n\n${message}`);
+	return parts.join("\n\n");
 }
 
 export interface TurnResult {
-	/** The text of the Drafter's last message, or what streamed before a stop or error. */
+	/** The text of the agent's last message, or what streamed before a stop or error. */
 	text: string;
 	sdkSessionId?: string;
 	outcome: "done" | "stopped" | "error";
 	error?: string;
+	/** The query's cost as the SDK reported it, when a result arrived. */
+	costUsd?: number;
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -88,7 +282,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 /**
  * Runs one query and streams the main agent's text. A new assistant message
  * (after a tool call, say) starts the text over, so only the last message
- * becomes the draft.
+ * becomes the reply.
  */
 export async function runTurn({
 	prompt,
@@ -106,11 +300,13 @@ export async function runTurn({
 	const signal = options.abortController?.signal;
 	let text = "";
 	let sdkSessionId: string | undefined;
+	let costUsd: number | undefined;
 	const end = (outcome: TurnResult["outcome"], error?: string): TurnResult => ({
 		text,
 		sdkSessionId,
 		outcome,
 		...(error === undefined ? {} : { error }),
+		...(costUsd === undefined ? {} : { costUsd }),
 	});
 
 	try {
@@ -129,10 +325,11 @@ export async function runTurn({
 					onDelta(event.delta.text);
 				}
 			} else if (msg.type === "result") {
+				if (typeof msg.total_cost_usd === "number") costUsd = msg.total_cost_usd;
 				if (msg.subtype !== "success") {
-					return end("error", msg.errors?.join("\n") || `The Drafter stopped with ${msg.subtype}`);
+					return end("error", msg.errors?.join("\n") || `The agent stopped with ${msg.subtype}`);
 				}
-				if (msg.is_error) return end("error", msg.result || "The Drafter reported an error");
+				if (msg.is_error) return end("error", msg.result || "The agent reported an error");
 			}
 		}
 	} catch (err) {

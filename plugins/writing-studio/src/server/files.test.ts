@@ -8,14 +8,21 @@ import {
 	appendTurn,
 	createSession,
 	deriveStatus,
+	firstDraftSlug,
+	gardenTitle,
+	linkGardenPost,
 	listBlogDrafts,
 	listGarden,
 	parseFrontMatter,
+	pinVersion,
+	readDevVar,
 	readSession,
-	saveSdkSessionId,
+	setFrontMatterField,
 	StudioError,
+	updateSession,
+	writeFirstDraft,
 } from "./files.ts";
-import { makeRepo } from "./test-fixtures.ts";
+import { GARDEN, makeRepo } from "./test-fixtures.ts";
 
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
@@ -118,15 +125,35 @@ describe("listGarden", () => {
 		await writeFile(path.join(root, "digital-garden", "new-idea.md"), "---\nstage: seed\n---\n\n## Seed\n\nNew\n");
 		expect(await listGarden(root)).toHaveLength(6);
 	});
+
+	it("shows in EmDash for a handed-off session, and drafting when session.json won't read (REQ-29)", async () => {
+		const root = await repo();
+		const handedOff = "teaching-an-agent-my-voice";
+		await createSession(root, handedOff);
+		await updateSession(root, handedOff, (s) => ({
+			...s,
+			handoff: { postId: "01P", slug: handedOff, at: "2026-12-16T10:00:00.000Z", firstDraft: "written" },
+		}));
+		await mkdir(sessionPath(root, "two-way-doors-in-practice"), { recursive: true });
+		await writeFile(sessionPath(root, "two-way-doors-in-practice", "session.json"), "{not json");
+		const status = Object.fromEntries((await listGarden(root)).map((g) => [g.slug, "status" in g ? g.status : g.error]));
+
+		expect(status[handedOff]).toBe("in EmDash");
+		expect(status["two-way-doors-in-practice"]).toBe("drafting");
+	});
 });
 
 describe("deriveStatus", () => {
-	it("keeps published, shows drafting when a session exists, else the stage", () => {
-		expect(deriveStatus("published", true)).toBe("published");
-		expect(deriveStatus("seed", true)).toBe("drafting");
-		expect(deriveStatus("ready", true)).toBe("drafting");
-		expect(deriveStatus("growing", false)).toBe("growing");
-		expect(deriveStatus("ready", false)).toBe("ready");
+	const handoff = { postId: "01P", slug: "p", at: "2026-12-16T10:00:00.000Z", firstDraft: "kept" as const };
+
+	it("keeps published, shows in EmDash once handed off, drafting with a session, else the stage", () => {
+		expect(deriveStatus("published", {})).toBe("published");
+		expect(deriveStatus("published", { handoff })).toBe("published");
+		expect(deriveStatus("ready", { handoff })).toBe("in EmDash");
+		expect(deriveStatus("seed", {})).toBe("drafting");
+		expect(deriveStatus("ready", {})).toBe("drafting");
+		expect(deriveStatus("growing", null)).toBe("growing");
+		expect(deriveStatus("ready", undefined)).toBe("ready");
 	});
 });
 
@@ -179,7 +206,7 @@ describe("sessions", () => {
 		expect(view.session).toEqual({
 			slug,
 			source: { garden: slug },
-			agents: { drafter: {} },
+			agents: {},
 			createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
 		});
 		expect(JSON.parse(await readFile(sessionPath(root, slug, "session.json"), "utf8"))).toEqual(view.session);
@@ -225,14 +252,251 @@ describe("sessions", () => {
 		]);
 	});
 
-	it("saves the SDK session id in session.json", async () => {
+	it("still reads a story 1 session: only agents.drafter, lines without target or version", async () => {
 		const root = await repo();
-		const { session } = await createSession(root, slug);
-		await saveSdkSessionId(root, slug, "sdk-123");
-
-		expect((await readSession(root, slug))?.session).toEqual({
-			...session,
-			agents: { drafter: { sdkSessionId: "sdk-123" } },
+		await mkdir(sessionPath(root, slug), { recursive: true });
+		const old = { slug, source: { garden: slug }, agents: { drafter: { sdkSessionId: "sdk-1" } }, createdAt: "2026-12-16T09:00:00.000Z" };
+		await writeFile(sessionPath(root, slug, "session.json"), JSON.stringify(old));
+		await writeFile(
+			sessionPath(root, slug, "turns.jsonl"),
+			'{"role":"user","text":"Write the first draft.","at":"t"}\n{"role":"agent","agentId":"drafter","text":"# v1","at":"t"}\n',
+		);
+		expect(await readSession(root, slug)).toEqual({
+			session: old,
+			turns: [
+				{ role: "user", text: "Write the first draft.", at: "t" },
+				{ role: "agent", agentId: "drafter", text: "# v1", at: "t" },
+			],
 		});
+		// And it pins by story 1's numbering.
+		await pinVersion(root, slug, 1);
+		expect(await readFile(sessionPath(root, slug, "current.md"), "utf8")).toBe("# v1\n");
+	});
+});
+
+describe("updateSession", () => {
+	const slug = "two-way-doors-in-practice";
+
+	it("runs concurrent updates one after another, so none is lost", async () => {
+		const root = await repo();
+		await createSession(root, slug);
+		await Promise.all([
+			updateSession(root, slug, async (s) => {
+				await new Promise((r) => setTimeout(r, 20));
+				return { ...s, agents: { ...s.agents, drafter: { sdkSessionId: "sdk-d" } } };
+			}),
+			updateSession(root, slug, (s) => ({ ...s, agents: { ...s.agents, clio: { sdkSessionId: "sdk-c" } } })),
+			updateSession(root, slug, (s) => ({ ...s, pinned: 1 })),
+		]);
+		expect((await readSession(root, slug))?.session).toMatchObject({
+			agents: { drafter: { sdkSessionId: "sdk-d" }, clio: { sdkSessionId: "sdk-c" } },
+			pinned: 1,
+		});
+	});
+
+	it("keeps going after a failed update, and answers 404 without a session", async () => {
+		const root = await repo();
+		await expect(updateSession(root, slug, (s) => s)).rejects.toMatchObject({ status: 404 });
+		await createSession(root, slug);
+		await expect(
+			updateSession(root, slug, () => {
+				throw new Error("nope");
+			}),
+		).rejects.toThrow("nope");
+		await expect(updateSession(root, slug, (s) => ({ ...s, pinned: 2 }))).resolves.toMatchObject({ pinned: 2 });
+	});
+});
+
+describe("pinVersion", () => {
+	const slug = "two-way-doors-in-practice";
+	const at = "2026-12-16T10:00:00.000Z";
+
+	async function withVersions() {
+		const root = await repo();
+		await createSession(root, slug);
+		await appendTurn(root, slug, { role: "user", text: "Write the first draft.", at, target: "all" });
+		await appendTurn(root, slug, { role: "agent", agentId: "drafter", text: "# One", at, version: 1, summary: "First draft" });
+		await appendTurn(root, slug, { role: "agent", agentId: "clio", text: "Comment", at });
+		await appendTurn(root, slug, { role: "user", text: "Again", at, target: "drafter" });
+		await appendTurn(root, slug, { role: "agent", agentId: "drafter", text: "# Two", at, version: 2, summary: "Tightened" });
+		return root;
+	}
+
+	it("writes the pinned version to current.md and re-pins (REQ-24)", async () => {
+		const root = await withVersions();
+		expect((await pinVersion(root, slug, 1)).session.pinned).toBe(1);
+		expect(await readFile(sessionPath(root, slug, "current.md"), "utf8")).toBe("# One\n");
+
+		const view = await pinVersion(root, slug, 2);
+		expect(view.session.pinned).toBe(2);
+		expect(await readFile(sessionPath(root, slug, "current.md"), "utf8")).toBe("# Two\n");
+		expect((await readSession(root, slug))?.session.pinned).toBe(2);
+	});
+
+	it("answers 404 for an unknown version or no session, 409 once handed off", async () => {
+		const root = await withVersions();
+		await expect(pinVersion(root, slug, 3)).rejects.toMatchObject({ status: 404 });
+		await expect(pinVersion(root, "good-architects", 1)).rejects.toMatchObject({ status: 404 });
+		await updateSession(root, slug, (s) => ({
+			...s,
+			handoff: { postId: "01P", slug: "p", at, firstDraft: "written" },
+		}));
+		await expect(pinVersion(root, slug, 1)).rejects.toMatchObject({ status: 409 });
+		expect(await readFile(sessionPath(root, slug, "current.md"), "utf8")).toBe("");
+	});
+});
+
+describe("firstDraftSlug", () => {
+	it("makes the slug the post will publish under", () => {
+		expect(firstDraftSlug("The patterns didn't change. The speed did.")).toBe("the-patterns-didnt-change-the-speed-did");
+		expect(firstDraftSlug("Teaching an agent my voice")).toBe("teaching-an-agent-my-voice");
+		expect(firstDraftSlug("  Café — naïve’s résumé!  ")).toBe("cafe-naives-resume");
+		expect(firstDraftSlug("Who gets hurt if this merges?")).toBe("who-gets-hurt-if-this-merges");
+		expect(firstDraftSlug("!!! ???")).toBe("");
+	});
+});
+
+describe("writeFirstDraft", () => {
+	const draft = {
+		slug: "teaching-an-agent-my-voice",
+		title: "Teaching an agent my voice",
+		garden: "teaching-an-agent-my-voice",
+		text: "# Teaching an agent my voice\n\nBody.\n",
+		now: new Date(2026, 11, 16, 23, 30),
+	};
+
+	it("writes the front matter and the pinned text (REQ-26, REQ-27)", async () => {
+		const root = await repo();
+		expect(await writeFirstDraft(root, draft)).toBe("written");
+		const text = await readFile(path.join(root, "blog-drafts", `${draft.slug}.md`), "utf8");
+		expect(text).toBe(
+			"---\ntitle: Teaching an agent my voice\ncreated: 2026-12-16\nsource: writing-studio\ngarden: teaching-an-agent-my-voice\n---\n\n# Teaching an agent my voice\n\nBody.\n",
+		);
+		expect(parseFrontMatter(text).data).toEqual({
+			title: "Teaching an agent my voice",
+			created: "2026-12-16",
+			source: "writing-studio",
+			garden: "teaching-an-agent-my-voice",
+		});
+	});
+
+	it("quotes a title YAML would misread", async () => {
+		const root = await repo();
+		await writeFirstDraft(root, { ...draft, slug: "x", title: "Agents: a field guide #1" });
+		const { data } = parseFrontMatter(await readFile(path.join(root, "blog-drafts", "x.md"), "utf8"));
+		expect(data.title).toBe("Agents: a field guide #1");
+	});
+
+	it("never rewrites a file that's there (INV-2)", async () => {
+		const root = await repo();
+		const file = path.join(root, "blog-drafts", "attention-is-the-currency-now.md");
+		const before = await readFile(file);
+		expect(await writeFirstDraft(root, { ...draft, slug: "attention-is-the-currency-now" })).toBe("kept");
+		expect((await readFile(file)).equals(before)).toBe(true);
+	});
+});
+
+describe("setFrontMatterField", () => {
+	it("replaces the post line and leaves every other byte alone", () => {
+		const text = GARDEN["teaching-an-agent-my-voice.md"]!;
+		const next = setFrontMatterField(text, "post", "teaching-an-agent-my-voice");
+		expect(next).toBe(text.replace("\npost:\n", "\npost: teaching-an-agent-my-voice\n"));
+	});
+
+	it("replaces indented lines under the field, and keeps the line endings", () => {
+		const text = "---\r\nstage: ready\r\npost:\r\n  - old\r\n  - older\r\ntitle: T\r\n---\r\n\r\nBody\r\n";
+		expect(setFrontMatterField(text, "post", "new-slug")).toBe(
+			"---\r\nstage: ready\r\npost: new-slug\r\ntitle: T\r\n---\r\n\r\nBody\r\n",
+		);
+	});
+
+	it("adds the field before the closing --- when it's missing", () => {
+		expect(setFrontMatterField("---\nstage: seed\n---\nBody", "post", "a-b")).toBe("---\nstage: seed\npost: a-b\n---\nBody");
+		expect(setFrontMatterField("---\n---\n", "post", "a")).toBe("---\npost: a\n---\n");
+	});
+
+	it("doesn't take a field that only starts the same, or a nested one", () => {
+		expect(setFrontMatterField("---\nposter: x\nmeta:\n  post: y\n---\n", "post", "z")).toBe(
+			"---\nposter: x\nmeta:\n  post: y\npost: z\n---\n",
+		);
+	});
+
+	it("quotes a slug YAML would read as another type", () => {
+		for (const slug of ["007", "null", "1e3", "true", "0x1f"]) {
+			const next = setFrontMatterField("---\npost:\n---\n", "post", slug);
+			expect(next, slug).toBe(`---\npost: "${slug}"\n---\n`);
+			expect(parseFrontMatter(next).data.post, slug).toBe(slug);
+		}
+		// Plain when YAML reads it back as the same string.
+		for (const slug of ["a-b", "2026-12-16"]) {
+			const next = setFrontMatterField("---\npost:\n---\n", "post", slug);
+			expect(next, slug).toBe(`---\npost: ${slug}\n---\n`);
+			expect(parseFrontMatter(next).data.post, slug).toBe(slug);
+		}
+	});
+
+	it("quotes a value YAML would misread, and throws without front matter", () => {
+		expect(setFrontMatterField("---\npost:\n---\n", "post", "a: b")).toBe('---\npost: "a: b"\n---\n');
+		expect(() => setFrontMatterField("No block", "post", "x")).toThrow(/No front matter/);
+		expect(() => setFrontMatterField("---\nstage: seed\n", "post", "x")).toThrow(/no closing/);
+	});
+});
+
+describe("linkGardenPost", () => {
+	it("sets post in the garden file and changes nothing else (REQ-29)", async () => {
+		const root = await repo();
+		const file = path.join(root, "digital-garden", "teaching-an-agent-my-voice.md");
+		const before = await readFile(file, "utf8");
+		await linkGardenPost(root, "teaching-an-agent-my-voice", "teaching-an-agent-my-voice");
+		const after = await readFile(file, "utf8");
+
+		const changed = after.split("\n").filter((l, i) => l !== before.split("\n")[i]);
+		expect(changed).toEqual(["post: teaching-an-agent-my-voice"]);
+		expect(after.split("\n")).toHaveLength(before.split("\n").length);
+		expect(parseFrontMatter(after).data).toMatchObject({ stage: "growing", post: "teaching-an-agent-my-voice" });
+	});
+
+	it("links a slug YAML would read as a number, and reads it back", async () => {
+		const root = await repo();
+		await linkGardenPost(root, "teaching-an-agent-my-voice", "007");
+		const after = await readFile(path.join(root, "digital-garden", "teaching-an-agent-my-voice.md"), "utf8");
+		expect(after).toContain('\npost: "007"\n');
+		expect(parseFrontMatter(after).data.post).toBe("007");
+	});
+});
+
+describe("gardenTitle", () => {
+	it("reads the title fresh, undefined when empty, 404 for no idea", async () => {
+		const root = await repo();
+		expect(await gardenTitle(root, "teaching-an-agent-my-voice")).toBe("Teaching an agent my voice");
+		expect(await gardenTitle(root, "two-way-doors-in-practice")).toBeUndefined();
+		await expect(gardenTitle(root, "no-such-idea")).rejects.toMatchObject({ status: 404 });
+	});
+});
+
+describe("readDevVar", () => {
+	it("reads a variable from .dev.vars, or undefined when the file or variable is missing", async () => {
+		const root = await repo();
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBeUndefined();
+
+		await writeFile(path.join(root, ".dev.vars"), "# comment\nOTHER=1\n");
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBeUndefined();
+
+		await writeFile(path.join(root, ".dev.vars"), "EMDASH_TOKEN=\n");
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBeUndefined();
+
+		await writeFile(path.join(root, ".dev.vars"), "# EMDASH_TOKEN=commented\nEMDASH_TOKEN = ec_pat_abc  \r\nX=2\n");
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBe("ec_pat_abc");
+
+		await writeFile(path.join(root, ".dev.vars"), 'export EMDASH_TOKEN="ec_pat_q"\n');
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBe("ec_pat_q");
+	});
+
+	it("drops the quotes of a quoted value with a trailing comment", async () => {
+		const root = await repo();
+		await writeFile(path.join(root, ".dev.vars"), 'EMDASH_TOKEN="abc" # note\n');
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBe("abc");
+		await writeFile(path.join(root, ".dev.vars"), "EMDASH_TOKEN='abc'   # note with 'quotes'\n");
+		expect(await readDevVar(root, "EMDASH_TOKEN")).toBe("abc");
 	});
 });

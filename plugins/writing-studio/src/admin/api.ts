@@ -3,10 +3,13 @@
 import { fetchContentList } from "@emdash-cms/admin";
 
 import type {
+	AgentId,
 	DraftFile,
 	DraftItem,
 	GardenEntry,
+	ReplyEvent,
 	SessionView,
+	Target,
 	TurnEnd,
 } from "../server/types.ts";
 
@@ -57,6 +60,16 @@ export const startSession = (slug: string) => request<SessionView>("/sessions", 
 export const stopTurn = (slug: string) =>
 	request<{ stopped: boolean }>(`${sessionPath(slug)}/stop`, post({}));
 
+/** Pins a Drafter version (re-pinning replaces it). Throws StudioApiError. */
+export const pinVersion = (slug: string, version: number) =>
+	request<SessionView>(`${sessionPath(slug)}/pin`, post({ version }));
+
+/**
+ * Creates the EmDash draft from the pinned version and locks the session.
+ * Throws StudioApiError with the server's reason (409, 412, 502).
+ */
+export const handOff = (slug: string) => request<SessionView>(`${sessionPath(slug)}/hand-off`, post({}));
+
 /** EmDash's draft posts, for the Drafts tab. Uses the admin's session. */
 export async function getEmDashDrafts(): Promise<DraftItem[]> {
 	const { items } = await fetchContentList("posts", { status: "draft" });
@@ -71,22 +84,30 @@ export async function getEmDashDrafts(): Promise<DraftItem[]> {
 }
 
 export interface TurnHandlers {
-	onDelta: (text: string) => void;
-	/** The Drafter started a new message: drop what streamed so far. */
-	onReset: () => void;
+	onDelta: (agent: AgentId, text: string) => void;
+	/** The agent started a new message: drop what streamed so far. */
+	onReset: (agent: AgentId) => void;
+	/** The agent's reply ended and was saved. */
+	onReply?: (reply: ReplyEvent) => void;
 }
 
 /**
- * Sends a message to the Drafter and reads the reply's server-sent events.
- * Resolves with how the turn ended; never throws.
+ * Sends a message to the whole panel or one agent and reads the replies'
+ * server-sent events. Resolves with how the turn ended; never throws. An
+ * agent's failure is its reply; `error` means the message didn't go through.
  */
-export async function sendTurn(slug: string, text: string, handlers: TurnHandlers): Promise<TurnEnd> {
+export async function sendTurn(
+	slug: string,
+	text: string,
+	target: Target,
+	handlers: TurnHandlers,
+): Promise<TurnEnd> {
 	let res: Response;
 	try {
 		res = await fetch(`${BASE}${sessionPath(slug)}/turn`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ text }),
+			body: JSON.stringify({ text, target }),
 		});
 		if (!res.ok || !res.body) throw await apiError(res);
 	} catch (err) {
@@ -105,11 +126,15 @@ export async function sendTurn(slug: string, text: string, handlers: TurnHandler
 				const block = buffer.slice(0, end);
 				buffer = buffer.slice(end + 2);
 				const event = /^event: (.*)$/m.exec(block)?.[1];
-				const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? "{}") as { text?: string; message?: string };
-				if (event === "delta") handlers.onDelta(data.text ?? "");
-				else if (event === "reset") handlers.onReset();
+				const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? "{}") as Partial<ReplyEvent> & {
+					text?: string;
+					message?: string;
+				};
+				if (event === "delta" && data.agent) handlers.onDelta(data.agent, data.text ?? "");
+				else if (event === "reset" && data.agent) handlers.onReset(data.agent);
+				else if (event === "reply" && data.agent) handlers.onReply?.(data as ReplyEvent);
 				else if (event === "done" || event === "stopped") return { type: event };
-				else if (event === "error") return { type: "error", message: data.message ?? "The Drafter failed" };
+				else if (event === "error") return { type: "error", message: data.message ?? "The panel failed" };
 			}
 		}
 	} catch (err) {

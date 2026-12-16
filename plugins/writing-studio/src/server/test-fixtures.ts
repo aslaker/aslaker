@@ -82,6 +82,53 @@ export const textDelta = (sessionId: string, text: string, parent: string | null
 export const result = (sessionId: string, subtype = "success", extra: object = {}) =>
 	asMessage({ type: "result", subtype, session_id: sessionId, is_error: false, result: "", errors: [], ...extra });
 
+/** A main-agent assistant message with a text block and/or a tool call. */
+export const assistant = (
+	sessionId: string,
+	blocks: ({ text: string } | { toolUse: { id: string; name: string; input: object } })[],
+	parent: string | null = null,
+) =>
+	asMessage({
+		type: "assistant",
+		parent_tool_use_id: parent,
+		session_id: sessionId,
+		message: {
+			role: "assistant",
+			content: blocks.map((b) =>
+				"text" in b
+					? { type: "text", text: b.text }
+					: { type: "tool_use", id: b.toolUse.id, name: b.toolUse.name, input: b.toolUse.input },
+			),
+		},
+	});
+
+/** The user message carrying a tool's result, as MCP results arrive: text blocks. */
+export const toolResult = (sessionId: string, toolUseId: string, text: string, isError = false) =>
+	asMessage({
+		type: "user",
+		parent_tool_use_id: null,
+		session_id: sessionId,
+		message: {
+			role: "user",
+			content: [
+				{ type: "tool_result", tool_use_id: toolUseId, content: [{ type: "text", text }], ...(isError ? { is_error: true } : {}) },
+			],
+		},
+	});
+
+/** The SDK messages of a hand-off agent that calls content_create and gets `answer` back. */
+export const handOffReply = (answer: string, { isError = false, id = "toolu_create" } = {}) => [
+	systemInit("sdk-handoff"),
+	assistant("sdk-handoff", [{ toolUse: { id, name: "mcp__emdash__content_create", input: {} } }]),
+	toolResult("sdk-handoff", id, answer, isError),
+	assistant("sdk-handoff", [{ text: isError ? `The tool failed: ${answer}` : "Created the post." }]),
+	result("sdk-handoff", "success", { total_cost_usd: 0.02 }),
+];
+
+/** EmDash's content_create answer: `{ item }` as JSON text. */
+export const createdPost = (id: string, slug: string, status = "draft") =>
+	JSON.stringify({ item: { id, slug, status, data: { title: "x" } } }, null, 2);
+
 /** Resolves when `signal` aborts, by rejecting like the SDK does. */
 export const untilAborted = (signal: AbortSignal | undefined) =>
 	new Promise<never>((_, reject) => {

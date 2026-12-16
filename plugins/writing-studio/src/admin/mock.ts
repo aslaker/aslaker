@@ -1,5 +1,6 @@
 // Synthetic panel data for the prototype's shaping step (story 3 makes it
-// real) and the agent roster. Garden ideas and drafts come from the dev-only
+// real) and the agent roster the page shows (models match
+// ../server/agent.ts). Garden ideas and drafts come from the dev-only
 // /__studio middleware; their types live in ../server/types.ts.
 
 export type { DraftItem, GardenEntry, GardenItem, Stage, Status } from "../server/types.ts";
@@ -20,9 +21,9 @@ export interface AgentReply {
 	version?: number;
 	/** One line on what this reply changed. */
 	summary?: string;
-	/** Drafter only: Adam stopped the reply; `text` is what streamed. */
+	/** Adam stopped the reply; `text` is what streamed. */
 	stopped?: boolean;
-	/** Drafter only: the reply failed with this error. */
+	/** The reply failed with this error. */
 	error?: string;
 }
 

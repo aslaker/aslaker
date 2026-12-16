@@ -7,3 +7,10 @@
 # Optional. Only needed for plugin secret settings or SMTP email.
 # Generate one with: npx emdash secrets generate
 # EMDASH_ENCRYPTION_KEY=
+
+# Optional. Only needed for the Writing Studio's "Create EmDash draft" hand-off
+# (dev only), which reads it fresh from .dev.vars. Create a personal access
+# token in the EmDash admin under Settings > API tokens
+# (/_emdash/admin/settings/api-tokens) with the scopes content:read,
+# content:write and schema:read.
+# EMDASH_TOKEN=
