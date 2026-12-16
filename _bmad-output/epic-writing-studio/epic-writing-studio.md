@@ -141,5 +141,5 @@ Layout
 - Decision (2026-12-16): A failed agent query shows its error on that agent's turn and leaves the other agents' replies in place (REQ-10).
 - Decision (2026-12-16): The hand-off records the EmDash post slug in the garden file's `post` field before publication, while `stage` stays `ready` (REQ-29).
 - Decision (2026-12-16): REQ-25's Opus/Sonnet split is the spike's starting guess; S2 confirms it against real session cost.
-- Unknown: Whether EmDash accepts plugin registration from an integration's `astro:config:setup` (`command === 'dev'`) instead of `astro.config.mjs`'s `process.argv.includes('dev')` check. S1 settles it; INV-1's build test holds either way.
+- Decision (2026-12-16): Story 1 tries plugin registration from the integration's `command` first and falls back to the `process.argv` check; it settles whether EmDash accepts plugin registration from an integration's `astro:config:setup` (`command === 'dev'`) instead of `astro.config.mjs`'s `process.argv.includes('dev')` check. S1 settles it; INV-1's build test holds either way.
 - Code (2026-12-16): `@anthropic-ai/claude-agent-sdk` is not yet in `package.json`, and `.gitignore` does not yet list `.studio/`; S1 adds both.

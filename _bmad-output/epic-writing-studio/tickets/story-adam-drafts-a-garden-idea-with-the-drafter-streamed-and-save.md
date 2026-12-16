@@ -95,7 +95,7 @@ Verify: Under `npm run dev`, Adam opens a ready idea, sends a message, watches t
 
 ## Notes
 
-- Unknown: Whether EmDash accepts plugin registration from the integration's `astro:config:setup` `command`. Try it first; fall back to the current `process.argv` check. The build test protects production either way.
+- Decision (2026-12-16): Register the plugin from the integration's `astro:config:setup` `command` if EmDash accepts it; otherwise keep the `process.argv` check. Whether EmDash accepts plugin registration from the integration's `astro:config:setup` `command`. Try it first; fall back to the current `process.argv` check. The build test protects production either way.
 - Decision (2026-12-16): In this story the Drafter can run on any garden idea; story 3 adds the shaping gate for ideas missing a title, point or audience.
 - Decision (2026-12-16): The Drafts tab reads EmDash drafts with the admin's own logged-in session, since the personal access token only arrives in story 2.
 - High-risk check beyond the criteria: with the dev server running, confirm `/blog` and `/_emdash/admin` still answer from workerd and `npm run check` passes.
