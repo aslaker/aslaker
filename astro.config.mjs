@@ -16,6 +16,19 @@ import { writingStudioDev } from '@local/emdash-writing-studio/dev';
 // EmDash reads its plugin list once and has no hook to add one later, so its plugin checks the CLI arguments.
 const isDev = process.argv.includes('dev');
 
+// Local dev runs on port 4321 unless `--port` says otherwise (Orca passes
+// one). EmDash builds its redirects and passkeys from `siteUrl`, which wins
+// over SITE_URL in .dev.vars, so it always matches the port the server is on.
+// strictPort stops Vite from moving to another port when this one is taken.
+const portFlag = process.argv.findIndex((a) => a === '--port' || a.startsWith('--port='));
+const devPort = Number(
+	portFlag === -1
+		? 4321
+		: process.argv[portFlag].includes('=')
+			? process.argv[portFlag].split('=')[1]
+			: process.argv[portFlag + 1],
+);
+
 // https://astro.build/config
 //
 // The home page is prerendered (`export const prerender = true` in
@@ -25,6 +38,7 @@ export default defineConfig({
 	site: 'https://adamslaker.dev',
 	output: 'server',
 	adapter: cloudflare(),
+	server: { port: devPort },
 	integrations: [
 		react(),
 		mdx(),
@@ -43,10 +57,13 @@ export default defineConfig({
 			database: d1({ binding: 'DB', session: 'auto', coalesce: true }),
 			storage: r2({ binding: 'MEDIA' }),
 			plugins: isDev ? [writingStudioPlugin()] : [],
+			// Production leaves this unset and reads SITE_URL from wrangler.jsonc.
+			siteUrl: isDev ? `http://localhost:${devPort}` : undefined,
 		}),
 		writingStudioDev(),
 	],
 	vite: {
+		server: { strictPort: true },
 		css: {
 			postcss: './postcss.config.mjs',
 		},

@@ -1,9 +1,8 @@
 # Copy to .dev.vars for local dev. Wrangler reads it in place of the
 # production vars in wrangler.jsonc.
 
-# EmDash builds passkeys and admin links from this URL. In production it is
-# https://adamslaker.dev; locally it has to match the dev server.
-SITE_URL=http://localhost:4321
+# No SITE_URL needed: under `astro dev`, astro.config.mjs sets EmDash's
+# siteUrl to http://localhost:<dev port> (4321, or whatever --port says).
 
 # Optional. Only needed for plugin secret settings or SMTP email.
 # Generate one with: npx emdash secrets generate

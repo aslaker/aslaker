@@ -8,7 +8,7 @@ invariants: [INV-2, INV-3, INV-4, INV-7, INV-8]
 context: [docs/plans/2026-12-15-writing-studio.md, plugins/writing-studio/src/admin/StudioPage.tsx, blog-drafts/README.md, digital-garden/README.md]
 after: [1]
 refined: true
-hitl: true
+hitl: false
 risk: high
 ---
 

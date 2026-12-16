@@ -64,7 +64,7 @@ npm run test:run # Run tests once
 - ⌘K, Ctrl+K or `/` opens the command palette (`src/components/shell/CommandPalette.tsx`)
 
 **Local development with EmDash:**
-- Copy `.dev.vars.example` to `.dev.vars` so EmDash uses the local URL
+- Copy `.dev.vars.example` to `.dev.vars` (optional secrets only). `npm run dev` serves on port 4321 and fails if it is taken; `--port` overrides it, and EmDash's `siteUrl` follows whichever port is used, so `.dev.vars` needs no SITE_URL
 - `npm run dev`, then open `/_emdash/api/setup/dev-bypass?redirect=/_emdash/admin` to skip passkey setup locally (dev server only)
 - Local D1 and R2 data live in `.wrangler/` (gitignored)
 
