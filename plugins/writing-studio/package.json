@@ -1,0 +1,14 @@
+{
+  "name": "@local/emdash-writing-studio",
+  "version": "0.0.1",
+  "private": true,
+  "description": "PROTOTYPE. Dev-only EmDash admin area for drafting blog posts with AI agents. Mock data only.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./admin": "./src/admin/index.tsx"
+  },
+  "peerDependencies": {
+    "emdash": "*"
+  }
+}

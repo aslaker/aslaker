@@ -7,6 +7,11 @@ import sitemap from '@astrojs/sitemap';
 import { d1, r2 } from '@emdash-cms/cloudflare';
 import { defineConfig } from 'astro/config';
 import emdash from 'emdash/astro';
+import { writingStudioPlugin } from '@local/emdash-writing-studio';
+
+// The Writing Studio (PROTOTYPE) exists only under `astro dev`.
+// See docs/plans/2026-12-15-writing-studio.md.
+const isDev = process.argv.includes('dev');
 
 // https://astro.build/config
 //
@@ -34,6 +39,7 @@ export default defineConfig({
 			// it stops D1 session queries from completing.
 			database: d1({ binding: 'DB', session: 'auto', coalesce: true }),
 			storage: r2({ binding: 'MEDIA' }),
+			plugins: isDev ? [writingStudioPlugin()] : [],
 		}),
 	],
 	vite: {
