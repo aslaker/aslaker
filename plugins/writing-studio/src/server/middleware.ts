@@ -1,29 +1,53 @@
 // The /__studio routes, as a connect handler for the Vite dev server.
 // Only this layer writes files; agents only read.
-import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { fallbackSummary, splitChangeNote, versionsOf } from "../shared/draft.ts";
-import { agentOptions, agentPrompt, runTurn, type QueryFn, type TurnResult } from "./agent.ts";
+import {
+	cleanField,
+	field,
+	localDate,
+	parseFrontMatter,
+	shapeGardenFile,
+	shapingNotes,
+	splitProposal,
+	type ShapedFile,
+} from "../shared/garden.ts";
+import { agentOptions, agentPrompt, runTurn, shapingPrompt, type QueryFn, type TurnResult } from "./agent.ts";
 import {
 	appendTurn,
 	createSession,
 	firstDraftSlug,
-	gardenFile,
 	gardenTitle,
 	linkGardenPost,
 	listBlogDrafts,
 	listGarden,
 	pinVersion,
 	readDevVar,
+	readGardenFile,
+	readGardenItem,
 	readSession,
 	SLUG_RE,
 	StudioError,
 	updateSession,
 	writeFirstDraft,
+	writeGardenFile,
 } from "./files.ts";
 import { emdashBody, handoffOptions, handoffPrompt, runHandOff, type Expected } from "./handoff.ts";
-import { AGENT_IDS, type AgentId, type AgentTurn, type ReplyEvent, type Target, type TurnLine } from "./types.ts";
+import {
+	AGENT_IDS,
+	FIELDS,
+	SHAPER_IDS,
+	type AgentId,
+	type AgentTurn,
+	type ReplyEvent,
+	type ShapeResult,
+	type ShaperId,
+	type ShapingFields,
+	type Target,
+	type TurnLine,
+	type UserTurn,
+} from "./types.ts";
 
 export const PREFIX = "/__studio";
 const MAX_BODY = 1024 * 1024;
@@ -90,6 +114,40 @@ function targetFrom(raw: unknown): Target {
 	throw new StudioError(400, `Unknown target ${JSON.stringify(raw)}: send to "all" or one of ${AGENT_IDS.join(", ")}`);
 }
 
+const isShaper = (id: Target): id is ShaperId => (SHAPER_IDS as readonly string[]).includes(id);
+
+/** The card fields a shaping turn's body gives. 400 when `card` isn't an object of strings. */
+function cardFrom(raw: unknown): Partial<ShapingFields> {
+	if (raw === undefined) return {};
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new StudioError(400, "card has to be an object with title, point and audience");
+	}
+	const card: Partial<ShapingFields> = {};
+	for (const f of FIELDS) {
+		const v = (raw as Record<string, unknown>)[f];
+		if (v === undefined) continue;
+		if (typeof v !== "string") throw new StudioError(400, `card.${f} has to be text`);
+		card[f] = v;
+	}
+	return card;
+}
+
+/** The card the shapers see: Adam's values where the page sent them, else the garden file's. */
+function fullCard(given: Partial<ShapingFields>, gardenText: string): ShapingFields {
+	const fromFile = (f: (typeof FIELDS)[number]) => {
+		try {
+			return field(parseFrontMatter(gardenText).data, f) ?? "";
+		} catch {
+			// A garden file that doesn't read gives no defaults; the shapers still see its text.
+			return "";
+		}
+	};
+	return Object.fromEntries(FIELDS.map((f) => [f, cleanField(given[f] ?? fromFile(f))])) as ShapingFields;
+}
+
+/** Drafting ignores shaping lines: they're Clio's and the Skeptic's talk before the draft. */
+const draftingTurns = (turns: readonly TurnLine[]) => turns.filter((t) => !t.shaping);
+
 /**
  * Commenter replies the Drafter hasn't seen: every finished one after the
  * message that started the Drafter's last finished turn. The panel runs in
@@ -125,22 +183,25 @@ function unseenComments(turns: readonly TurnLine[]) {
 	);
 }
 
-/** Who holds a session: a panel turn (Stop aborts it) or a hand-off. */
+/** Who holds a session: a turn (Stop aborts it), a hand-off or a shaping write. */
 interface Slot {
 	controller: AbortController;
-	kind: "turn" | "handoff";
+	kind: "turn" | "handoff" | "shape";
 }
 
 /**
  * Routes, all under /__studio:
  *   GET  /garden                     garden ideas
+ *   GET  /garden/:slug               { slug, text }: the garden file (404 if none)
  *   GET  /drafts                     blog-drafts/ files
- *   POST /sessions {slug}            start a session (201; 404 unknown idea; 409 exists)
+ *   POST /sessions {slug, phase?}    start a session, "shaping" or drafting (201; 404 unknown idea; 409 exists)
  *   GET  /sessions/:slug             { session, turns } (404 if none)
- *   POST /sessions/:slug/turn        {text, target?} → server-sent events (409 while busy or handed off)
+ *   POST /sessions/:slug/turn        {text, target?, card?} → server-sent events (409 while busy or handed off)
  *   POST /sessions/:slug/stop        stop the running turn (200 either way)
  *   POST /sessions/:slug/pin         {version} → { session, turns } (404 unknown version; 409 handed off)
  *   POST /sessions/:slug/hand-off    create the EmDash draft → { session, turns } (409, 412, 502)
+ *   POST /sessions/:slug/shape       {title, point, audience, notes, preview} → ShapeResult (409 not shaping, busy or stale)
+ *   POST /sessions/:slug/draft       shaping → drafting → { session, turns } (409 drafting already or busy)
  */
 export function createStudioMiddleware({ root, query }: { root: string; query: QueryFn }): StudioHandler {
 	/** The session's running turn or hand-off, at most one each. */
@@ -154,6 +215,12 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 		const view = await readSession(root, slug);
 		if (!view) throw new StudioError(404, `"${slug}" has no session`);
 		if (view.session.handoff) throw new StudioError(409, LOCKED);
+		// The phase picks who runs, their prompts and what's saved; one loop streams, stops and saves either.
+		const shaping = view.session.phase === "shaping";
+		if (shaping && target !== "all" && !isShaper(target)) {
+			throw new StudioError(400, `While shaping, send to "all", "clio" or "skeptic", not ${JSON.stringify(target)}`);
+		}
+		const givenCard = shaping ? cardFrom(body.card) : {};
 		if (running.has(slug)) throw new StudioError(409, "A turn or hand-off is already running for this idea");
 
 		const controller = new AbortController();
@@ -174,27 +241,42 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 		});
 
 		try {
-			const addressed: AgentId[] = target === "all" ? [...AGENT_IDS] : [target];
+			const team: readonly AgentId[] = shaping ? SHAPER_IDS : AGENT_IDS;
+			const addressed: AgentId[] = target === "all" ? [...team] : [target];
 			const resumes = Object.fromEntries(addressed.map((id) => [id, view.session.agents?.[id]?.sdkSessionId]));
-			const gardenText = addressed.every((id) => resumes[id]) ? "" : await readFile(gardenFile(root, slug), "utf8");
+			// Shapers always get the card, which defaults to the file's values.
+			const gardenText = shaping || !addressed.every((id) => resumes[id]) ? await readGardenFile(root, slug) : "";
+			const card = shaping ? fullCard(givenCard, gardenText) : undefined;
+			const turns = draftingTurns(view.turns);
 			// Commenters see the latest version there is when they start.
-			const latest = versionsOf(view.turns).at(-1);
-			const panelComments = unseenComments(view.turns);
-			await appendTurn(root, slug, { role: "user", text, at: new Date().toISOString(), target });
+			const latest = versionsOf(turns).at(-1);
+			const panelComments = unseenComments(turns);
+			const userLine: UserTurn = {
+				role: "user",
+				text,
+				at: new Date().toISOString(),
+				target,
+				...(shaping ? { shaping: true as const } : {}),
+			};
+			await appendTurn(root, slug, userLine);
+
+			const promptFor = (agentId: AgentId, resuming: boolean) =>
+				card
+					? shapingPrompt({
+							agentId: agentId as ShaperId,
+							gardenText,
+							message: text,
+							resuming,
+							target: target as "all" | ShaperId,
+							card,
+						})
+					: agentPrompt({ agentId, gardenText, message: text, resuming, target, latest, panelComments });
 
 			const runOne = async (agentId: AgentId): Promise<[AgentId, TurnResult]> => {
 				const resume = resumes[agentId];
 				const result = await runTurn({
-					prompt: agentPrompt({
-						agentId,
-						gardenText,
-						message: text,
-						resuming: Boolean(resume),
-						target,
-						latest,
-						panelComments,
-					}),
-					options: agentOptions({ agentId, root, resume, abortController: controller }),
+					prompt: promptFor(agentId, Boolean(resume)),
+					options: agentOptions({ agentId, root, resume, abortController: controller, shaping }),
 					query,
 					onDelta: (delta) => send("delta", { agent: agentId, text: delta }),
 					onReset: () => send("reset", { agent: agentId }),
@@ -208,12 +290,21 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 					...(result.outcome === "error" ? { error: result.error ?? "Unknown error" } : {}),
 					...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }),
 				};
-				if (agentId === "drafter") {
+				if (shaping) {
+					// The proposal leaves the text; only a finished reply's counts.
+					const { reply, proposal } = splitProposal(agentId, result.text);
+					line = {
+						...line,
+						text: reply,
+						shaping: true,
+						...(result.outcome === "done" && proposal ? { proposal } : {}),
+					};
+				} else if (agentId === "drafter") {
 					const { post, summary } = splitChangeNote(result.text);
 					line = { ...line, text: post };
 					if (result.outcome === "done") {
 						// Numbered from the file as it is now, as the page will number it.
-						const versions = versionsOf((await readSession(root, slug))?.turns ?? []);
+						const versions = versionsOf(draftingTurns((await readSession(root, slug))?.turns ?? []));
 						line = {
 							...line,
 							version: versions.length + 1,
@@ -227,6 +318,7 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 					outcome: result.outcome,
 					...(line.error === undefined ? {} : { error: line.error }),
 					...(line.version === undefined ? {} : { version: line.version, summary: line.summary }),
+					...(line.proposal === undefined ? {} : { proposal: line.proposal }),
 				};
 				send("reply", reply);
 				return [agentId, result];
@@ -234,6 +326,9 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 			const results = await Promise.all(addressed.map(runOne));
 
 			await updateSession(root, slug, (session) => {
+				// The phase changed after this turn read the session: its SDK sessions
+				// are for the old roles, so keep the switch's fresh start.
+				if ((session.phase === "shaping") !== shaping) return session;
 				const agents = { ...session.agents };
 				for (const [agentId, result] of results) {
 					const resume = resumes[agentId];
@@ -348,17 +443,106 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 		}
 	}
 
+	/**
+	 * Writes the card to the garden file: only the title, point, audience,
+	 * stage and tended lines change, plus the shaping notes when asked. The
+	 * page sends the text it previewed; a file or session that changed since
+	 * gives a different text, and nothing is written.
+	 */
+	async function shape(req: IncomingMessage, res: ServerResponse, slug: string) {
+		const body = await readJson(req);
+		if (typeof body.preview !== "string") throw new StudioError(400, "preview has to be the text the page showed");
+		const preview = body.preview;
+		const card = {} as ShapingFields;
+		for (const f of FIELDS) {
+			const v = body[f];
+			if (typeof v !== "string") throw new StudioError(400, `${f} has to be text ("" when empty)`);
+			card[f] = v;
+		}
+		if (body.notes !== undefined && typeof body.notes !== "boolean") {
+			throw new StudioError(400, "notes has to be true or false");
+		}
+		const withNotes = body.notes === true;
+		if (running.has(slug)) {
+			throw new StudioError(409, "Wait for Clio and the Skeptic to finish before writing to the garden file");
+		}
+
+		// Held while writing, so no turn or switch to drafting starts in between.
+		running.set(slug, { controller: new AbortController(), kind: "shape" });
+		try {
+			const view = await readSession(root, slug);
+			if (!view) throw new StudioError(404, `"${slug}" has no session`);
+			if (view.session.phase !== "shaping") {
+				throw new StudioError(409, "This idea's session is past shaping. Shaping only writes while it shapes.");
+			}
+			const garden = view.session.source?.garden ?? slug;
+			const notes = withNotes ? shapingNotes(view.turns, view.session.shaped?.through ?? 0) : [];
+			let shaped: ShapedFile;
+			try {
+				shaped = shapeGardenFile(await readGardenFile(root, garden), card, { notes, today: localDate() });
+			} catch (err) {
+				if (err instanceof StudioError) throw err;
+				throw new StudioError(409, `Couldn't update digital-garden/${garden}.md: ${errorText(err)}`);
+			}
+			if (preview !== shaped.text) {
+				throw new StudioError(409, `digital-garden/${garden}.md changed since the preview. Check it again.`);
+			}
+			await writeGardenFile(root, garden, shaped.text);
+			const session = await updateSession(root, slug, (s) => ({
+				...s,
+				shaped: { through: view.turns.length, at: new Date().toISOString() },
+			}));
+			const result: ShapeResult = {
+				view: { session, turns: view.turns },
+				item: await readGardenItem(root, garden),
+				text: shaped.text,
+			};
+			sendJson(res, 200, result);
+		} finally {
+			running.delete(slug);
+		}
+	}
+
+	/**
+	 * Moves a shaping session on to drafting. `agents` starts empty, so the
+	 * panel's Clio and Skeptic start fresh SDK sessions with their panel roles
+	 * and the shaped garden file.
+	 */
+	async function beginDrafting(req: IncomingMessage, res: ServerResponse, slug: string) {
+		// The body carries nothing the switch needs.
+		req.resume();
+		const view = await readSession(root, slug);
+		if (!view) throw new StudioError(404, `"${slug}" has no session`);
+		const drafting = () => new StudioError(409, "This idea's session is drafting already");
+		if (view.session.phase !== "shaping") throw drafting();
+		if (running.has(slug)) throw new StudioError(409, "Wait for Clio and the Skeptic to finish before drafting");
+		const session = await updateSession(root, slug, (s) => {
+			if (s.phase !== "shaping") throw drafting();
+			return { ...s, phase: "drafting", agents: {} };
+		});
+		sendJson(res, 200, { session, turns: view.turns });
+	}
+
 	async function route(req: IncomingMessage, res: ServerResponse, path: string) {
 		const method = req.method ?? "GET";
 		if (method === "GET" && path === "/garden") return sendJson(res, 200, await listGarden(root));
 		if (method === "GET" && path === "/drafts") return sendJson(res, 200, await listBlogDrafts(root));
+		const g = /^\/garden\/([^/]+)$/.exec(path);
+		if (method === "GET" && g) {
+			const slug = slugFrom(g[1]!);
+			return sendJson(res, 200, { slug, text: await readGardenFile(root, slug) });
+		}
 		if (method === "POST" && path === "/sessions") {
 			const body = await readJson(req);
 			const slug = typeof body.slug === "string" ? body.slug : "";
 			if (!SLUG_RE.test(slug)) throw new StudioError(404, `No garden idea named "${slug}"`);
-			return sendJson(res, 201, await createSession(root, slug));
+			const phase = body.phase;
+			if (phase !== undefined && phase !== "shaping" && phase !== "drafting") {
+				throw new StudioError(400, `phase has to be "shaping" or "drafting", not ${JSON.stringify(phase)}`);
+			}
+			return sendJson(res, 201, await createSession(root, slug, phase));
 		}
-		const m = /^\/sessions\/([^/]+)(?:\/(turn|stop|pin|hand-off))?$/.exec(path);
+		const m = /^\/sessions\/([^/]+)(?:\/(turn|stop|pin|hand-off|shape|draft))?$/.exec(path);
 		if (m) {
 			const slug = slugFrom(m[1]!);
 			const action = m[2];
@@ -370,6 +554,8 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 			if (method === "POST" && action === "turn") return turn(req, res, slug);
 			if (method === "POST" && action === "pin") return pin(req, res, slug);
 			if (method === "POST" && action === "hand-off") return handOff(req, res, slug);
+			if (method === "POST" && action === "shape") return shape(req, res, slug);
+			if (method === "POST" && action === "draft") return beginDrafting(req, res, slug);
 			if (method === "POST" && action === "stop") {
 				const slot = running.get(slug);
 				const stopping = slot?.kind === "turn";

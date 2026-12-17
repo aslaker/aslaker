@@ -1,11 +1,12 @@
 // Reads and writes the repo files behind the Writing Studio: digital-garden/,
 // blog-drafts/ and .studio/sessions/. Every call reads the disk fresh.
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { stringify as stringifyYaml } from "yaml";
 
 import { versionsOf } from "../shared/draft.ts";
+import { field, localDate, parseFrontMatter, setFrontMatterField } from "../shared/garden.ts";
 import type {
 	DraftFile,
 	GardenEntry,
@@ -39,36 +40,17 @@ const isNotFound = (err: unknown) =>
 	(err as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
 /**
- * The status the studio shows. Published stays published; a handed-off
- * session is "in EmDash"; any other session, readable or not, is drafting.
+ * The status the studio shows. Published stays published; a shaping
+ * session keeps the file's stage; a handed-off session is "in EmDash"; any
+ * other session, readable or not, is drafting.
  */
-export function deriveStatus(stage: Stage, session: Pick<SessionFile, "handoff"> | null | undefined): Status {
+export function deriveStatus(
+	stage: Stage,
+	session: Pick<SessionFile, "handoff" | "phase"> | null | undefined,
+): Status {
 	if (stage === "published") return "published";
-	if (!session) return stage;
+	if (!session || session.phase === "shaping") return stage;
 	return session.handoff ? "in EmDash" : "drafting";
-}
-
-/**
- * Splits a Markdown file into its YAML front matter and body. Throws when
- * the file doesn't start with a `---` block or the block isn't a YAML map.
- */
-export function parseFrontMatter(text: string): { data: Record<string, unknown>; body: string } {
-	const m = /^\uFEFF?---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
-	if (!m) throw new Error("No front matter: the file has to start with a --- block");
-	const data: unknown = parseYaml(m[1] ?? "");
-	if (data === null || typeof data !== "object" || Array.isArray(data)) {
-		throw new Error("The front matter isn't a set of fields");
-	}
-	return { data: data as Record<string, unknown>, body: text.slice(m[0].length) };
-}
-
-/** A front matter field as text. Empty fields (YAML null) are undefined. */
-function field(data: Record<string, unknown>, key: string): string | undefined {
-	const v = data[key];
-	if (v === null || v === undefined) return undefined;
-	if (typeof v === "string") return v.trim() || undefined;
-	if (typeof v === "number" || typeof v === "boolean") return String(v);
-	throw new Error(`${key} has to be plain text`);
 }
 
 /** The text under a `## <heading>` line, up to the next `#` or `##` heading. */
@@ -145,16 +127,18 @@ async function readGardenEntry(
 				`stage has to be seed, growing, ready or published, not ${JSON.stringify(stage ?? null)}`,
 			);
 		}
+		const session = sessions.get(slug);
 		return {
 			slug,
 			stage: stage as Stage,
-			status: deriveStatus(stage as Stage, sessions.get(slug)),
+			status: deriveStatus(stage as Stage, session),
 			title: field(data, "title"),
 			seed: section(body, "Seed") ?? "",
 			point: field(data, "point"),
 			audience: field(data, "audience"),
 			tended: field(data, "tended"),
 			words: countWords(body),
+			...(session?.phase === "shaping" ? { shaping: true as const } : {}),
 		};
 	} catch (err) {
 		return { slug, error: err instanceof Error ? err.message : String(err) };
@@ -168,6 +152,33 @@ export async function listGarden(root: string): Promise<GardenEntry[]> {
 		sessionFiles(root),
 	]);
 	return Promise.all(names.map((n) => readGardenEntry(root, n, sessions)));
+}
+
+/** The garden file's text, read fresh. 404 when the idea is missing. */
+export async function readGardenFile(root: string, slug: string): Promise<string> {
+	const missing = () => new StudioError(404, `No garden idea named "${slug}"`);
+	if (!SLUG_RE.test(slug)) throw missing();
+	try {
+		return await readFile(gardenFile(root, slug), "utf8");
+	} catch (err) {
+		if (isNotFound(err)) throw missing();
+		throw err;
+	}
+}
+
+/** The idea as GET /garden would list it, read fresh. 404 when the idea is missing. */
+export async function readGardenItem(root: string, slug: string): Promise<GardenEntry> {
+	await readGardenFile(root, slug);
+	const sessions = new Map<string, Partial<SessionFile>>();
+	const dir = sessionDir(root, slug);
+	try {
+		const data: unknown = JSON.parse(await readFile(path.join(dir, "session.json"), "utf8"));
+		sessions.set(slug, data && typeof data === "object" ? (data as Partial<SessionFile>) : {});
+	} catch {
+		// As in the list: a session folder whose session.json won't read is still a session.
+		if (await stat(dir).then((s) => s.isDirectory(), () => false)) sessions.set(slug, {});
+	}
+	return readGardenEntry(root, `${slug}.md`, sessions);
 }
 
 /** The first drafts in blog-drafts/, newest first. */
@@ -198,14 +209,7 @@ export async function listBlogDrafts(root: string): Promise<DraftFile[]> {
 
 /** The garden idea's title from its front matter, read fresh. 404 when the idea is missing. */
 export async function gardenTitle(root: string, slug: string): Promise<string | undefined> {
-	let text: string;
-	try {
-		text = await readFile(gardenFile(root, slug), "utf8");
-	} catch (err) {
-		if (isNotFound(err)) throw new StudioError(404, `No garden idea named "${slug}"`);
-		throw err;
-	}
-	return field(parseFrontMatter(text).data, "title");
+	return field(parseFrontMatter(await readGardenFile(root, slug)).data, "title");
 }
 
 /** Writes a file through a temporary one, so a crash never leaves half a file. */
@@ -215,14 +219,24 @@ async function writeAtomic(file: string, text: string) {
 	await rename(tmp, file);
 }
 
+/** Replaces the garden file's text, atomically. Only the middleware writes it. */
+export async function writeGardenFile(root: string, slug: string, text: string) {
+	await writeAtomic(gardenFile(root, slug), text);
+}
+
 const writeJson = (file: string, value: unknown) => writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 
 /**
  * Starts the session for a garden idea: `.studio/sessions/<slug>/` with
- * session.json, an empty turns.jsonl and an empty current.md.
+ * session.json, an empty turns.jsonl and an empty current.md. A shaping
+ * session records `phase: "shaping"`; drafting is the default.
  * 404 for an unknown idea, 409 if the session exists.
  */
-export async function createSession(root: string, slug: string): Promise<SessionView> {
+export async function createSession(
+	root: string,
+	slug: string,
+	phase?: "shaping" | "drafting",
+): Promise<SessionView> {
 	const names = SLUG_RE.test(slug) ? await markdownFiles(path.join(root, "digital-garden")) : [];
 	if (!names.includes(`${slug}.md`)) throw new StudioError(404, `No garden idea named "${slug}"`);
 
@@ -241,6 +255,7 @@ export async function createSession(root: string, slug: string): Promise<Session
 		source: { garden: slug },
 		agents: {},
 		createdAt: new Date().toISOString(),
+		...(phase === "shaping" ? { phase } : {}),
 	};
 	await Promise.all([
 		writeJson(path.join(dir, "session.json"), session),
@@ -357,10 +372,6 @@ export function firstDraftSlug(title: string): string {
 		.replace(/^-+|-+$/g, "");
 }
 
-/** Today in local time as YYYY-MM-DD. */
-const localDate = (d: Date) =>
-	`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
 /**
  * Writes blog-drafts/<slug>.md, the untouched first draft the learning loop
  * compares the published post with. Exclusive create: a file that's already
@@ -385,44 +396,6 @@ export async function writeFirstDraft(
 		if ((err as NodeJS.ErrnoException).code === "EEXIST") return "kept";
 		throw err;
 	}
-}
-
-/**
- * A YAML scalar for `value`: plain when YAML reads it back as the same
- * string, else double-quoted (so `007`, `null` or `1e3` stay strings).
- */
-const yamlScalar = (value: string) =>
-	/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) && parseYaml(value) === value ? value : JSON.stringify(value);
-
-/**
- * Sets a top-level front matter field, leaving every other byte alone. An
- * existing `key:` line (and any indented lines under it) is replaced; a
- * missing one is added just before the closing `---`.
- */
-export function setFrontMatterField(text: string, key: string, value: string): string {
-	const open = /^\uFEFF?---(\r?\n)/.exec(text);
-	if (!open) throw new Error("No front matter: the file has to start with a --- block");
-	const eol = open[1]!;
-	const line = `${key}: ${yamlScalar(value)}${eol}`;
-	const keyLine = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*:`);
-
-	let pos = open[0].length;
-	let keyStart = -1;
-	let keyEnd = -1;
-	while (pos <= text.length) {
-		const nl = text.indexOf("\n", pos);
-		const end = nl === -1 ? text.length : nl + 1;
-		const content = text.slice(pos, nl === -1 ? text.length : nl).replace(/\r$/, "");
-		if (/^---[ \t]*$/.test(content)) {
-			if (keyStart === -1) return text.slice(0, pos) + line + text.slice(pos);
-			return text.slice(0, keyStart) + line + text.slice(keyEnd === -1 ? pos : keyEnd);
-		}
-		if (keyStart !== -1 && keyEnd === -1 && !/^[ \t]/.test(content)) keyEnd = pos;
-		if (keyStart === -1 && keyLine.test(content)) keyStart = pos;
-		if (nl === -1) break;
-		pos = end;
-	}
-	throw new Error("The front matter has no closing ---");
 }
 
 /**

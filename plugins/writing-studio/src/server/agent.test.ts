@@ -15,10 +15,12 @@ import {
 	READ_TOOLS,
 	readGate,
 	runTurn,
+	SHAPING_ROLES,
+	shapingPrompt,
 	type QueryFn,
 } from "./agent.ts";
 import { makeRepo, messageStart, result, systemInit, textDelta, untilAborted } from "./test-fixtures.ts";
-import { AGENT_IDS } from "./types.ts";
+import { AGENT_IDS, SHAPER_IDS } from "./types.ts";
 
 const appendOf = (options: ReturnType<typeof agentOptions>) => {
 	const { systemPrompt } = options;
@@ -106,6 +108,92 @@ describe("agentOptions", () => {
 			expect(await canUseTool!("Read", { file_path: "/etc/hosts" }, opts), agentId).toMatchObject({ behavior: "deny" });
 			expect(await canUseTool!("Read", { file_path: ".dev.vars" }, opts), agentId).toMatchObject({ behavior: "deny" });
 		}
+	});
+});
+
+describe("agentOptions while shaping", () => {
+	const lockdown = {
+		cwd: "/repo",
+		settingSources: ["project"],
+		skills: ["writing-style"],
+		strictMcpConfig: true,
+		mcpServers: {},
+		settings: { disableClaudeAiConnectors: true, disableAllHooks: true },
+		tools: ["Read", "Glob", "Skill"],
+		allowedTools: ["Skill"],
+		disallowedTools: ["Read(./.dev.vars*)", "Read(./.env*)", "Read(./.wrangler/**)"],
+		includePartialMessages: true,
+		model: "sonnet",
+	};
+
+	it("swaps in the shaping role and keeps the panel's lockdown (INV-7, INV-8)", () => {
+		for (const agentId of SHAPER_IDS) {
+			const panel = agentOptions({ agentId, root: "/repo", resume: "sdk-s", abortController: new AbortController() });
+			const shaping = agentOptions({ agentId, root: "/repo", resume: "sdk-s", abortController: new AbortController(), shaping: true });
+
+			expect(shaping).toMatchObject({ ...lockdown, resume: "sdk-s" });
+			expect(typeof shaping.canUseTool).toBe("function");
+			expect(appendOf(shaping)).toBe(SHAPING_ROLES[agentId]);
+			expect(appendOf(panel)).toBe(AGENTS[agentId].role);
+			// Everything but the role is the panel's.
+			const { systemPrompt: _a, canUseTool: _b, abortController: _c, ...rest } = shaping;
+			const { systemPrompt: _d, canUseTool: _e, abortController: _f, ...panelRest } = panel;
+			expect(rest).toEqual(panelRest);
+		}
+	});
+
+	it("refuses to shape with the Drafter or the Editor", () => {
+		for (const agentId of ["drafter", "editor"] as const) {
+			expect(() => agentOptions({ agentId, root: "/repo", abortController: new AbortController(), shaping: true })).toThrow(
+				/doesn't shape/,
+			);
+		}
+	});
+
+	it("gives each shaper writing-style, the garden, its own fields, the limits and the proposal block (REQ-12, INV-8)", () => {
+		for (const agentId of SHAPER_IDS) {
+			const role = SHAPING_ROLES[agentId];
+			expect(role).toMatch(/load the writing-style skill/);
+			expect(role).toMatch(/VOICE\.md/);
+			expect(role).toMatch(/digital-garden\//);
+			expect(role).toMatch(/README/);
+			expect(role).toMatch(/at most three questions, one line each/);
+			expect(role).toMatch(/within 150 words/);
+			expect(role).toMatch(/exactly one block/);
+			expect(role).toMatch(/nothing after it/);
+			expect(role).toMatch(/even when it hasn't changed/);
+			expect(role).toMatch(/read files in this repo but not change them/);
+		}
+		expect(SHAPING_ROLES.clio).toMatch(/^You are Clio\b/);
+		expect(SHAPING_ROLES.clio).toMatch(/working title/);
+		expect(SHAPING_ROLES.clio).toContain('<proposal>{"title": "…"}</proposal>');
+		expect(SHAPING_ROLES.skeptic).toMatch(/^You are the Skeptic\b/);
+		expect(SHAPING_ROLES.skeptic).toMatch(/point \(the main claim, in one sentence\)/);
+		expect(SHAPING_ROLES.skeptic).toMatch(/audience \(who it's for, in a phrase\)/);
+		expect(SHAPING_ROLES.skeptic).toContain('<proposal>{"point": "…", "audience": "…"}</proposal>');
+	});
+});
+
+describe("shapingPrompt", () => {
+	const gardenText = "---\nstage: seed\ntitle:\n---\n\n## Seed\n\nThe idea.\n";
+	const card = { title: "Hers", point: "", audience: "Engineering leads" };
+
+	it("gives a first turn the garden file, then the card, then Adam's message to both (REQ-12)", () => {
+		const clio = shapingPrompt({ agentId: "clio", gardenText, message: "Help me shape this idea.", resuming: false, target: "all", card });
+		expect(clio).toContain("<garden-idea>\n---\nstage: seed\ntitle:\n---\n\n## Seed\n\nThe idea.\n</garden-idea>");
+		expect(clio).toContain("<card>\ntitle: Hers\npoint: (empty)\naudience: Engineering leads\n</card>");
+		expect(clio).toMatch(/Adam's message to you and the Skeptic:\n\nHelp me shape this idea\.$/);
+		expect(clio.indexOf("</garden-idea>")).toBeLessThan(clio.indexOf("<card>"));
+
+		const skeptic = shapingPrompt({ agentId: "skeptic", gardenText, message: "Go", resuming: false, target: "all", card });
+		expect(skeptic).toMatch(/Adam's message to you and Clio:\n\nGo$/);
+	});
+
+	it("gives a resumed turn the card and the message only, to the one addressed (REQ-13)", () => {
+		const prompt = shapingPrompt({ agentId: "skeptic", gardenText, message: "Narrower", resuming: true, target: "skeptic", card });
+		expect(prompt).not.toContain("<garden-idea>");
+		expect(prompt).toContain("<card>");
+		expect(prompt).toMatch(/Adam's message to you:\n\nNarrower$/);
 	});
 });
 

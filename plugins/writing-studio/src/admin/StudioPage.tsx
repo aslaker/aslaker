@@ -1,8 +1,7 @@
-// The Writing Studio page. Garden ideas, drafts and drafting sessions come
-// from the dev-only /__studio middleware, where the panel (the Drafter,
-// Clio, the Editor and the Skeptic) runs through the Claude Agent SDK and the
-// hand-off creates the EmDash draft. Shaping is still synthetic
-// (synthetic.ts) until story 3.
+// The Writing Studio page. Garden ideas, drafts and sessions come from the
+// dev-only /__studio middleware, where Clio and the Skeptic shape an idea,
+// the panel (the Drafter, Clio, the Editor and the Skeptic) drafts it
+// through the Claude Agent SDK, and the hand-off creates the EmDash draft.
 import { Badge, Button } from "@cloudflare/kumo";
 import {
   ArrowBendUpLeft,
@@ -24,16 +23,35 @@ import * as React from "react";
 
 import {
   AGENT_IDS,
+  FIELDS,
+  SHAPER_FIELDS,
+  SHAPER_IDS,
   type AgentId,
+  type DraftItem,
+  type Field,
+  type GardenEntry,
+  type GardenItem,
   type Handoff,
   type SessionView,
-  type Target as PanelTarget,
+  type ShapingFields,
+  type Status,
+  type Target,
 } from "../server/types.ts";
 import { splitChangeNote } from "../shared/draft.ts";
 import {
+  cleanField,
+  localDate,
+  shapeGardenFile,
+  splitProposal,
+  type ShapedFile,
+} from "../shared/garden.ts";
+import { agents } from "./agents";
+import {
+  beginDrafting,
   getDrafts,
   getEmDashDrafts,
   getGarden,
+  getGardenFile,
   getSession,
   handOff,
   pinVersion,
@@ -41,30 +59,20 @@ import {
   startSession,
   stopTurn,
   StudioApiError,
+  writeShape,
 } from "./api";
-import {
-  agents,
-  shapingProposals,
-  type DraftItem,
-  type GardenEntry,
-  type GardenItem,
-  type Status,
-} from "./mock";
 import {
   draftingSession,
   emptySession,
+  shapingSession,
   type Phase,
   type Round,
   type Session,
 } from "./session";
 import { css } from "./styles";
-import { gardenPreview, shapingRound, type Field, type Target } from "./synthetic";
 
-const TODAY = "2026-12-16";
-const FIELDS: Field[] = ["title", "point", "audience"];
-const SHAPERS = ["clio", "skeptic"];
-const PANEL: string[] = [...AGENT_IDS];
 const FIRST_MESSAGE = "Write the first draft.";
+const FIRST_SHAPING_MESSAGE = "Help me shape this idea.";
 const SELECTED_KEY = "writing-studio:selected";
 const LOCKED_NOTICE =
   "This idea is in EmDash. The session is a read-only record.";
@@ -77,7 +85,7 @@ interface Live {
   ended: AgentId[];
 }
 
-/** The hand-off for an idea: running, or its last failure. */
+/** The hand-off or a shaping write for an idea: running, or its last failure. */
 interface HandoffState {
   busy: boolean;
   error?: string;
@@ -109,6 +117,13 @@ const statusHelp: Record<Status, string> = {
 
 const isIdea = (g: GardenEntry): g is GardenItem => g.error === undefined;
 const needsShaping = (g: GardenItem) => !g.title || !g.point || !g.audience;
+/** "title", "point and audience", "title, point and audience". */
+const missingFields = (g: GardenItem) => {
+  const missing = FIELDS.filter((f) => !g[f]);
+  return missing.length > 1
+    ? `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`
+    : (missing[0] ?? "");
+};
 const fromSlug = (slug: string) => {
   const w = slug.replaceAll("-", " ");
   return w.charAt(0).toUpperCase() + w.slice(1);
@@ -159,13 +174,21 @@ export function StudioPage() {
   const [handoffs, setHandoffs] = React.useState<Record<string, HandoffState>>(
     {},
   );
+  /** Each shaping idea's garden file as last read, for the card and its preview. */
+  const [files, setFiles] = React.useState<Record<string, string>>({});
+  /** What Adam typed in each idea's card. It wins over the agents' values until they change that field. */
+  const [edits, setEdits] = React.useState<
+    Record<string, Partial<ShapingFields>>
+  >({});
+  const [shapeWrites, setShapeWrites] = React.useState<
+    Record<string, HandoffState>
+  >({});
   const [starting, setStarting] = React.useState(false);
   const [target, setTarget] = React.useState<Target>("all");
   const [message, setMessage] = React.useState("");
   const [withNotes, setWithNotes] = React.useState(true);
   const [listOpen, setListOpen] = React.useState(false);
   const [viewVersion, setViewVersion] = React.useState<number | null>(null);
-  const nextId = React.useRef(1);
 
   const ideas = garden?.filter(isIdea) ?? [];
   const selected = ideas.find((g) => g.slug === selectedSlug) ?? ideas[0];
@@ -183,6 +206,20 @@ export function StudioPage() {
     drafterText !== undefined && !liveTurn?.ended.includes("drafter");
   const problem = selected ? problems[selected.slug] : undefined;
   const handoffState = selected ? handoffs[selected.slug] : undefined;
+  const writeState = selected ? shapeWrites[selected.slug] : undefined;
+  const fileText = selected ? files[selected.slug] : undefined;
+  const edit: Partial<ShapingFields> = selected
+    ? (edits[selected.slug] ?? {})
+    : {};
+  /** The card as it shows: Adam's typing over what the file and the proposals make it. */
+  const card: ShapingFields | undefined = session
+    ? {
+        title: edit.title ?? session.proposal.title,
+        point: edit.point ?? session.proposal.point,
+        audience: edit.audience ?? session.proposal.audience,
+      }
+    : undefined;
+  const edited = FIELDS.filter((f) => edit[f] !== undefined);
 
   const setProblem = (slug: string, text: string | null) =>
     setProblems(({ [slug]: _, ...rest }) =>
@@ -212,8 +249,11 @@ export function StudioPage() {
     );
   }, [loadGarden]);
 
-  /** Loads the idea's session from disk into the page. */
-  const loadSession = async (item: GardenItem) => {
+  /**
+   * Loads the idea's session from disk into the page. A shaping session
+   * reads the garden file too: the card starts from it.
+   */
+  const loadSession = async (item: GardenItem): Promise<Session | null> => {
     try {
       const view = await getSession(item.slug);
       if (!view) {
@@ -221,24 +261,34 @@ export function StudioPage() {
           `The session for ${item.slug} is missing from .studio/sessions/.`,
         );
       }
-      setSessions((all) => ({
-        ...all,
-        [item.slug]: draftingSession(item, view),
-      }));
-      return view;
+      let s: Session;
+      if (view.session.phase === "shaping") {
+        const text = await getGardenFile(item.slug);
+        setFiles((all) => ({ ...all, [item.slug]: text }));
+        s = shapingSession(item, view, text);
+      } else {
+        s = draftingSession(item, view);
+      }
+      setSessions((all) => ({ ...all, [item.slug]: s }));
+      return s;
     } catch (err) {
       setProblem(item.slug, `Couldn't open the session: ${errorText(err)}`);
       return null;
     }
   };
 
-  // Opening an idea that has a drafting session, or one in EmDash (or
-  // reloading with one open), shows that session with every earlier turn.
+  // Opening an idea that has a session (shaping, drafting or in EmDash), or
+  // reloading with one open, shows that session with every earlier turn.
   const hasSession =
-    selected?.status === "drafting" || selected?.status === "in EmDash";
+    selected?.status === "drafting" ||
+    selected?.status === "in EmDash" ||
+    selected?.shaping === true;
   const openSlug = selected && hasSession ? selected.slug : null;
   const openPhase = openSlug ? sessions[openSlug]?.phase : undefined;
-  const opened = openPhase === "drafting" || openPhase === "handedOff";
+  const opened =
+    openPhase === "drafting" ||
+    openPhase === "handedOff" ||
+    openPhase === "shaping";
   React.useEffect(() => {
     if (selected && openSlug && !opened) void loadSession(selected);
     // Keyed on the slug: `selected` is a new object after every garden fetch,
@@ -256,33 +306,22 @@ export function StudioPage() {
     }
   };
 
-  const update = (fn: (s: Session) => Session) => {
-    if (!selected) return;
-    setSessions((all) => ({
-      ...all,
-      [selected.slug]: fn(all[selected.slug] ?? emptySession(selected)),
-    }));
-  };
-
-  const addRound = (
-    s: Session,
-    round: Omit<Round, "id">,
-  ): [Session, number] => {
-    const id = nextId.current++;
-    return [{ ...s, rounds: [...s.rounds, { ...round, id }] }, id];
-  };
-
   /**
-   * Sends one message to the whole panel or one agent and streams each
-   * reply into its own turn. The Drafter's streams into the draft pane too.
+   * Sends one message and streams each reply into its own turn. Drafting:
+   * to the whole panel or one agent, and the Drafter's reply streams into
+   * the draft pane too. Shaping (with `card`): to Clio and the Skeptic or
+   * one of them, with the card as it shows.
    */
-  const draftTurn = async (
+  const panelTurn = async (
     item: GardenItem,
     text: string,
-    target: PanelTarget,
+    target: Target,
+    card?: ShapingFields,
   ) => {
     const slug = item.slug;
-    const targets: AgentId[] = target === "all" ? [...AGENT_IDS] : [target];
+    const shaping = card !== undefined;
+    const team = shaping ? SHAPER_IDS : AGENT_IDS;
+    const targets: AgentId[] = target === "all" ? [...team] : [target];
     setProblem(slug, null);
     setLive((l) => ({ ...l, [slug]: { targets, texts: {}, ended: [] } }));
     setSessions((all) => {
@@ -290,7 +329,7 @@ export function StudioPage() {
       if (!s) return all;
       const round: Round = {
         id: s.rounds.length + 1,
-        kind: "drafting",
+        kind: shaping ? "shaping" : "drafting",
         user: { text, target },
         replies: targets.map((agentId) =>
           agentId === "drafter"
@@ -305,21 +344,32 @@ export function StudioPage() {
         const l = all[slug];
         return l ? { ...all, [slug]: fn(l) } : all;
       });
-    const end = await sendTurn(slug, text, target, {
-      onDelta: (agent, t) =>
+    const handlers = {
+      onDelta: (agent: AgentId, t: string) =>
         change((l) => ({
           ...l,
           texts: { ...l.texts, [agent]: (l.texts[agent] ?? "") + t },
         })),
-      onReset: (agent) =>
+      onReset: (agent: AgentId) =>
         change((l) => ({ ...l, texts: { ...l.texts, [agent]: "" } })),
-      onReply: (reply) =>
+      onReply: (reply: { agent: AgentId }) =>
         change((l) => ({ ...l, ended: [...l.ended, reply.agent] })),
-    });
+    };
+    const end = card
+      ? await sendTurn(slug, text, target, handlers, { card })
+      : await sendTurn(slug, text, target, handlers);
     // Keep the streamed text up until the saved turns load, so the panes
     // don't fall back to the previous version in between.
-    await loadSession(item);
+    const loaded = await loadSession(item);
     setLive(({ [slug]: _, ...rest }) => rest);
+    // A field the round changed takes the agent's value over Adam's typing.
+    if (shaping && loaded?.changed.length) {
+      setEdits((all) => {
+        const mine = { ...all[slug] };
+        for (const f of loaded.changed) delete mine[f];
+        return { ...all, [slug]: mine };
+      });
+    }
     // An agent's failure is saved and shows on its turn. `error` means the
     // message never went through (a 409, say), so say so by the composer.
     if (end.type === "error") {
@@ -353,7 +403,79 @@ export function StudioPage() {
       void loadGarden();
       setStarting(false);
       setTarget("all");
-      await draftTurn(item, FIRST_MESSAGE, "all");
+      await panelTurn(item, FIRST_MESSAGE, "all");
+    } catch (err) {
+      setProblem(item.slug, `Couldn't start drafting: ${errorText(err)}`);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  /**
+   * Starts shaping an idea that's missing a title, point or audience: a
+   * shaping session, then Clio and the Skeptic's first round on the card.
+   */
+  const startShaping = async () => {
+    if (!selected || starting) return;
+    const item = selected;
+    setStarting(true);
+    setProblem(item.slug, null);
+    try {
+      let view: SessionView;
+      try {
+        view = await startSession(item.slug, "shaping");
+      } catch (err) {
+        // Started elsewhere (another tab, say): open that session instead.
+        if (!(err instanceof StudioApiError && err.status === 409)) throw err;
+        await loadSession(item);
+        void loadGarden();
+        return;
+      }
+      const text = await getGardenFile(item.slug);
+      const s = shapingSession(item, view, text);
+      setFiles((all) => ({ ...all, [item.slug]: text }));
+      setSessions((all) => ({ ...all, [item.slug]: s }));
+      setEdits(({ [item.slug]: _, ...rest }) => rest);
+      void loadGarden();
+      setStarting(false);
+      setTarget("all");
+      await panelTurn(item, FIRST_SHAPING_MESSAGE, "all", s.proposal);
+    } catch (err) {
+      setProblem(item.slug, `Couldn't start shaping: ${errorText(err)}`);
+      // The session may exist even though its first round didn't run.
+      void loadGarden();
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  /** Moves a shaped idea's session on to drafting and runs the panel. */
+  const draftShaped = async () => {
+    if (!selected || starting) return;
+    const item = selected;
+    setStarting(true);
+    setProblem(item.slug, null);
+    setViewVersion(null);
+    try {
+      let view: SessionView;
+      try {
+        view = await beginDrafting(item.slug);
+      } catch (err) {
+        // Switched elsewhere (another tab, say): open the session as it is.
+        if (!(err instanceof StudioApiError && err.status === 409)) throw err;
+        await loadSession(item);
+        void loadGarden();
+        return;
+      }
+      setSessions((all) => ({
+        ...all,
+        [item.slug]: draftingSession(item, view),
+      }));
+      setEdits(({ [item.slug]: _, ...rest }) => rest);
+      void loadGarden();
+      setStarting(false);
+      setTarget("all");
+      await panelTurn(item, FIRST_MESSAGE, "all");
     } catch (err) {
       setProblem(item.slug, `Couldn't start drafting: ${errorText(err)}`);
     } finally {
@@ -417,103 +539,55 @@ export function StudioPage() {
     }
   };
 
-  const startShaping = () => {
-    if (!selected) return;
-    const seed = shapingProposals[selected.slug] ?? {
-      title: fromSlug(selected.slug),
-      point: selected.seed,
-      audience: "Readers of adamslaker.dev",
-    };
-    const fresh = emptySession(selected);
-    const res = shapingRound(null, "all", fresh.proposal, selected, 0, seed);
-    const proposal = { ...fresh.proposal, ...res.changes };
-    const [s] = addRound(
-      {
-        ...fresh,
-        phase: "shaping",
-        proposal,
-        changed: Object.keys(res.changes) as Field[],
-      },
-      { kind: "shaping", replies: res.replies },
-    );
-    update(() => s);
-    setTarget("all");
-  };
-
   const send = () => {
     const text = message.trim();
-    if (!text || streaming || !selected || !session) return;
+    if (!text || streaming || !selected || !session || !card) return;
     if (session.phase === "handedOff") return;
     setViewVersion(null);
     setMessage("");
-    if (session.phase === "drafting") {
-      const to = PANEL.includes(target) ? (target as PanelTarget) : "all";
-      void draftTurn(selected, text, to);
+    if (session.phase === "shaping") {
+      const to: Target = target === "clio" || target === "skeptic" ? target : "all";
+      void panelTurn(selected, text, to, card);
       return;
     }
-    // Shaping is synthetic until story 3.
-    const s = session;
-    const seed = shapingProposals[selected.slug] ?? s.proposal;
-    const res = shapingRound(
-      text,
-      target,
-      s.proposal,
-      selected,
-      s.rounds.length,
-      seed,
-    );
-    const changed = Object.keys(res.changes) as Field[];
-    const [next] = addRound(
-      {
-        ...s,
-        proposal: { ...s.proposal, ...res.changes },
-        changed,
-        edited: s.edited.filter((f) => !changed.includes(f)),
-      },
-      { kind: "shaping", user: { text, target }, replies: res.replies },
-    );
-    update(() => next);
+    if (session.phase === "drafting") void panelTurn(selected, text, target);
   };
 
-  const editField = (f: Field, value: string) =>
-    update((s) => ({
-      ...s,
-      proposal: { ...s.proposal, [f]: value },
-      edited: s.edited.includes(f) ? s.edited : [...s.edited, f],
-      changed: s.changed.filter((c) => c !== f),
-    }));
+  const editField = (f: Field, value: string) => {
+    if (!selected) return;
+    const slug = selected.slug;
+    setEdits((all) => ({ ...all, [slug]: { ...all[slug], [f]: value } }));
+  };
 
-  const shapingNotes = (s: Session) =>
-    s.rounds.flatMap((r) => [
-      ...(r.user ? [`You: ${r.user.text}`] : []),
-      ...r.replies
-        .filter((x) => x.summary && x.summary !== "No change")
-        .map((x) => `${agentName(x.agentId)}: ${x.summary}`),
-    ]);
-
-  // Synthetic: changes the list in this page only. Story 3 writes the file.
-  const writeToGarden = () => {
-    if (!selected || !session) return;
-    const preview = gardenPreview(selected, session.proposal, null, TODAY);
-    const stage = preview.text.match(/stage: (\w+)/)![1] as GardenItem["stage"];
-    const notes = withNotes ? shapingNotes(session) : [];
-    setGarden((gs) =>
-      (gs ?? []).map((g) =>
-        g.slug === selected.slug && isIdea(g)
-          ? {
-              ...g,
-              title: session.proposal.title || undefined,
-              point: session.proposal.point || undefined,
-              audience: session.proposal.audience || undefined,
-              stage,
-              status: stage,
-              tended: TODAY,
-              notes: [...(g.notes ?? []), ...notes],
-            }
-          : g,
-      ),
-    );
-    update(() => emptySession(selected));
+  /** Writes the card to the garden file, as the preview shows it. */
+  const writeToGarden = async (preview: string) => {
+    if (!selected || !card || shapeWrites[selected.slug]?.busy) return;
+    const item = selected;
+    const slug = item.slug;
+    setShapeWrites((w) => ({ ...w, [slug]: { busy: true } }));
+    try {
+      const result = await writeShape(slug, { ...card, notes: withNotes, preview });
+      const next = isIdea(result.item) ? result.item : item;
+      setFiles((all) => ({ ...all, [slug]: result.text }));
+      setSessions((all) => ({
+        ...all,
+        [slug]: shapingSession(next, result.view, result.text),
+      }));
+      setEdits(({ [slug]: _, ...rest }) => rest);
+      setShapeWrites(({ [slug]: _, ...rest }) => rest);
+      if (isIdea(result.item)) {
+        setGarden((gs) => (gs ?? []).map((g) => (g.slug === slug ? next : g)));
+      } else {
+        void loadGarden();
+      }
+    } catch (err) {
+      setShapeWrites((w) => ({
+        ...w,
+        [slug]: { busy: false, error: errorText(err) },
+      }));
+      // The file or the session changed since the preview: show them as they are now.
+      await loadSession(item);
+    }
   };
 
   const inSession =
@@ -537,6 +611,19 @@ export function StudioPage() {
       : session;
   const liveRoundId =
     streaming && session ? session.rounds[session.rounds.length - 1]?.id : undefined;
+  // The write as it would happen now, computed the way the middleware will.
+  let preview: ShapedFile | undefined;
+  let previewError: string | undefined;
+  if (session?.phase === "shaping" && card && fileText !== undefined) {
+    try {
+      preview = shapeGardenFile(fileText, card, {
+        notes: withNotes ? session.notes : [],
+        today: localDate(),
+      });
+    } catch (err) {
+      previewError = errorText(err);
+    }
+  }
   // Why Create EmDash draft can't run yet, beyond a missing pin or a busy panel.
   const createBlocked =
     selected && !selected.title
@@ -602,9 +689,7 @@ export function StudioPage() {
                     <span style={css.rowMeta}>
                       {g.tended ? `tended ${g.tended} · ` : ""}
                       {g.words} words
-                      {sessions[g.slug]?.phase === "shaping"
-                        ? " · shaping…"
-                        : ""}
+                      {g.shaping ? " · shaping…" : ""}
                       {live[g.slug] !== undefined ? " · writing…" : ""}
                     </span>
                   </button>
@@ -700,7 +785,6 @@ export function StudioPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <h1 style={css.h1}>Writing Studio</h1>
               <Badge variant="beta">Local only</Badge>
-              <Badge variant="outline">Shaping is synthetic</Badge>
             </div>
             <p style={css.subtle}>
               Shape an idea, then draft it with the panel: the Drafter writes
@@ -749,17 +833,28 @@ export function StudioPage() {
                     : css.pane
                 }
               >
-                {session.phase === "shaping" ? (
+                {session.phase === "shaping" && card ? (
                   <div>
                     <ProposalCard
-                      session={session}
                       item={selected}
+                      card={card}
+                      changed={session.changed.filter(
+                        (f) => !edited.includes(f),
+                      )}
+                      edited={edited}
+                      onEdit={editField}
                       withNotes={withNotes}
                       setWithNotes={setWithNotes}
-                      notes={shapingNotes(session)}
-                      onEdit={editField}
-                      onWrite={writeToGarden}
-                      disabled={streaming}
+                      notes={session.notes.length}
+                      preview={preview}
+                      previewError={previewError}
+                      onWrite={(text) => void writeToGarden(text)}
+                      busy={streaming}
+                      writing={writeState?.busy ?? false}
+                      writeError={writeState?.error}
+                      ready={!needsShaping(selected)}
+                      starting={starting}
+                      onStartDrafting={() => void draftShaped()}
                     />
                   </div>
                 ) : (
@@ -786,7 +881,7 @@ export function StudioPage() {
                 streaming={streaming}
                 target={target}
                 setTarget={setTarget}
-                targets={session.phase === "shaping" ? SHAPERS : PANEL}
+                targets={session.phase === "shaping" ? SHAPER_IDS : AGENT_IDS}
                 allLabel={
                   session.phase === "shaping"
                     ? "Clio and the Skeptic"
@@ -795,7 +890,9 @@ export function StudioPage() {
                 sendNotice={
                   drafting
                     ? "Sends your message and the draft to Anthropic."
-                    : undefined
+                    : session.phase === "shaping"
+                      ? "Sends your message, the idea and the card to Anthropic."
+                      : undefined
                 }
                 locked={handedOff}
                 handingOff={handoffState?.busy ?? false}
@@ -820,46 +917,45 @@ export function StudioPage() {
               minWidth: 0,
             }}
           >
-            <Steps phase={session.phase} shaping={needsShaping(selected)} />
+            <Steps
+              phase={session.phase}
+              shaping={needsShaping(selected) || session.phase === "shaping"}
+            />
             <IdeaCard item={selected} status={selected.status} />
             {session.phase === "idle" && (
               <div style={css.card}>
                 {hasSession ? (
                   <p style={{ ...css.dd, fontSize: 14, margin: 0 }}>
-                    {problem ?? "Opening the drafting session…"}
+                    {problem ??
+                      `Opening the ${selected.shaping ? "shaping" : "drafting"} session…`}
                   </p>
                 ) : (
                   <>
-                    {needsShaping(selected) && (
+                    {needsShaping(selected) ? (
                       <>
                         <p style={{ ...css.dd, fontSize: 14, margin: 0 }}>
-                          This idea is missing a{" "}
-                          {[
-                            !selected.title && "title",
-                            !selected.point && "point",
-                            !selected.audience && "audience",
-                          ]
-                            .filter(Boolean)
-                            .join(", ")}
-                          . You can shape it with Clio and the Skeptic first,
-                          or draft it as it is.
+                          This idea is missing a {missingFields(selected)}.
+                          Shape it with Clio and the Skeptic before drafting.
                         </p>
+                        <ShaperRoster />
                         <StartRow
                           icon={<NotePencil />}
-                          label="Shape this idea (synthetic)"
-                          notice="Synthetic agents. Nothing leaves this machine."
-                          variant="secondary"
-                          onClick={startShaping}
+                          label={starting ? "Starting…" : "Start shaping"}
+                          disabled={starting}
+                          onClick={() => void startShaping()}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <PanelRoster />
+                        <StartRow
+                          icon={<Sparkle />}
+                          label={starting ? "Starting…" : "Start drafting"}
+                          disabled={starting}
+                          onClick={() => void startDrafting()}
                         />
                       </>
                     )}
-                    <PanelRoster />
-                    <StartRow
-                      icon={<Sparkle />}
-                      label={starting ? "Starting…" : "Start drafting"}
-                      disabled={starting}
-                      onClick={() => void startDrafting()}
-                    />
                     {problem && (
                       <p
                         role="alert"
@@ -907,25 +1003,6 @@ function IdeaCard({ item, status }: { item: GardenItem; status: Status }) {
         <dd style={css.dd}>
           {item.audience ?? <em style={css.muted}>Not set yet</em>}
         </dd>
-        {item.notes?.length ? (
-          <>
-            <dt style={css.dt}>Notes</dt>
-            <dd style={css.dd}>
-              <details>
-                <summary style={{ cursor: "pointer", ...css.muted }}>
-                  {item.notes.length} shaping notes
-                </summary>
-                <ul
-                  style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13 }}
-                >
-                  {item.notes.map((n, i) => (
-                    <li key={i}>{n}</li>
-                  ))}
-                </ul>
-              </details>
-            </dd>
-          </>
-        ) : null}
       </dl>
     </div>
   );
@@ -985,6 +1062,37 @@ function PanelRoster() {
             </span>
           </li>
         ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Who shapes an idea before drafting, and the fields each proposes. */
+function ShaperRoster() {
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div style={css.eyebrow}>Shapers</div>
+      <ul
+        aria-label="Shapers"
+        style={{ ...css.chips, listStyle: "none", padding: 0, marginBottom: 0 }}
+      >
+        {agents
+          .filter((a) => (SHAPER_IDS as readonly string[]).includes(a.id))
+          .map((a) => (
+            <li
+              key={a.id}
+              style={{ ...css.chip(true, a.color), cursor: "default" }}
+            >
+              <span style={css.dot(a.color)} />
+              <span style={{ fontWeight: 600 }}>{a.name}</span>
+              <span style={css.muted}>
+                {a.model} ·{" "}
+                {SHAPER_FIELDS[a.id as (typeof SHAPER_IDS)[number]].join(
+                  " and ",
+                )}
+              </span>
+            </li>
+          ))}
       </ul>
     </div>
   );
@@ -1333,7 +1441,7 @@ function ThreadPane(props: {
   streaming: boolean;
   target: Target;
   setTarget: (t: Target) => void;
-  targets: string[];
+  targets: readonly AgentId[];
   /** The "everyone" option in Send to; none when there's one agent. */
   allLabel?: string;
   /** Where Send sends your words, shown beside it. */
@@ -1408,9 +1516,16 @@ function ThreadPane(props: {
                     !props.live?.ended.includes(x.agentId as AgentId);
                   const isDraft =
                     x.agentId === "drafter" && x.version !== undefined;
-                  const body = liveRound
-                    ? (props.live?.texts[x.agentId as AgentId] ?? x.text)
-                    : x.text;
+                  const streamed = liveRound
+                    ? props.live?.texts[x.agentId]
+                    : undefined;
+                  // A shaper's proposal block shows on the card, not in the thread.
+                  const body =
+                    streamed === undefined
+                      ? x.text
+                      : shapingPhase
+                        ? splitProposal(x.agentId, streamed).reply
+                        : streamed;
                   const open = expanded[key] ?? isLatest;
                   return (
                     <div key={key} style={css.msg(a.color)}>
@@ -1554,7 +1669,7 @@ function ThreadPane(props: {
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <select
             value={props.target}
-            onChange={(e) => props.setTarget(e.target.value)}
+            onChange={(e) => props.setTarget(e.target.value as Target)}
             style={css.select}
             aria-label="Send to"
             disabled={locked}
@@ -1628,22 +1743,36 @@ function ThreadPane(props: {
 }
 
 function ProposalCard(props: {
-  session: Session;
   item: GardenItem;
+  /** The card as it shows: Adam's typing over the agents' values. */
+  card: ShapingFields;
+  /** Fields the last round changed that Adam hasn't typed over. */
+  changed: Field[];
+  /** Fields Adam typed. */
+  edited: Field[];
+  onEdit: (f: Field, v: string) => void;
   withNotes: boolean;
   setWithNotes: (v: boolean) => void;
-  notes: string[];
-  onEdit: (f: Field, v: string) => void;
-  onWrite: () => void;
-  disabled: boolean;
+  /** How many shaping notes the write would append. */
+  notes: number;
+  /** The write as it would happen now; missing until the garden file loads. */
+  preview?: ShapedFile;
+  /** Why the preview can't be made: the file doesn't read. */
+  previewError?: string;
+  onWrite: (preview: string) => void;
+  /** Clio and the Skeptic are replying. */
+  busy: boolean;
+  writing: boolean;
+  /** The last write's failure, from the server. */
+  writeError?: string;
+  /** The garden file has a title, point and audience: drafting can start. */
+  ready: boolean;
+  starting: boolean;
+  onStartDrafting: () => void;
 }) {
-  const { session, item } = props;
-  const preview = gardenPreview(
-    item,
-    session.proposal,
-    props.withNotes ? props.notes : null,
-    TODAY,
-  );
+  const { item, card, preview } = props;
+  const complete = FIELDS.every((f) => cleanField(card[f]) !== "");
+  const file = `digital-garden/${item.slug}.md`;
   return (
     <div style={{ ...css.card, borderColor: "var(--color-kumo-brand)" }}>
       <div
@@ -1660,8 +1789,8 @@ function ProposalCard(props: {
       </div>
       <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
         {FIELDS.map((f) => {
-          const changed = session.changed.includes(f);
-          const edited = session.edited.includes(f);
+          const changed = props.changed.includes(f);
+          const edited = props.edited.includes(f);
           return (
             <label
               key={f}
@@ -1705,7 +1834,7 @@ function ProposalCard(props: {
               </span>
               <textarea
                 rows={f === "title" ? 1 : 2}
-                value={session.proposal[f]}
+                value={card[f]}
                 onChange={(e) => props.onEdit(f, e.target.value)}
                 placeholder={`No ${f} yet`}
                 style={{
@@ -1737,24 +1866,40 @@ function ProposalCard(props: {
           checked={props.withNotes}
           onChange={(e) => props.setWithNotes(e.target.checked)}
         />
-        Add the conversation as shaping notes ({props.notes.length})
+        Add the conversation as shaping notes ({props.notes})
       </label>
-      <details style={{ marginTop: 10 }}>
+      <details open style={{ marginTop: 10 }}>
         <summary style={{ cursor: "pointer", ...css.muted }}>
-          Preview what gets written to digital-garden/{item.slug}.md
+          What gets written to {file}
         </summary>
-        <pre
+        <div
+          aria-label="Preview"
+          role="group"
           style={{
             ...css.card,
             marginTop: 8,
             fontSize: 12,
-            whiteSpace: "pre-wrap",
-            fontFamily: "ui-monospace, monospace",
             color: "var(--text-color-kumo-default)",
           }}
         >
-          {preview.text}
-        </pre>
+          {preview ? (
+            <>
+              <pre style={previewText}>{preview.front}</pre>
+              <p style={{ ...css.muted, margin: "6px 0" }}>
+                The rest of the file stays as it is.
+              </p>
+              {preview.appended && (
+                <pre style={previewText}>{preview.appended}</pre>
+              )}
+            </>
+          ) : props.previewError ? (
+            <span style={css.problem}>
+              Can't preview {file}: {props.previewError}
+            </span>
+          ) : (
+            <span style={css.muted}>Reading {file}…</span>
+          )}
+        </div>
       </details>
       <div
         style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 14 }}
@@ -1762,20 +1907,61 @@ function ProposalCard(props: {
         <Button
           variant="primary"
           icon={<CheckCircle />}
-          onClick={props.onWrite}
-          disabled={props.disabled}
+          onClick={() => preview && props.onWrite(preview.text)}
+          disabled={!preview || props.busy || props.writing}
         >
-          {preview.complete ? "Write to garden file" : "Save progress"}
+          {props.writing
+            ? "Writing…"
+            : complete
+              ? "Write to garden file"
+              : "Save progress"}
         </Button>
         <span style={css.muted}>
-          {preview.complete
-            ? "Sets the idea to ready."
-            : "Title, point and audience are all needed for ready. Saving keeps it as a seed or growing."}
+          {props.busy
+            ? "Wait for Clio and the Skeptic to finish."
+            : complete
+              ? "Sets the idea to ready."
+              : "Title, point and audience are all needed for ready. Saving keeps its stage."}
         </span>
       </div>
+      {props.writeError && (
+        <div role="alert" style={{ ...css.problem, marginTop: 8 }}>
+          {props.writeError}
+        </div>
+      )}
+      {props.ready && (
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: "1px solid var(--color-kumo-line)",
+          }}
+        >
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <CheckCircle size={16} color="var(--color-kumo-success)" />
+            <strong
+              style={{ fontSize: 13, color: "var(--text-color-kumo-strong)" }}
+            >
+              The idea is ready: it has a title, point and audience.
+            </strong>
+          </div>
+          <StartRow
+            icon={<Sparkle />}
+            label={props.starting ? "Starting…" : "Start drafting"}
+            disabled={props.starting || props.busy || props.writing}
+            onClick={props.onStartDrafting}
+          />
+        </div>
+      )}
     </div>
   );
 }
+
+const previewText: React.CSSProperties = {
+  margin: 0,
+  whiteSpace: "pre-wrap",
+  fontFamily: "ui-monospace, monospace",
+};
 
 function StatusBadge({ status }: { status: Status }) {
   return (
@@ -1848,6 +2034,7 @@ function Steps({
       {steps.map((s, i) => (
         <li
           key={s}
+          aria-current={i === current ? "step" : undefined}
           style={{
             display: "flex",
             alignItems: "center",

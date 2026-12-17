@@ -13,15 +13,17 @@ import {
 	linkGardenPost,
 	listBlogDrafts,
 	listGarden,
-	parseFrontMatter,
 	pinVersion,
 	readDevVar,
+	readGardenFile,
+	readGardenItem,
 	readSession,
-	setFrontMatterField,
 	StudioError,
 	updateSession,
 	writeFirstDraft,
+	writeGardenFile,
 } from "./files.ts";
+import { parseFrontMatter } from "../shared/garden.ts";
 import { GARDEN, makeRepo } from "./test-fixtures.ts";
 
 let cleanup: (() => Promise<void>) | undefined;
@@ -141,10 +143,31 @@ describe("listGarden", () => {
 		expect(status[handedOff]).toBe("in EmDash");
 		expect(status["two-way-doors-in-practice"]).toBe("drafting");
 	});
+
+	it("keeps the stage and marks shaping for an idea with a shaping session (REQ-12)", async () => {
+		const root = await repo();
+		await createSession(root, "two-way-doors-in-practice", "shaping");
+		await createSession(root, "teaching-an-agent-my-voice");
+		const garden = await listGarden(root);
+		const item = (slug: string) => garden.find((g) => g.slug === slug);
+
+		expect(item("two-way-doors-in-practice")).toMatchObject({ stage: "seed", status: "seed", shaping: true });
+		expect(item("teaching-an-agent-my-voice")).toMatchObject({ status: "drafting" });
+		expect(item("teaching-an-agent-my-voice")).not.toHaveProperty("shaping");
+		expect(item("good-architects")).not.toHaveProperty("shaping");
+	});
 });
 
 describe("deriveStatus", () => {
 	const handoff = { postId: "01P", slug: "p", at: "2026-12-16T10:00:00.000Z", firstDraft: "kept" as const };
+
+	it("keeps the stage for a shaping session, and published stays published", () => {
+		expect(deriveStatus("seed", { phase: "shaping" })).toBe("seed");
+		expect(deriveStatus("growing", { phase: "shaping" })).toBe("growing");
+		expect(deriveStatus("ready", { phase: "shaping" })).toBe("ready");
+		expect(deriveStatus("published", { phase: "shaping" })).toBe("published");
+		expect(deriveStatus("ready", { phase: "drafting" })).toBe("drafting");
+	});
 
 	it("keeps published, shows in EmDash once handed off, drafting with a session, else the stage", () => {
 		expect(deriveStatus("published", {})).toBe("published");
@@ -154,21 +177,6 @@ describe("deriveStatus", () => {
 		expect(deriveStatus("ready", {})).toBe("drafting");
 		expect(deriveStatus("growing", null)).toBe("growing");
 		expect(deriveStatus("ready", undefined)).toBe("ready");
-	});
-});
-
-describe("parseFrontMatter", () => {
-	it("returns the fields and the body", () => {
-		expect(parseFrontMatter("---\nstage: seed\ntitle:\n---\n\nBody\n")).toEqual({
-			data: { stage: "seed", title: null },
-			body: "\nBody\n",
-		});
-	});
-
-	it("throws when the block is missing or isn't a set of fields", () => {
-		expect(() => parseFrontMatter("No block")).toThrow(/No front matter/);
-		expect(() => parseFrontMatter("---\n- a\n- b\n---\n")).toThrow(/isn't a set of fields/);
-		expect(() => parseFrontMatter("---\n---\n")).toThrow(/isn't a set of fields/);
 	});
 });
 
@@ -213,6 +221,20 @@ describe("sessions", () => {
 		expect(await readFile(sessionPath(root, slug, "turns.jsonl"), "utf8")).toBe("");
 		expect(await readFile(sessionPath(root, slug, "current.md"), "utf8")).toBe("");
 		expect(await readSession(root, slug)).toEqual(view);
+	});
+
+	it("records a shaping phase, and none for drafting (REQ-12)", async () => {
+		const root = await repo();
+		const view = await createSession(root, slug, "shaping");
+		expect(view.session).toEqual({
+			slug,
+			source: { garden: slug },
+			agents: {},
+			createdAt: expect.any(String),
+			phase: "shaping",
+		});
+		expect((await readSession(root, slug))?.session.phase).toBe("shaping");
+		expect((await createSession(root, "good-architects", "drafting")).session).not.toHaveProperty("phase");
 	});
 
 	it("refuses an unknown idea with 404 and an existing session with 409", async () => {
@@ -396,52 +418,6 @@ describe("writeFirstDraft", () => {
 	});
 });
 
-describe("setFrontMatterField", () => {
-	it("replaces the post line and leaves every other byte alone", () => {
-		const text = GARDEN["teaching-an-agent-my-voice.md"]!;
-		const next = setFrontMatterField(text, "post", "teaching-an-agent-my-voice");
-		expect(next).toBe(text.replace("\npost:\n", "\npost: teaching-an-agent-my-voice\n"));
-	});
-
-	it("replaces indented lines under the field, and keeps the line endings", () => {
-		const text = "---\r\nstage: ready\r\npost:\r\n  - old\r\n  - older\r\ntitle: T\r\n---\r\n\r\nBody\r\n";
-		expect(setFrontMatterField(text, "post", "new-slug")).toBe(
-			"---\r\nstage: ready\r\npost: new-slug\r\ntitle: T\r\n---\r\n\r\nBody\r\n",
-		);
-	});
-
-	it("adds the field before the closing --- when it's missing", () => {
-		expect(setFrontMatterField("---\nstage: seed\n---\nBody", "post", "a-b")).toBe("---\nstage: seed\npost: a-b\n---\nBody");
-		expect(setFrontMatterField("---\n---\n", "post", "a")).toBe("---\npost: a\n---\n");
-	});
-
-	it("doesn't take a field that only starts the same, or a nested one", () => {
-		expect(setFrontMatterField("---\nposter: x\nmeta:\n  post: y\n---\n", "post", "z")).toBe(
-			"---\nposter: x\nmeta:\n  post: y\npost: z\n---\n",
-		);
-	});
-
-	it("quotes a slug YAML would read as another type", () => {
-		for (const slug of ["007", "null", "1e3", "true", "0x1f"]) {
-			const next = setFrontMatterField("---\npost:\n---\n", "post", slug);
-			expect(next, slug).toBe(`---\npost: "${slug}"\n---\n`);
-			expect(parseFrontMatter(next).data.post, slug).toBe(slug);
-		}
-		// Plain when YAML reads it back as the same string.
-		for (const slug of ["a-b", "2026-12-16"]) {
-			const next = setFrontMatterField("---\npost:\n---\n", "post", slug);
-			expect(next, slug).toBe(`---\npost: ${slug}\n---\n`);
-			expect(parseFrontMatter(next).data.post, slug).toBe(slug);
-		}
-	});
-
-	it("quotes a value YAML would misread, and throws without front matter", () => {
-		expect(setFrontMatterField("---\npost:\n---\n", "post", "a: b")).toBe('---\npost: "a: b"\n---\n');
-		expect(() => setFrontMatterField("No block", "post", "x")).toThrow(/No front matter/);
-		expect(() => setFrontMatterField("---\nstage: seed\n", "post", "x")).toThrow(/no closing/);
-	});
-});
-
 describe("linkGardenPost", () => {
 	it("sets post in the garden file and changes nothing else (REQ-29)", async () => {
 		const root = await repo();
@@ -462,6 +438,39 @@ describe("linkGardenPost", () => {
 		const after = await readFile(path.join(root, "digital-garden", "teaching-an-agent-my-voice.md"), "utf8");
 		expect(after).toContain('\npost: "007"\n');
 		expect(parseFrontMatter(after).data.post).toBe("007");
+	});
+});
+
+describe("readGardenFile, readGardenItem and writeGardenFile", () => {
+	const slug = "two-way-doors-in-practice";
+
+	it("reads the file's text fresh, 404 for an unknown or malformed slug", async () => {
+		const root = await repo();
+		expect(await readGardenFile(root, slug)).toBe(GARDEN[`${slug}.md`]);
+		for (const bad of ["no-such-idea", "README", "_template", "../etc/passwd"]) {
+			await expect(readGardenFile(root, bad)).rejects.toMatchObject({ status: 404 });
+		}
+	});
+
+	it("writes the file whole and reads the idea back as the list shows it", async () => {
+		const root = await repo();
+		await createSession(root, slug, "shaping");
+		const text = GARDEN[`${slug}.md`]!.replace("stage: seed", "stage: ready").replace("\ntitle:\n", "\ntitle: T\n");
+		await writeGardenFile(root, slug, text);
+
+		expect(await readFile(path.join(root, "digital-garden", `${slug}.md`), "utf8")).toBe(text);
+		const item = await readGardenItem(root, slug);
+		expect(item).toEqual((await listGarden(root)).find((g) => g.slug === slug));
+		expect(item).toMatchObject({ stage: "ready", status: "ready", title: "T", shaping: true });
+		expect(await readGardenItem(root, "good-architects")).toMatchObject({ status: "ready" });
+		await expect(readGardenItem(root, "no-such-idea")).rejects.toMatchObject({ status: 404 });
+	});
+
+	it("reads a session folder whose session.json won't read as drafting, as the list does", async () => {
+		const root = await repo();
+		await mkdir(sessionPath(root, slug), { recursive: true });
+		await writeFile(sessionPath(root, slug, "session.json"), "{not json");
+		expect(await readGardenItem(root, slug)).toMatchObject({ status: "drafting" });
 	});
 });
 

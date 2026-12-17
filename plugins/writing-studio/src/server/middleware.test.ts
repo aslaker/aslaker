@@ -7,8 +7,8 @@ import path from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { READ_DENY_RULES, READ_TOOLS, type QueryFn } from "./agent.ts";
-import { parseFrontMatter } from "./files.ts";
+import { localDate, parseFrontMatter, shapeGardenFile, shapingNotes } from "../shared/garden.ts";
+import { AGENTS, READ_DENY_RULES, READ_TOOLS, SHAPING_ROLES, type QueryFn } from "./agent.ts";
 import { createInput, emdashBody } from "./handoff.ts";
 import { createStudioMiddleware } from "./middleware.ts";
 import {
@@ -21,7 +21,7 @@ import {
 	textDelta,
 	untilAborted,
 } from "./test-fixtures.ts";
-import type { SessionFile, SessionView, TurnLine } from "./types.ts";
+import type { SessionFile, SessionView, ShapeResult, ShapingFields, TurnLine } from "./types.ts";
 
 const SLUG = "two-way-doors-in-practice";
 /** The idea with a title, so it can be handed off. */
@@ -1004,5 +1004,462 @@ describe("hand-off", () => {
 		await call(`/sessions/${TITLED}/stop`, { method: "POST", json: {} });
 		await running.readAll();
 		expect(stub.of("handoff")).toEqual([]);
+	});
+});
+
+/** The role a query runs with: its system prompt's appended text. */
+const roleOf = (options: Options) => {
+	const sp = options.systemPrompt;
+	return typeof sp === "object" && "append" in sp ? (sp.append ?? "") : "";
+};
+const isShapingCall = (options: Options) => (Object.values(SHAPING_ROLES) as string[]).includes(roleOf(options));
+
+/** Shapers end each reply with a proposal; the Skeptic's also names a title, which isn't its field. */
+const shapingScript: Script = (c) => {
+	if (!isShapingCall(c.options)) return defaultScript(c);
+	if (c.agent === "clio") {
+		return { messages: reply("sdk-clio-shape", `Clio round ${c.n}: what's the hook?\n\n<proposal>{"title":"Hers"}</proposal>`) };
+	}
+	return {
+		messages: reply(
+			"sdk-skeptic-shape",
+			`Skeptic round ${c.n}: who is it for?\n<proposal>{"point":"Point ${c.n}","audience":"Audience ${c.n}","title":"Not mine"}</proposal>\n`,
+		),
+	};
+};
+
+const FULL: ShapingFields = {
+	title: "Who gets hurt if this merges?",
+	point: "Decide what an agent may merge by who gets hurt, not by size.",
+	audience: "Engineering leads",
+};
+
+describe("shaping sessions", () => {
+	const startShaping = (call: Call_, slug = SLUG) => call("/sessions", { method: "POST", json: { slug, phase: "shaping" } });
+
+	it("starts a shaping session that keeps the file's stage as the status (REQ-12)", async () => {
+		const { call, session } = await setup();
+		const res = await startShaping(call);
+
+		expect(res.status).toBe(201);
+		expect(((await res.json()) as SessionView).session).toMatchObject({ slug: SLUG, phase: "shaping", agents: {} });
+		expect((await session()).phase).toBe("shaping");
+		const garden = (await (await call("/garden")).json()) as { slug: string; status: string; shaping?: boolean }[];
+		expect(garden.find((g) => g.slug === SLUG)).toMatchObject({ status: "seed", shaping: true });
+
+		expect((await startShaping(call)).status).toBe(409);
+		const bad = await call("/sessions", { method: "POST", json: { slug: "good-architects", phase: "sculpting" } });
+		expect(bad.status).toBe(400);
+	});
+
+	it("runs only Clio and the Skeptic, with shaping roles, and saves their proposals (REQ-12, REQ-14)", async () => {
+		const stub = stubQuery(shapingScript);
+		const { call, root, turns, session } = await setup(stub.query);
+		await startShaping(call);
+
+		const events = await turnAll(call, "Help me shape this idea.", { target: "all" });
+
+		expect(stub.calls.map((c) => c.agent).sort()).toEqual(["clio", "skeptic"]);
+		expect(stub.maxActive()).toBe(2);
+		const garden = await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8");
+		for (const c of stub.calls) {
+			expectLockedDown(c.options, root);
+			expect(c.options.model).toBe("sonnet");
+			expect(roleOf(c.options), c.agent).toBe(SHAPING_ROLES[c.agent as "clio" | "skeptic"]);
+			expect(c.prompt).toContain(garden.trim());
+			// No card in the body: the file's (empty) values.
+			expect(c.prompt).toContain("<card>\ntitle: (empty)\npoint: (empty)\naudience: (empty)\n</card>");
+		}
+		expect(stub.of("clio")[0]!.prompt).toMatch(/Adam's message to you and the Skeptic:\n\nHelp me shape this idea\.$/);
+		expect(stub.of("skeptic")[0]!.prompt).toMatch(/Adam's message to you and Clio:\n\nHelp me shape this idea\.$/);
+
+		const replies = events.filter((e) => e.event === "reply").map((e) => e.data);
+		expect(replies.find((r) => r.agent === "clio")).toEqual({ agent: "clio", outcome: "done", proposal: { title: "Hers" } });
+		expect(replies.find((r) => r.agent === "skeptic")).toEqual({
+			agent: "skeptic",
+			outcome: "done",
+			proposal: { point: "Point 1", audience: "Audience 1" },
+		});
+		expect(events.at(-1)?.event).toBe("done");
+
+		const saved = await turns();
+		expect(saved[0]).toEqual({ role: "user", text: "Help me shape this idea.", at: expect.any(String), target: "all", shaping: true });
+		expect(saved.find((t) => t.role === "agent" && t.agentId === "skeptic")).toEqual({
+			role: "agent",
+			agentId: "skeptic",
+			text: "Skeptic round 1: who is it for?",
+			at: expect.any(String),
+			costUsd: 0.01,
+			shaping: true,
+			proposal: { point: "Point 1", audience: "Audience 1" },
+		});
+		expect(saved.find((t) => t.role === "agent" && t.agentId === "clio")).toMatchObject({
+			text: "Clio round 1: what's the hook?",
+			shaping: true,
+			proposal: { title: "Hers" },
+		});
+		expect((await session()).agents).toEqual({
+			clio: { sdkSessionId: "sdk-clio-shape" },
+			skeptic: { sdkSessionId: "sdk-skeptic-shape" },
+		});
+		// The garden file is untouched: only the middleware's write changes it.
+		expect(await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8")).toBe(garden);
+	});
+
+	it("sends to the Skeptic alone, resumed, and refuses the Drafter or the Editor while shaping (REQ-13)", async () => {
+		const stub = stubQuery(shapingScript);
+		const { call, turns } = await setup(stub.query);
+		await startShaping(call);
+		await turnAll(call, "Help me shape this idea.");
+
+		const events = await turnAll(call, "Narrower audience?", { target: "skeptic" });
+		expect(stub.calls.slice(2).map((c) => c.agent)).toEqual(["skeptic"]);
+		const second = stub.of("skeptic")[1]!;
+		expect(second.options.resume).toBe("sdk-skeptic-shape");
+		expect(second.prompt).not.toContain("<garden-idea>");
+		expect(second.prompt).toMatch(/Adam's message to you:\n\nNarrower audience\?$/);
+		expect(events.filter((e) => e.event === "reply").map((e) => e.data.agent)).toEqual(["skeptic"]);
+		expect((await turns()).filter((t) => t.role === "user").at(-1)).toEqual({
+			role: "user",
+			text: "Narrower audience?",
+			at: expect.any(String),
+			target: "skeptic",
+			shaping: true,
+		});
+
+		const lines = (await turns()).length;
+		for (const target of ["drafter", "editor"]) {
+			const res = await call(`/sessions/${SLUG}/turn`, { method: "POST", json: { text: "Hi", target } });
+			expect(res.status, target).toBe(400);
+			expect(((await res.json()) as { error: string }).error).toMatch(/While shaping/);
+		}
+		expect(await turns()).toHaveLength(lines);
+		expect(stub.calls).toHaveLength(3);
+	});
+
+	it.each([
+		["no block", "Just questions.", "Just questions."],
+		["broken JSON", 'Hm.\n<proposal>{"point": "P",</proposal>', 'Hm.\n<proposal>{"point": "P",</proposal>'],
+		["no own fields", 'Hm.\n<proposal>{"title":"Not mine"}</proposal>', "Hm."],
+	])("saves a reply with %s without a proposal (REQ-14)", async (_, text, saved) => {
+		const stub = stubQuery(() => ({ messages: reply("sdk-skeptic-shape", text) }));
+		const { call, turns } = await setup(stub.query);
+		await startShaping(call);
+
+		const events = await turnAll(call, "Go", { target: "skeptic" });
+		expect(events.find((e) => e.event === "reply")?.data).toEqual({ agent: "skeptic", outcome: "done" });
+		const line = (await turns()).at(-1)!;
+		expect(line).toMatchObject({ role: "agent", agentId: "skeptic", text: saved, shaping: true });
+		expect(line).not.toHaveProperty("proposal");
+	});
+
+	it("saves no proposal for a stopped reply, and keeps its text without the half block", async () => {
+		const stub = stubQuery(() => ({
+			messages: [systemInit("sdk-c"), messageStart("sdk-c"), textDelta("sdk-c", 'Options.\n<proposal>{"title":"Ha')],
+			then: "wait",
+		}));
+		const { call, turns } = await setup(stub.query);
+		await startShaping(call);
+
+		const turn = await openTurn(call, "Go", { target: "clio" });
+		await turn.readUntil(() => turn.events.some((e) => e.event === "delta"));
+		await call(`/sessions/${SLUG}/stop`, { method: "POST", json: {} });
+		await turn.readAll();
+		const line = (await turns()).at(-1)!;
+		expect(line).toMatchObject({ agentId: "clio", text: "Options.", stopped: true, shaping: true });
+		expect(line).not.toHaveProperty("proposal");
+	});
+
+	it("gives the shapers Adam's card from the body, else the file's values, and refuses a bad card", async () => {
+		const stub = stubQuery(shapingScript);
+		const { call } = await setup(stub.query);
+		const growing = "teaching-an-agent-my-voice";
+		await startShaping(call, growing);
+
+		await turnAll(call, "Go", { slug: growing, target: "clio" });
+		expect(stub.of("clio")[0]!.prompt).toContain("<card>\ntitle: Teaching an agent my voice\npoint: (empty)\naudience: (empty)\n</card>");
+
+		const res = await call(`/sessions/${growing}/turn`, {
+			method: "POST",
+			json: { text: "Go", target: "clio", card: { title: "  Mine  ", point: "My\npoint", audience: "" } },
+		});
+		await res.text();
+		expect(stub.of("clio")[1]!.prompt).toContain("<card>\ntitle: Mine\npoint: My point\naudience: (empty)\n</card>");
+
+		for (const card of ["x", null, [1], { title: 3 }]) {
+			const bad = await call(`/sessions/${growing}/turn`, { method: "POST", json: { text: "Go", card } });
+			expect(bad.status, JSON.stringify(card)).toBe(400);
+		}
+		expect(stub.calls).toHaveLength(2);
+	});
+
+	it("GET /garden/:slug answers the file's text, 404 for an unknown idea", async () => {
+		const { call, root } = await setup();
+		const res = await call(`/garden/${SLUG}`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ slug: SLUG, text: await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8") });
+		expect((await call("/garden/no-such-idea")).status).toBe(404);
+		expect((await call("/garden/README")).status).toBe(404);
+	});
+});
+
+describe("shaping writes", () => {
+	const gardenPath = (root: string, slug = SLUG) => path.join(root, "digital-garden", `${slug}.md`);
+
+	/** A shaping session for the seed with one round to both shapers. */
+	async function shaped(stub = stubQuery(shapingScript)) {
+		const env = await setup(stub.query);
+		await env.call("/sessions", { method: "POST", json: { slug: SLUG, phase: "shaping" } });
+		await turnAll(env.call, "Help me shape this idea.");
+		/** Writes `card` with the preview the page would show, unless `preview` is given. */
+		const write = async (card: ShapingFields, { notes = false, preview }: { notes?: boolean; preview?: string } = {}) => {
+			const view = (await (await env.call(`/sessions/${SLUG}`)).json()) as SessionView;
+			const before = await readFile(gardenPath(env.root), "utf8");
+			const expected = shapeGardenFile(before, card, {
+				notes: notes ? shapingNotes(view.turns, view.session.shaped?.through ?? 0) : [],
+				today: localDate(),
+			}).text;
+			const res = await env.call(`/sessions/${SLUG}/shape`, { method: "POST", json: { ...card, notes, preview: preview ?? expected } });
+			return { res, before, expected };
+		};
+		return { ...env, stub, write };
+	}
+
+	it("writes a ready seed: the three fields, ready and today, the body byte for byte (REQ-17)", async () => {
+		const { write, root, session, turns } = await shaped();
+		const { res, before, expected } = await write(FULL);
+
+		expect(res.status).toBe(200);
+		const result = (await res.json()) as ShapeResult;
+		const after = await readFile(gardenPath(root), "utf8");
+		expect(after).toBe(expected);
+		expect(result.text).toBe(after);
+		const changed = after.split("\n").filter((l, i) => l !== before.split("\n")[i]);
+		expect(changed.sort()).toEqual(
+			[
+				"stage: ready",
+				`tended: ${localDate()}`,
+				`title: ${FULL.title}`,
+				`point: ${FULL.point}`,
+				`audience: ${FULL.audience}`,
+			].sort(),
+		);
+		expect(parseFrontMatter(after).body).toBe(parseFrontMatter(before).body);
+		expect(result.item).toMatchObject({ slug: SLUG, stage: "ready", status: "ready", title: FULL.title, shaping: true });
+		const through = (await turns()).length;
+		expect(result.view.session.shaped).toEqual({ through, at: expect.any(String) });
+		expect((await session()).shaped).toEqual(result.view.session.shaped);
+		expect(result.view.turns).toHaveLength(through);
+	});
+
+	it("writes the card, not the proposal: Adam's title wins (REQ-15)", async () => {
+		const { write, root } = await shaped();
+		const { res } = await write({ ...FULL, title: "Mine" });
+		expect(res.status).toBe(200);
+		expect(parseFrontMatter(await readFile(gardenPath(root), "utf8")).data.title).toBe("Mine");
+	});
+
+	it("answers 409 and writes nothing when the preview isn't what the write makes now (REQ-16)", async () => {
+		const { write, root, session, call } = await shaped();
+		const before = await readFile(gardenPath(root), "utf8");
+
+		const stale = await write(FULL, { preview: "---\nstage: seed\n---\n" });
+		expect(stale.res.status).toBe(409);
+		expect(((await stale.res.json()) as { error: string }).error).toBe(
+			`digital-garden/${SLUG}.md changed since the preview. Check it again.`,
+		);
+		expect(await readFile(gardenPath(root), "utf8")).toBe(before);
+
+		// The file changed after the page read it: the page's preview is of the old file.
+		const pagePreview = shapeGardenFile(before, FULL, { notes: [], today: localDate() }).text;
+		const edited = before.replace("## Notes\n", "## Notes\n\nAdded by hand.\n");
+		await writeFile(gardenPath(root), edited);
+		const res = await call(`/sessions/${SLUG}/shape`, { method: "POST", json: { ...FULL, notes: false, preview: pagePreview } });
+		expect(res.status).toBe(409);
+		expect(await readFile(gardenPath(root), "utf8")).toBe(edited);
+
+		// The page previewed without notes but asks for them.
+		const notes = await call(`/sessions/${SLUG}/shape`, {
+			method: "POST",
+			json: { ...FULL, notes: true, preview: shapeGardenFile(edited, FULL, { notes: [], today: localDate() }).text },
+		});
+		expect(notes.status).toBe(409);
+		expect(await readFile(gardenPath(root), "utf8")).toBe(edited);
+		expect((await session()).shaped).toBeUndefined();
+	});
+
+	it("saves progress with an empty point: title and audience set, point and stage kept (REQ-18)", async () => {
+		const { write, root } = await shaped();
+		const { res, before } = await write({ ...FULL, point: "" });
+		expect(res.status).toBe(200);
+		const after = await readFile(gardenPath(root), "utf8");
+		const changed = after.split("\n").filter((l, i) => l !== before.split("\n")[i]);
+		expect(changed.sort()).toEqual([`audience: ${FULL.audience}`, `tended: ${localDate()}`, `title: ${FULL.title}`].sort());
+		expect(after).toContain("\npoint:\n");
+		expect(after).toContain("\nstage: seed\n");
+		expect(((await res.json()) as ShapeResult).item).toMatchObject({ status: "seed", shaping: true });
+	});
+
+	it("appends shaping notes, and a second write only the lines since the first (REQ-19)", async () => {
+		const { write, root, call } = await shaped();
+		const today = localDate();
+		const first = await write({ ...FULL, point: "" }, { notes: true });
+		expect(first.res.status).toBe(200);
+		const afterFirst = await readFile(gardenPath(root), "utf8");
+		expect(afterFirst).toBe(first.expected);
+		expect(
+			afterFirst.endsWith(
+				`\n## Shaping notes (${today})\n\n- You: Help me shape this idea.\n- Clio proposed the title "Hers".\n- The Skeptic proposed the point "Point 1" and the audience "Audience 1".\n`,
+			),
+		).toBe(true);
+
+		await turnAll(call, "Sharper point, please.", { target: "skeptic" });
+		const second = await write(FULL, { notes: true });
+		expect(second.res.status).toBe(200);
+		const afterSecond = await readFile(gardenPath(root), "utf8");
+		expect(
+			afterSecond.endsWith(
+				`\n## Shaping notes (${today})\n\n- You: Sharper point, please.\n- The Skeptic proposed the point "Point 2" and the audience "Audience 2".\n`,
+			),
+		).toBe(true);
+		expect(afterSecond.match(/## Shaping notes/g)).toHaveLength(2);
+
+		// Nothing new since: nothing is appended, and nothing else changes either.
+		const third = await write(FULL, { notes: true });
+		expect(third.res.status).toBe(200);
+		expect(await readFile(gardenPath(root), "utf8")).toBe(afterSecond);
+	});
+
+	it("answers 400 for a missing preview or a field that isn't text, 404 without a session", async () => {
+		const { call, root } = await shaped();
+		const before = await readFile(gardenPath(root), "utf8");
+		const post = (json: unknown, slug = SLUG) => call(`/sessions/${slug}/shape`, { method: "POST", json });
+
+		expect((await post({ ...FULL, notes: false })).status).toBe(400);
+		expect((await post({ ...FULL, title: 3, notes: false, preview: before })).status).toBe(400);
+		expect((await post({ title: "T", point: "P", notes: false, preview: before })).status).toBe(400);
+		expect((await post({ ...FULL, notes: "yes", preview: before })).status).toBe(400);
+		expect((await post({ ...FULL, notes: false, preview: before }, "good-architects")).status).toBe(404);
+		expect(await readFile(gardenPath(root), "utf8")).toBe(before);
+	});
+
+	it("answers 409 while a turn runs, and for a drafting session", async () => {
+		const stub = stubQuery((c) =>
+			c.agent === "clio" && c.n === 2 ? { messages: [messageStart("sdk-clio-shape")], then: "wait" } : shapingScript(c),
+		);
+		const { call, write, root, start } = await shaped(stub);
+		const before = await readFile(gardenPath(root), "utf8");
+
+		const running = await openTurn(call, "More titles?", { target: "clio" });
+		await running.readUntil(() => running.events.length > 0);
+		const busy = await write(FULL);
+		expect(busy.res.status).toBe(409);
+		expect(((await busy.res.json()) as { error: string }).error).toMatch(/Wait for Clio and the Skeptic/);
+		await call(`/sessions/${SLUG}/stop`, { method: "POST", json: {} });
+		await running.readAll();
+		expect(await readFile(gardenPath(root), "utf8")).toBe(before);
+
+		await start("good-architects");
+		const ready = await readFile(gardenPath(root, "good-architects"), "utf8");
+		const drafting = await call("/sessions/good-architects/shape", {
+			method: "POST",
+			json: { ...FULL, notes: false, preview: shapeGardenFile(ready, FULL, { notes: [], today: localDate() }).text },
+		});
+		expect(drafting.status).toBe(409);
+		expect(await readFile(gardenPath(root, "good-architects"), "utf8")).toBe(ready);
+	});
+});
+
+describe("moving on to drafting", () => {
+	it("switches the same session to drafting with fresh agents, and the next turn runs the panel (REQ-17)", async () => {
+		const stub = stubQuery(shapingScript);
+		const { call, root, session, turns } = await setup(stub.query);
+		await call("/sessions", { method: "POST", json: { slug: SLUG, phase: "shaping" } });
+		await turnAll(call, "Help me shape this idea.");
+		await turnAll(call, "Narrower?", { target: "skeptic" });
+		const text = await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8");
+		const preview = shapeGardenFile(text, FULL, { notes: [], today: localDate() }).text;
+		expect((await call(`/sessions/${SLUG}/shape`, { method: "POST", json: { ...FULL, notes: false, preview } })).status).toBe(200);
+		const view = (await (await call(`/sessions/${SLUG}`)).json()) as SessionView;
+
+		const res = await call(`/sessions/${SLUG}/draft`, { method: "POST", json: {} });
+		expect(res.status).toBe(200);
+		const switched = (await res.json()) as SessionView;
+		expect(switched.session).toMatchObject({ phase: "drafting", agents: {} });
+		expect(switched.turns).toEqual(view.turns);
+		expect((await session()).phase).toBe("drafting");
+		const garden = (await (await call("/garden")).json()) as { slug: string; status: string; shaping?: boolean }[];
+		expect(garden.find((g) => g.slug === SLUG)).toMatchObject({ status: "drafting" });
+		expect(garden.find((g) => g.slug === SLUG)).not.toHaveProperty("shaping");
+
+		// No more shaping writes, and no second switch.
+		expect((await call(`/sessions/${SLUG}/shape`, { method: "POST", json: { ...FULL, notes: false, preview } })).status).toBe(409);
+		expect((await call(`/sessions/${SLUG}/draft`, { method: "POST", json: {} })).status).toBe(409);
+
+		const before = stub.calls.length;
+		await turnAll(call, "Write the first draft.");
+		const panel = stub.calls.slice(before);
+		expect(panel.map((c) => c.agent).sort()).toEqual([...PANEL].sort());
+		const shapedFile = await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8");
+		expect(shapedFile).toContain(`title: ${FULL.title}`);
+		for (const c of panel) {
+			// Fresh SDK sessions with the panel roles and the shaped file.
+			expect(c.options.resume, c.agent).toBeUndefined();
+			expect(roleOf(c.options), c.agent).toBe(AGENTS[c.agent as keyof typeof AGENTS].role);
+			expect(c.prompt, c.agent).toContain(shapedFile.trim());
+			expect(c.prompt, c.agent).not.toContain("<card>");
+		}
+		const saved = await turns();
+		expect(saved.find((t) => t.role === "agent" && t.agentId === "drafter")).toMatchObject({ version: 1, summary: "First draft" });
+		expect((await session()).agents).toEqual({
+			drafter: { sdkSessionId: "sdk-drafter" },
+			clio: { sdkSessionId: "sdk-clio" },
+			editor: { sdkSessionId: "sdk-editor" },
+			skeptic: { sdkSessionId: "sdk-skeptic" },
+		});
+	});
+
+	it("keeps shaping replies out of the Drafter's panel comments, and numbers versions from v1 (REQ-17)", async () => {
+		const stub = stubQuery(shapingScript);
+		const { call } = await setup(stub.query);
+		await call("/sessions", { method: "POST", json: { slug: SLUG, phase: "shaping" } });
+		await turnAll(call, "Help me shape this idea.");
+		await call(`/sessions/${SLUG}/draft`, { method: "POST", json: {} });
+
+		const first = await turnAll(call, "Write the first draft.");
+		expect(first.find((e) => e.event === "reply" && e.data.agent === "drafter")?.data).toMatchObject({ version: 1 });
+		expect(stub.of("drafter")[0]!.prompt).not.toContain("<panel-comments>");
+		const second = await turnAll(call, "Lead with the hook");
+		expect(second.find((e) => e.event === "reply" && e.data.agent === "drafter")?.data).toMatchObject({ version: 2 });
+
+		const drafter = stub.of("drafter")[1]!.prompt;
+		const comments = /<panel-comments>[\s\S]*?\n\n([\s\S]*)\n<\/panel-comments>/.exec(drafter)![1]!.split("\n\n");
+		expect(comments.sort()).toEqual(
+			["Clio (on the idea): clio comment 2", "Editor (on the idea): editor comment 1", "Skeptic (on the idea): skeptic comment 2"].sort(),
+		);
+		expect(drafter).not.toMatch(/round 1|Hers|Point 1/);
+	});
+
+	it("answers 409 while a turn runs or for a drafting session, 404 without one", async () => {
+		const stub = stubQuery((c) =>
+			isShapingCall(c.options) && c.agent === "clio" ? { messages: [messageStart("s")], then: "wait" } : shapingScript(c),
+		);
+		const { call, session, start } = await setup(stub.query);
+		const draft = (slug = SLUG) => call(`/sessions/${slug}/draft`, { method: "POST", json: {} });
+
+		expect((await draft()).status).toBe(404);
+		await call("/sessions", { method: "POST", json: { slug: SLUG, phase: "shaping" } });
+		const running = await openTurn(call, "Help me shape this idea.", { target: "clio" });
+		await running.readUntil(() => running.events.length > 0);
+		expect((await draft()).status).toBe(409);
+		expect((await session()).phase).toBe("shaping");
+		await call(`/sessions/${SLUG}/stop`, { method: "POST", json: {} });
+		await running.readAll();
+		expect((await draft()).status).toBe(200);
+
+		await start("good-architects");
+		const res = await draft("good-architects");
+		expect(res.status).toBe(409);
+		expect(((await res.json()) as { error: string }).error).toMatch(/drafting already/);
 	});
 });

@@ -9,6 +9,8 @@ import type {
 	GardenEntry,
 	ReplyEvent,
 	SessionView,
+	ShapeResult,
+	ShapingFields,
 	Target,
 	TurnEnd,
 } from "../server/types.ts";
@@ -55,7 +57,25 @@ export async function getSession(slug: string): Promise<SessionView | null> {
 	}
 }
 
-export const startSession = (slug: string) => request<SessionView>("/sessions", post({ slug }));
+/** Starts the idea's session: shaping, or drafting by default. Throws StudioApiError (409 if it exists). */
+export const startSession = (slug: string, phase?: "shaping" | "drafting") =>
+	request<SessionView>("/sessions", post(phase ? { slug, phase } : { slug }));
+
+/** The garden file's text, read fresh. */
+export const getGardenFile = async (slug: string) =>
+	(await request<{ slug: string; text: string }>(`/garden/${encodeURIComponent(slug)}`)).text;
+
+/**
+ * Writes the card to the garden file. `preview` is the text the page showed;
+ * a 409 means the file or session changed since. Throws StudioApiError.
+ */
+export const writeShape = (
+	slug: string,
+	body: ShapingFields & { notes: boolean; preview: string },
+) => request<ShapeResult>(`${sessionPath(slug)}/shape`, post(body));
+
+/** Moves a shaping session on to drafting. Throws StudioApiError. */
+export const beginDrafting = (slug: string) => request<SessionView>(`${sessionPath(slug)}/draft`, post({}));
 
 export const stopTurn = (slug: string) =>
 	request<{ stopped: boolean }>(`${sessionPath(slug)}/stop`, post({}));
@@ -92,7 +112,8 @@ export interface TurnHandlers {
 }
 
 /**
- * Sends a message to the whole panel or one agent and reads the replies'
+ * Sends a message to the whole panel or one agent (while shaping: to Clio
+ * and the Skeptic or one of them, with the card) and reads the replies'
  * server-sent events. Resolves with how the turn ended; never throws. An
  * agent's failure is its reply; `error` means the message didn't go through.
  */
@@ -101,13 +122,14 @@ export async function sendTurn(
 	text: string,
 	target: Target,
 	handlers: TurnHandlers,
+	extra?: { card?: ShapingFields },
 ): Promise<TurnEnd> {
 	let res: Response;
 	try {
 		res = await fetch(`${BASE}${sessionPath(slug)}/turn`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ text, target }),
+			body: JSON.stringify({ text, target, ...(extra?.card ? { card: extra.card } : {}) }),
 		});
 		if (!res.ok || !res.body) throw await apiError(res);
 	} catch (err) {

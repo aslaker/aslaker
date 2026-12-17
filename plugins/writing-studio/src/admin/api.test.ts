@@ -6,8 +6,10 @@ import type { AddressInfo } from "node:net";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import { localDate, shapeGardenFile } from "../shared/garden.ts";
 
 import type { QueryFn } from "../server/agent.ts";
 import { createStudioMiddleware } from "../server/middleware.ts";
@@ -23,13 +25,17 @@ import {
 } from "../server/test-fixtures.ts";
 import type { AgentId, ReplyEvent } from "../server/types.ts";
 import {
+  beginDrafting,
   getEmDashDrafts,
+  getGardenFile,
+  getSession,
   handOff,
   pinVersion,
   sendTurn,
   startSession,
   stopTurn,
   StudioApiError,
+  writeShape,
 } from "./api";
 
 const fetchContentList = vi.hoisted(() => vi.fn());
@@ -45,7 +51,11 @@ afterEach(async () => {
 });
 
 /** Serves the studio on a local port and points the client's relative fetches at it. */
-async function serve(query: QueryFn, slug = SLUG) {
+async function serve(
+  query: QueryFn,
+  slug = SLUG,
+  phase?: "shaping" | "drafting",
+) {
   const { root, cleanup } = await makeRepo();
   const handle = createStudioMiddleware({ root, query });
   const server: Server = createServer((req, res) =>
@@ -61,7 +71,7 @@ async function serve(query: QueryFn, slug = SLUG) {
     server.closeAllConnections();
     return new Promise((resolve) => server.close(resolve));
   });
-  await startSession(slug);
+  await startSession(slug, phase);
   return root;
 }
 
@@ -216,6 +226,78 @@ describe("pinVersion and handOff", () => {
       status: 412,
       message: "Add EMDASH_TOKEN to .dev.vars (see .dev.vars.example)",
     });
+  });
+});
+
+/** Clio and the Skeptic end each reply with a proposal; the prompt is echoed so the card shows. */
+const shapingStub: QueryFn = async function* ({ prompt, options }) {
+  const sp = options.systemPrompt;
+  const who =
+    /^You are (?:the )?(\w+)/.exec(
+      typeof sp === "object" && "append" in sp ? (sp.append ?? "") : "",
+    )?.[1] ?? "?";
+  const card = /<card>\n([\s\S]*?)\n<\/card>/.exec(prompt)?.[1] ?? "";
+  yield systemInit(`sdk-${who}`);
+  yield messageStart(`sdk-${who}`);
+  yield textDelta(
+    `sdk-${who}`,
+    who === "Clio"
+      ? `Saw ${card.split("\n")[0]}.\n<proposal>{"title":"Hers"}</proposal>`
+      : `Who?\n<proposal>{"point":"P","audience":"A"}</proposal>`,
+  );
+  yield result(`sdk-${who}`);
+};
+
+describe("shaping", () => {
+  const FULL = { title: "Mine", point: "P", audience: "A" };
+
+  it("starts a shaping session and streams the shapers' replies with their proposals (REQ-12, REQ-14)", async () => {
+    await serve(shapingStub, SLUG, "shaping");
+    expect((await getSession(SLUG))?.session.phase).toBe("shaping");
+    const h = handlers();
+
+    expect(
+      await sendTurn(SLUG, "Help me shape this idea.", "all", h, {
+        card: { title: "Typed", point: "", audience: "" },
+      }),
+    ).toEqual({ type: "done" });
+    expect(Object.fromEntries(h.deltas)).toEqual({
+      clio: 'Saw title: Typed.\n<proposal>{"title":"Hers"}</proposal>',
+      skeptic: 'Who?\n<proposal>{"point":"P","audience":"A"}</proposal>',
+    });
+    expect(h.replies.sort((a, b) => a.agent.localeCompare(b.agent))).toEqual([
+      { agent: "clio", outcome: "done", proposal: { title: "Hers" } },
+      { agent: "skeptic", outcome: "done", proposal: { point: "P", audience: "A" } },
+    ]);
+  });
+
+  it("reads the garden file, writes the card and moves on to drafting (REQ-16, REQ-17)", async () => {
+    const root = await serve(shapingStub, SLUG, "shaping");
+    await sendTurn(SLUG, "Help me shape this idea.", "all", handlers());
+    const text = await getGardenFile(SLUG);
+    expect(text).toBe(
+      await readFile(path.join(root, "digital-garden", `${SLUG}.md`), "utf8"),
+    );
+
+    const preview = shapeGardenFile(text, FULL, { notes: [], today: localDate() }).text;
+    const shaped = await writeShape(SLUG, { ...FULL, notes: false, preview });
+    expect(shaped.text).toBe(preview);
+    expect(shaped.item).toMatchObject({ status: "ready", title: "Mine", shaping: true });
+    expect(shaped.view.session.shaped).toEqual({ through: 3, at: expect.any(String) });
+
+    const view = await beginDrafting(SLUG);
+    expect(view.session).toMatchObject({ phase: "drafting", agents: {} });
+  });
+
+  it("throws StudioApiError with the server's reason for a stale preview or a second switch", async () => {
+    await serve(shapingStub, SLUG, "shaping");
+    const stale = await writeShape(SLUG, { ...FULL, notes: false, preview: "old" }).catch((e: unknown) => e);
+    expect(stale).toBeInstanceOf(StudioApiError);
+    expect(stale).toMatchObject({ status: 409, message: expect.stringMatching(/changed since the preview/) });
+    await expect(getGardenFile("no-such-idea")).rejects.toMatchObject({ status: 404 });
+    await beginDrafting(SLUG);
+    await expect(beginDrafting(SLUG)).rejects.toMatchObject({ status: 409 });
+    await expect(startSession(SLUG, "shaping")).rejects.toMatchObject({ status: 409 });
   });
 });
 

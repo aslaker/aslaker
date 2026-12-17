@@ -11,6 +11,30 @@ export const AGENT_IDS: readonly AgentId[] = ["drafter", "clio", "editor", "skep
 /** Who a message goes to: the whole panel or one agent. */
 export type Target = "all" | AgentId;
 
+/** The agents who shape an idea before drafting: Clio and the Skeptic. */
+export type ShaperId = Extract<AgentId, "clio" | "skeptic">;
+
+/** The shapers, in the order the studio shows them. */
+export const SHAPER_IDS: readonly ShaperId[] = ["clio", "skeptic"];
+
+/** A garden file field that shaping fills in. */
+export type Field = "title" | "point" | "audience";
+
+/** The three fields shaping fills in, in the order the card shows them. */
+export const FIELDS: readonly Field[] = ["title", "point", "audience"];
+
+/** The card: a value for each field, "" when empty. */
+export type ShapingFields = Record<Field, string>;
+
+/** The fields one shaper proposed in a reply. */
+export type Proposal = Partial<ShapingFields>;
+
+/** Which fields each shaper proposes: Clio the title, the Skeptic the point and audience. */
+export const SHAPER_FIELDS: Readonly<Record<ShaperId, readonly Field[]>> = {
+	clio: ["title"],
+	skeptic: ["point", "audience"],
+};
+
 /** The stages a garden file stores in its front matter. */
 export type Stage = "seed" | "growing" | "ready" | "published";
 
@@ -33,8 +57,8 @@ export interface GardenItem {
 	tended?: string;
 	/** Words in the file's body, after the front matter. */
 	words: number;
-	/** Shaping notes. Only the synthetic shaping sets these, for now. */
-	notes?: string[];
+	/** The idea has a shaping session. Its status is then the file's stage. */
+	shaping?: true;
 	error?: undefined;
 }
 
@@ -72,6 +96,8 @@ export interface UserTurn {
 	at: string;
 	/** Who it went to. Missing (story 1 sessions) means the Drafter. */
 	target?: Target;
+	/** Sent while shaping, to Clio and the Skeptic. Drafting ignores these lines. */
+	shaping?: true;
 }
 
 /** A line of turns.jsonl: an agent's reply, written when it ends. */
@@ -87,6 +113,10 @@ export interface AgentTurn {
 	version?: number;
 	/** Finished Drafter replies only: what changed from the previous version. */
 	summary?: string;
+	/** A shaping reply. Drafting ignores these lines. */
+	shaping?: true;
+	/** Finished shaping replies only: the agent's own fields from its `<proposal>` block. */
+	proposal?: Proposal;
 	/**
 	 * The SDK's `total_cost_usd` for the query. A resumed session reports the
 	 * running total of that agent's session, so one turn's cost is the
@@ -116,11 +146,22 @@ export interface SessionFile {
 	/** The pinned version, also written to current.md. */
 	pinned?: number;
 	handoff?: Handoff;
+	/** Shaping, then drafting. Missing (story 1 and 2 sessions) means drafting. */
+	phase?: "shaping" | "drafting";
+	/** The last shaping write: turns before index `through` are in the garden file. */
+	shaped?: { through: number; at: string };
 }
 
 export interface SessionView {
 	session: SessionFile;
 	turns: TurnLine[];
+}
+
+/** What a shaping write answers: the session, the idea as /garden lists it, and the file as written. */
+export interface ShapeResult {
+	view: SessionView;
+	item: GardenEntry;
+	text: string;
 }
 
 /** The `reply` server-sent event: one agent's reply ended and was saved. */
@@ -130,6 +171,8 @@ export interface ReplyEvent {
 	error?: string;
 	version?: number;
 	summary?: string;
+	/** Finished shaping replies only. */
+	proposal?: Proposal;
 }
 
 /** How a turn ended: the last server-sent event of a turn. */

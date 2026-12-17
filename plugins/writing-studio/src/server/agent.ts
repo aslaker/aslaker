@@ -7,7 +7,7 @@ import path from "node:path";
 
 import type { CanUseTool, Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import type { AgentId } from "./types.ts";
+import { FIELDS, type AgentId, type ShaperId, type ShapingFields } from "./types.ts";
 
 /** The SDK's query(), or a stub with the same shape. */
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -69,6 +69,36 @@ ${VOICE}
 
 ${COMMENTER}`,
 	},
+};
+
+const SHAPING = `Before anything is drafted, you and the other shaper shape an idea from Adam's digital garden (digital-garden/; its README says how an idea grows) into one that's ready to draft: Clio gives it a working title; the Skeptic gives it a point (the main claim, in one sentence) and an audience (who it's for, in a phrase). Adam sees your proposal on a card he can edit, and he writes the card to the garden file himself.
+
+Ask at most three questions, one line each, then propose. Stay within 150 words, not counting the proposal block. Don't draft the post.`;
+
+const proposalRule = (fields: string) => `End every reply with exactly one block like this, with nothing after it:
+
+<proposal>${fields}</proposal>
+
+The block is JSON. Put your best current proposal in it every time, even when it hasn't changed since your last reply.
+
+You can read files in this repo but not change them.`;
+
+/** Role prompts for shaping, which replace the panel roles of Clio and the Skeptic while an idea is shaped. */
+export const SHAPING_ROLES: Record<ShaperId, string> = {
+	clio: `You are Clio, shaping an idea with the Skeptic in Adam's Writing Studio. Your field is the working title.
+
+${VOICE}
+
+${SHAPING}
+
+${proposalRule('{"title": "…"}')}`,
+	skeptic: `You are the Skeptic, shaping an idea with Clio in Adam's Writing Studio. Your fields are the point (the main claim, in one sentence) and the audience (who it's for, in a phrase). Push until the point is a claim someone could disagree with and the audience is one kind of reader.
+
+${VOICE}
+
+${SHAPING}
+
+${proposalRule('{"point": "…", "audience": "…"}')}`,
 };
 
 const deny = (message: string): PermissionResult => ({ behavior: "deny", message });
@@ -164,19 +194,25 @@ export const emdashGate = async (toolName: string, input: Record<string, unknown
 
 /**
  * Query options for one panel agent's turn. Locked down: Read, Glob and
- * Skill, secrets unreadable, no MCP, no connectors, no hooks.
+ * Skill, secrets unreadable, no MCP, no connectors, no hooks. A shaping
+ * turn (Clio or the Skeptic only) swaps in the shaping role and keeps the
+ * rest.
  */
 export function agentOptions({
 	agentId,
 	root,
 	resume,
 	abortController,
+	shaping = false,
 }: {
 	agentId: AgentId;
 	root: string;
 	resume?: string;
 	abortController: AbortController;
+	shaping?: boolean;
 }): Options {
+	const role = shaping ? (SHAPING_ROLES as Partial<Record<AgentId, string>>)[agentId] : AGENTS[agentId].role;
+	if (role === undefined) throw new Error(`${AGENTS[agentId].name} doesn't shape ideas`);
 	return {
 		cwd: root,
 		settingSources: ["project"],
@@ -191,7 +227,7 @@ export function agentOptions({
 		disallowedTools: [...READ_DENY_RULES],
 		canUseTool: readGate(root),
 		includePartialMessages: true,
-		systemPrompt: { type: "preset", preset: "claude_code", append: AGENTS[agentId].role },
+		systemPrompt: { type: "preset", preset: "claude_code", append: role },
 		abortController,
 		...(resume ? { resume } : {}),
 	};
@@ -264,6 +300,36 @@ export function agentPrompt({
 		parts.push("There's no draft yet. Comment on the idea.");
 	}
 	parts.push(`${target === "all" ? "Adam's message to the panel:" : "Adam's message to you:"}\n\n${message}`);
+	return parts.join("\n\n");
+}
+
+/**
+ * The prompt for one shaper's turn. A first turn (not resuming) carries the
+ * whole garden file; every turn carries the card as it stands, with Adam's
+ * edits, then his message to both shapers or to this one.
+ */
+export function shapingPrompt({
+	agentId,
+	gardenText,
+	message,
+	resuming,
+	target,
+	card,
+}: {
+	agentId: ShaperId;
+	gardenText: string;
+	message: string;
+	resuming: boolean;
+	target: "all" | ShaperId;
+	card: ShapingFields;
+}): string {
+	const parts: string[] = [];
+	if (!resuming) parts.push(`This is the idea to shape, from Adam's digital garden:\n\n${gardenBlock(gardenText)}`);
+	const lines = FIELDS.map((f) => `${f}: ${card[f].trim() || "(empty)"}`);
+	parts.push(`The card as it stands now, with any edits Adam made:\n\n<card>\n${lines.join("\n")}\n</card>`);
+	const to =
+		target === "all" ? `Adam's message to you and ${agentId === "clio" ? "the Skeptic" : "Clio"}:` : "Adam's message to you:";
+	parts.push(`${to}\n\n${message}`);
 	return parts.join("\n\n");
 }
 
