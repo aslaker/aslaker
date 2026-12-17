@@ -3,7 +3,7 @@ title: 'Adam drafts with the full panel and hands the pinned draft to EmDash'
 type: feature
 ticket: '2'
 created: '2026-12-16'
-status: blocked
+status: done
 baseline_revision: '02e50938488272389222c552df77561aee5c078a'
 route: full
 route_source: auto
@@ -33,8 +33,6 @@ operator_actions:
   - "Check under Settings > API tokens in the EmDash admin that the token saved in .dev.vars as EMDASH_TOKEN has only the scopes content:read, content:write and schema:read."
   - "Decide whether to keep the Drafter on Opus and Clio, the Editor and the Skeptic on Sonnet: one live send-to-all round cost about $0.41 (Drafter $0.18, each commenter about $0.08). Put the figure in the PR."
   - "Delete or keep the post, blog-drafts file and garden post field that your verification run creates; this repo is public."
-blocked_at: "2026-12-16"
-blocked_reason: "awaiting operator: Run npm run dev, open /_emdash/api/setup/dev-bypass?redirect=/_emdash/admin, then the Writing Studio page; run two panel rounds on a ready idea (start drafting, then send one message to Clio only), pin v2 and press Create EmDash draft.; Press Open in editor and check by eye that the new post's body renders correctly in the EmDash editor and that the post is still a draft (REQ-28).; Check under Settings > API tokens in the EmDash admin that the token saved in .dev.vars as EMDASH_TOKEN has only the scopes content:read, content:write and schema:read.; Decide whether to keep the Drafter on Opus and Clio, the Editor and the Skeptic on Sonnet: one live send-to-all round cost about $0.41 (Drafter $0.18, each commenter about $0.08). Put the figure in the PR.; Delete or keep the post, blog-drafts file and garden post field that your verification run creates; this repo is public."
 ---
 
 <intent-contract>
@@ -302,3 +300,15 @@ garden: teaching-an-agent-my-voice
   - A very long post's `content_create` result is untested (deferred).
   - `CLAUDE.md` still calls the studio a prototype (DW-1, deferred by story 1).
 - Operator actions owed: see `operator_actions` in the frontmatter.
+
+## Operator Confirmation
+
+Confirmed 2026-12-16: the external actions this story owed were carried out.
+
+- Run npm run dev, open /_emdash/api/setup/dev-bypass?redirect=/_emdash/admin, then the Writing Studio page; run two panel rounds on a ready idea (start drafting, then send one message to Clio only), pin v2 and press Create EmDash draft.
+- Press Open in editor and check by eye that the new post's body renders correctly in the EmDash editor and that the post is still a draft (REQ-28).
+- Check under Settings > API tokens in the EmDash admin that the token saved in .dev.vars as EMDASH_TOKEN has only the scopes content:read, content:write and schema:read.
+- Decide whether to keep the Drafter on Opus and Clio, the Editor and the Skeptic on Sonnet: one live send-to-all round cost about $0.41 (Drafter $0.18, each commenter about $0.08). Put the figure in the PR.
+- Delete or keep the post, blog-drafts file and garden post field that your verification run creates; this repo is public.
+
+_Appended by the bmad-loop orchestrator (`bmad-loop confirm`, #335): a human confirmed these external actions out of band, and the story was advanced from `awaiting-operator` to `done`._
