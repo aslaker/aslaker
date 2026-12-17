@@ -1,0 +1,182 @@
+// Wire types shared by the dev middleware (Node) and the studio page
+// (browser). Types and plain constants only, so the browser bundle never
+// pulls in server code.
+
+/** The panel. The Drafter writes the post; the others comment on it. */
+export type AgentId = "drafter" | "clio" | "editor" | "skeptic";
+
+/** Every panel agent, in the order the studio shows them. */
+export const AGENT_IDS: readonly AgentId[] = ["drafter", "clio", "editor", "skeptic"];
+
+/** Who a message goes to: the whole panel or one agent. */
+export type Target = "all" | AgentId;
+
+/** The agents who shape an idea before drafting: Clio and the Skeptic. */
+export type ShaperId = Extract<AgentId, "clio" | "skeptic">;
+
+/** The shapers, in the order the studio shows them. */
+export const SHAPER_IDS: readonly ShaperId[] = ["clio", "skeptic"];
+
+/** A garden file field that shaping fills in. */
+export type Field = "title" | "point" | "audience";
+
+/** The three fields shaping fills in, in the order the card shows them. */
+export const FIELDS: readonly Field[] = ["title", "point", "audience"];
+
+/** The card: a value for each field, "" when empty. */
+export type ShapingFields = Record<Field, string>;
+
+/** The fields one shaper proposed in a reply. */
+export type Proposal = Partial<ShapingFields>;
+
+/** Which fields each shaper proposes: Clio the title, the Skeptic the point and audience. */
+export const SHAPER_FIELDS: Readonly<Record<ShaperId, readonly Field[]>> = {
+	clio: ["title"],
+	skeptic: ["point", "audience"],
+};
+
+/** The stages a garden file stores in its front matter. */
+export type Stage = "seed" | "growing" | "ready" | "published";
+
+/**
+ * What the studio shows for an idea. "drafting" (a session exists) and
+ * "in EmDash" (handed off) come from the studio, not the garden file.
+ */
+export type Status = Stage | "drafting" | "in EmDash";
+
+/** One idea in digital-garden/. */
+export interface GardenItem {
+	slug: string;
+	stage: Stage;
+	status: Status;
+	title?: string;
+	/** The text of the file's `## Seed` section. */
+	seed: string;
+	point?: string;
+	audience?: string;
+	tended?: string;
+	/** Words in the file's body, after the front matter. */
+	words: number;
+	/** The idea has a shaping session. Its status is then the file's stage. */
+	shaping?: true;
+	error?: undefined;
+}
+
+/** A garden file the studio couldn't read, listed so the problem shows. */
+export interface GardenFileError {
+	slug: string;
+	error: string;
+}
+
+export type GardenEntry = GardenItem | GardenFileError;
+
+/** A first draft in blog-drafts/. */
+export interface DraftFile {
+	slug: string;
+	title: string;
+	created?: string;
+	words: number;
+}
+
+/** A row in the Drafts tab: a blog-drafts/ file or an EmDash draft. */
+export interface DraftItem {
+	key: string;
+	title: string;
+	where: "blog-drafts" | "emdash";
+	date?: string;
+	words?: number;
+	/** The EmDash editor, for EmDash drafts. */
+	href?: string;
+}
+
+/** A line of turns.jsonl: Adam's message, written when it arrives. */
+export interface UserTurn {
+	role: "user";
+	text: string;
+	at: string;
+	/** Who it went to. Missing (story 1 sessions) means the Drafter. */
+	target?: Target;
+	/** Sent while shaping, to Clio and the Skeptic. Drafting ignores these lines. */
+	shaping?: true;
+}
+
+/** A line of turns.jsonl: an agent's reply, written when it ends. */
+export interface AgentTurn {
+	role: "agent";
+	agentId: AgentId;
+	/** The reply. For a Drafter version, the post without its change note. */
+	text: string;
+	at: string;
+	stopped?: true;
+	error?: string;
+	/** Finished Drafter replies only: the version number this reply is. */
+	version?: number;
+	/** Finished Drafter replies only: what changed from the previous version. */
+	summary?: string;
+	/** A shaping reply. Drafting ignores these lines. */
+	shaping?: true;
+	/** Finished shaping replies only: the agent's own fields from its `<proposal>` block. */
+	proposal?: Proposal;
+	/**
+	 * The SDK's `total_cost_usd` for the query. A resumed session reports the
+	 * running total of that agent's session, so one turn's cost is the
+	 * difference from the agent's previous line.
+	 */
+	costUsd?: number;
+}
+
+export type TurnLine = UserTurn | AgentTurn;
+
+/** The EmDash draft a session was handed off to. Its presence locks the session. */
+export interface Handoff {
+	postId: string;
+	slug: string;
+	status?: string;
+	at: string;
+	/** Whether the hand-off wrote blog-drafts/<slug>.md or found it there and kept it. */
+	firstDraft: "written" | "kept";
+}
+
+/** .studio/sessions/<slug>/session.json */
+export interface SessionFile {
+	slug: string;
+	source: { garden: string };
+	agents: Partial<Record<AgentId, { sdkSessionId?: string }>>;
+	createdAt: string;
+	/** The pinned version, also written to current.md. */
+	pinned?: number;
+	handoff?: Handoff;
+	/** Shaping, then drafting. Missing (story 1 and 2 sessions) means drafting. */
+	phase?: "shaping" | "drafting";
+	/** The last shaping write: turns before index `through` are in the garden file. */
+	shaped?: { through: number; at: string };
+}
+
+export interface SessionView {
+	session: SessionFile;
+	turns: TurnLine[];
+}
+
+/** What a shaping write answers: the session, the idea as /garden lists it, and the file as written. */
+export interface ShapeResult {
+	view: SessionView;
+	item: GardenEntry;
+	text: string;
+}
+
+/** The `reply` server-sent event: one agent's reply ended and was saved. */
+export interface ReplyEvent {
+	agent: AgentId;
+	outcome: "done" | "stopped" | "error";
+	error?: string;
+	version?: number;
+	summary?: string;
+	/** Finished shaping replies only. */
+	proposal?: Proposal;
+}
+
+/** How a turn ended: the last server-sent event of a turn. */
+export type TurnEnd =
+	| { type: "done" }
+	| { type: "stopped" }
+	| { type: "error"; message: string };

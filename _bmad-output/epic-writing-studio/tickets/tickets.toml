@@ -1,0 +1,46 @@
+# Writing Studio stories. Table order is build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Adam drafts a garden idea with the Drafter, streamed and saved"
+description = "The dev-only studio lists real garden ideas and drafts, and Adam runs a single-agent Drafter session that streams, stops and survives a reload. Proves the Node middleware, Agent SDK streaming and session files end to end."
+verify = "Under npm run dev, Adam opens a ready idea, sends a message, watches the Drafter stream, presses Stop mid-reply, reloads and sees the session restored; npm run build has no studio code."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-09", "REQ-10", "REQ-11", "REQ-32"]
+invariants = ["INV-1", "INV-4", "INV-5", "INV-6", "INV-7", "INV-8", "INV-9"]
+context = ["docs/plans/2026-12-15-writing-studio.md", "plugins/writing-studio/src/admin/StudioPage.tsx", "plugins/writing-studio/src/admin/mock.ts", "plugins/writing-studio/src/admin/synthetic.ts", "plugins/writing-studio/src/index.mjs", "astro.config.mjs", ".claude/skills/creating-plugins/references/admin-ui.md", "digital-garden/README.md"]
+references = ["source — docs/plans/2026-12-15-writing-studio.md (Architecture, Spike results, Guardrails)", "design — plugins/writing-studio/src/admin/StudioPage.tsx"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Adam drafts with the full panel and hands the pinned draft to EmDash"
+description = "All four agents run in parallel or one at a time, the Drafter produces numbered versions, and Adam pins one and creates the EmDash draft plus the write-once first-draft file. A person creates the EmDash personal access token in .dev.vars."
+verify = "Adam runs two panel rounds, pins v2, creates the EmDash draft, opens it in the editor and checks the body by eye; blog-drafts/<slug>.md has the right front matter and a retry leaves it unchanged; a test shows content_publish is denied."
+covers = ["REQ-20", "REQ-21", "REQ-22", "REQ-23", "REQ-24", "REQ-25", "REQ-26", "REQ-27", "REQ-28", "REQ-29", "REQ-30", "REQ-31"]
+invariants = ["INV-2", "INV-3", "INV-4", "INV-7", "INV-8"]
+context = ["docs/plans/2026-12-15-writing-studio.md", "plugins/writing-studio/src/admin/StudioPage.tsx", "blog-drafts/README.md", "digital-garden/README.md"]
+references = ["source — docs/plans/2026-12-15-writing-studio.md (Flows 3-6, Spike results)", "design — plugins/writing-studio/src/admin/StudioPage.tsx"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Adam shapes a seed into a ready idea with Clio and the Skeptic"
+description = "An idea missing a title, point or audience opens in the Shape step, the two agents return structured proposals, and Adam writes the card to the garden file as ready or saves progress."
+verify = "Adam shapes a seed over two rounds, edits one field by hand, previews, writes with shaping notes on, and the garden file's diff matches the preview with stage: ready."
+covers = ["REQ-12", "REQ-13", "REQ-14", "REQ-15", "REQ-16", "REQ-17", "REQ-18", "REQ-19"]
+invariants = ["INV-6", "INV-7", "INV-8"]
+context = ["docs/plans/2026-12-15-writing-studio.md", "plugins/writing-studio/src/admin/StudioPage.tsx", "digital-garden/README.md", "digital-garden/_template.md"]
+references = ["source — docs/plans/2026-12-15-writing-studio.md (Flows 2)", "design — plugins/writing-studio/src/admin/StudioPage.tsx (ProposalCard)"]
+after = [1, 2] # shares StudioPage.tsx and the garden-file writer with story 2
+hitl = false
+risk = "medium"
+refine = true

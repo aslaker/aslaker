@@ -37,3 +37,10 @@ data.db-*
 
 # Summary the learning skills write for their PR body
 .learn-summary.md
+.bmad-loop/runs/
+.bmad-loop/cache/
+.bmad-loop/policy.toml
+_bmad/render/
+
+# Writing Studio sessions (dev only)
+.studio/
