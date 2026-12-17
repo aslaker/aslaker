@@ -11,6 +11,7 @@ companions:
 after: []
 refined: true
 risk: medium
+status: done
 ---
 
 # Writing Studio
@@ -143,3 +144,5 @@ Layout
 - Decision (2026-12-16): REQ-25's Opus/Sonnet split is the spike's starting guess; S2 confirms it against real session cost.
 - Decision (2026-12-16): Story 1 tries plugin registration from the integration's `command` first and falls back to the `process.argv` check; it settles whether EmDash accepts plugin registration from an integration's `astro:config:setup` (`command === 'dev'`) instead of `astro.config.mjs`'s `process.argv.includes('dev')` check. S1 settles it; INV-1's build test holds either way.
 - Code (2026-12-16): `@anthropic-ai/claude-agent-sdk` is not yet in `package.json`, and `.gitignore` does not yet list `.studio/`; S1 adds both.
+- Decision (2026-12-17): Adam closed the epic as done. Closure check: every `Done when` item, REQ-01 to REQ-32 and INV-1 to INV-9 were met on implementation evidence: tests, review and a live end-to-end run (see the retrospective, verdict accepted-with-open-items). Open items stay in its Action items.
+- Decision (2026-12-17): Model per agent follows Adam's rule: each agent runs on the model best suited to its job, weighted accuracy first, then quality, then cost. REQ-25's Opus/Sonnet split stays as built and accepted here. A follow-up ticket chooses each role's model from a measured comparison (retrospective action item 14).
