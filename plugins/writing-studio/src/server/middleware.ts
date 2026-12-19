@@ -33,7 +33,18 @@ import {
 	writeFirstDraft,
 	writeGardenFile,
 } from "./files.ts";
-import { emdashBody, handoffOptions, handoffPrompt, runHandOff, type Expected } from "./handoff.ts";
+import {
+	emdashBase,
+	emdashBody,
+	handoffOptions,
+	handoffPrompt,
+	isHandOffDraft,
+	lookupPost,
+	mcpUrlOf,
+	runHandOff,
+	type Expected,
+	type Lookup,
+} from "./handoff.ts";
 import {
 	AGENT_IDS,
 	FIELDS,
@@ -53,6 +64,8 @@ export const PREFIX = "/__studio";
 const MAX_BODY = 1024 * 1024;
 const LOCKED = "This idea is in EmDash. The session is a read-only record.";
 const NO_TOKEN = "Add EMDASH_TOKEN to .dev.vars (see .dev.vars.example)";
+const BAD_URL =
+	"EMDASH_URL in .dev.vars has to be an http(s) origin with no path, like https://adamslaker.dev. Fix it, or remove it to use this dev server's EmDash.";
 
 export type Next = (err?: unknown) => void;
 export type StudioHandler = (req: IncomingMessage, res: ServerResponse, next: Next) => void;
@@ -203,7 +216,16 @@ interface Slot {
  *   POST /sessions/:slug/shape       {title, point, audience, notes, preview} → ShapeResult (409 not shaping, busy or stale)
  *   POST /sessions/:slug/draft       shaping → drafting → { session, turns } (409 drafting already or busy)
  */
-export function createStudioMiddleware({ root, query }: { root: string; query: QueryFn }): StudioHandler {
+export function createStudioMiddleware({
+	root,
+	query,
+	fetch: fetchFn = (input, init) => globalThis.fetch(input, init),
+}: {
+	root: string;
+	query: QueryFn;
+	/** For the hand-off's slug lookup; tests stub it. */
+	fetch?: typeof fetch;
+}): StudioHandler {
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
 
@@ -371,7 +393,15 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 	 * Hands the pinned version off: the hand-off agent creates the EmDash
 	 * draft, then the middleware writes blog-drafts/<slug>.md once, locks the
 	 * session and links the garden idea. Nothing is written when the agent
-	 * fails, so a re-pin and retry hands off (and saves) the new version.
+	 * fails and no matching post is found, so a re-pin and retry hands off
+	 * (and saves) the new version. When a matching post is already in EmDash,
+	 * a retry finishes from it, and the post keeps the body it was created with.
+	 *
+	 * EMDASH_URL in .dev.vars picks the EmDash (the dev server's own when
+	 * unset). Before the agent runs, and again when it fails, the middleware
+	 * looks the post's slug up itself with one read-only content_get: a post
+	 * that's this hand-off's draft (created by an earlier attempt that never
+	 * finished) is finished from, not created again.
 	 */
 	async function handOff(req: IncomingMessage, res: ServerResponse, slug: string) {
 		// The body carries nothing the hand-off needs.
@@ -395,8 +425,13 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 		if (!title) throw new StudioError(409, `digital-garden/${garden}.md has no title. Give the idea a title first.`);
 		const postSlug = firstDraftSlug(title);
 		if (!postSlug) throw new StudioError(409, `The title "${title}" has no letters or digits to make a slug from`);
+		// Both read fresh, and neither value goes into a log or an error.
 		const token = await readDevVar(root, "EMDASH_TOKEN");
 		if (!token) throw new StudioError(412, NO_TOKEN);
+		const emdashUrl = await readDevVar(root, "EMDASH_URL");
+		const base = emdashUrl === undefined ? undefined : emdashBase(emdashUrl);
+		if (base === null) throw new StudioError(412, BAD_URL);
+		const mcpUrl = mcpUrlOf(base ?? `http://${req.headers.host}`);
 		// Checked again: the awaits above leave room for a turn to start.
 		if (running.has(slug)) throw new StudioError(409, "Wait for the panel to finish before creating the EmDash draft");
 
@@ -407,36 +442,60 @@ export function createStudioMiddleware({ root, query }: { root: string; query: Q
 		res.on("close", () => {
 			if (!finished) controller.abort();
 		});
-		try {
-			const expected: Expected = { title, slug: postSlug, body: emdashBody(pinned.text) };
-			const result = await runHandOff({
-				prompt: handoffPrompt(expected),
-				options: handoffOptions({
-					root,
-					mcpUrl: `http://${req.headers.host}/_emdash/api/mcp`,
-					token,
-					expected,
-					abortController: controller,
-				}),
-				query,
-			});
-			if (!result.ok) throw new StudioError(502, `EmDash didn't create the draft: ${result.error}`);
-			// Only now that EmDash has this version, so the file always matches the post.
-			const firstDraft = await writeFirstDraft(root, { slug: postSlug, title, garden, text: pinned.text });
+		const expected: Expected = { title, slug: postSlug, body: emdashBody(pinned.text) };
+
+		/** Writes the first draft, the lock and the garden link for the post EmDash has. */
+		async function finish(post: { postId: string; slug: string; status?: string }, recovered: boolean) {
+			// Only once EmDash has the post. A recovered post keeps the body it was
+			// created with, which can differ from the pinned version after a re-pin.
+			const firstDraft = await writeFirstDraft(root, { slug: postSlug, title: expected.title, garden, text: pinned!.text });
 			// The lock, written before the garden file, so a failed garden write
 			// can never lead to a second post.
 			const session = await updateSession(root, slug, (s) => ({
 				...s,
 				handoff: {
-					postId: result.postId,
-					slug: result.slug,
-					...(result.status ? { status: result.status } : {}),
+					postId: post.postId,
+					slug: post.slug,
+					...(post.status ? { status: post.status } : {}),
 					at: new Date().toISOString(),
 					firstDraft,
+					...(base ? { emdashUrl: base } : {}),
+					...(recovered ? { recovered: true as const } : {}),
 				},
 			}));
-			await linkGardenPost(root, garden, result.slug);
-			sendJson(res, 200, { session, turns: view.turns });
+			await linkGardenPost(root, garden, post.slug);
+			sendJson(res, 200, { session, turns: view!.turns });
+		}
+
+		try {
+			let before: Lookup;
+			try {
+				before = await lookupPost({ mcpUrl, token, slug: postSlug, fetch: fetchFn, signal: controller.signal });
+			} catch (err) {
+				throw new StudioError(502, `Couldn't check EmDash for ${postSlug}: ${errorText(err)}`);
+			}
+			if (before.found) {
+				if (!isHandOffDraft(before.post, expected)) {
+					throw new StudioError(
+						409,
+						`EmDash already has a post with the slug ${postSlug}, and it isn't this idea's draft (a different title, or not a draft). Rename or remove that post, or retitle the idea.`,
+					);
+				}
+				return await finish(before.post, true);
+			}
+
+			const result = await runHandOff({
+				prompt: handoffPrompt(expected),
+				options: handoffOptions({ root, mcpUrl, token, expected, abortController: controller }),
+				query,
+			});
+			if (result.ok) return await finish(result, false);
+
+			// The agent failed, but EmDash may have created the post before it did.
+			// Not tied to the request: a client that went away still gets the post recorded.
+			const after = await lookupPost({ mcpUrl, token, slug: postSlug, fetch: fetchFn }).catch(() => null);
+			if (after?.found && isHandOffDraft(after.post, expected)) return await finish(after.post, true);
+			throw new StudioError(502, `EmDash didn't create the draft: ${result.error}`);
 		} finally {
 			finished = true;
 			running.delete(slug);

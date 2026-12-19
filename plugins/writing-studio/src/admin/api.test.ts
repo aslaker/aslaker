@@ -15,6 +15,7 @@ import type { QueryFn } from "../server/agent.ts";
 import { createStudioMiddleware } from "../server/middleware.ts";
 import {
   createdPost,
+  fakeEmdash,
   handOffReply,
   makeRepo,
   messageStart,
@@ -57,7 +58,8 @@ async function serve(
   phase?: "shaping" | "drafting",
 ) {
   const { root, cleanup } = await makeRepo();
-  const handle = createStudioMiddleware({ root, query });
+  // The hand-off's slug lookup goes to a fake EmDash, not the stubbed global fetch.
+  const handle = createStudioMiddleware({ root, query, fetch: fakeEmdash().fetch });
   const server: Server = createServer((req, res) =>
     handle(req, res, () => {
       res.statusCode = 404;

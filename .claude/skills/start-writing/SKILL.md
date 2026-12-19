@@ -17,7 +17,11 @@ The argument is a garden idea (a file name in `digital-garden/`, its title, or w
 
    The chosen file's name, without `.md`, is `<slug>`.
 
-2. **Find the secrets file.** The studio needs `.dev.vars` with `EMDASH_TOKEN`. Its one source is `~/.config/adamslaker.dev/dev.vars` (outside every checkout, never committed). If it's missing, or has no non-empty `EMDASH_TOKEN=` line, stop and tell Adam how to make it: copy a working `.dev.vars` there, or create the token as `.dev.vars.example` describes. Never print the file's contents or the token.
+2. **Find the secrets file.** The studio needs `.dev.vars` with `EMDASH_TOKEN`. Its one source is `~/.config/adamslaker.dev/dev.vars` (outside every checkout, never committed). If it's missing, or has no non-empty `EMDASH_TOKEN=` line, stop and tell Adam how to make it: copy a working `.dev.vars` there, or create the token as `.dev.vars.example` describes. Never print the file's contents or the token. If it sets `EMDASH_URL` (for example `https://adamslaker.dev`), "Create EmDash draft" creates the post in that EmDash, so `EMDASH_TOKEN` has to be a token from that site; without it, the draft goes to the worktree's local EmDash. Check whether it's set without printing it, by the same rule the studio's `readDevVar` uses (optional leading whitespace and `export`, the last matching line wins, and an empty value or bare quotes count as unset). This prints only `set` or `unset`:
+   ```bash
+   node -e 'let v;for(const r of require("fs").readFileSync(process.argv[1],"utf8").split(/\r?\n/)){const m=/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(r);if(!m||m[1]!=="EMDASH_URL")continue;const q=/^(["\x27])(.*?)\1(?:\s+#.*)?$/.exec(m[2]);v=(q?q[2]:m[2].replace(/\s+#.*$/,"")).trim()||undefined}console.log(v?"set":"unset")' ~/.config/adamslaker.dev/dev.vars
+   ```
+   Say which EmDash the hand-off will use in step 9.
 
 3. **Create the worktree.** Run the Orca CLI (`$ORCA_CLI_COMMAND`, else `orca`):
    ```bash
@@ -40,6 +44,7 @@ The argument is a garden idea (a file name in `digital-garden/`, its title, or w
    - the worktree and branch (`blog/<slug>`)
    - the studio link: `http://localhost:<port>/_emdash/admin/plugins/writing-studio/studio`, opened through the dev-bypass link above if the browser has no session yet
    - which garden idea it's for, and whether it needs shaping first (missing title, point or audience)
+   - where "Create EmDash draft" will put the post: production when the secrets file sets `EMDASH_URL`, otherwise the local EmDash only
    - to run `/finish-writing` in this worktree after "Create EmDash draft"
 
 ## Rules

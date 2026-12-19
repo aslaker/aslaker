@@ -5,8 +5,10 @@ that write in Adam's voice. It lists digital garden ideas and drafts, and
 lets Adam pick one and iterate on it with a panel of agents. It exists only
 when EmDash runs locally (`npm run dev`); nothing of it ships to production.
 
-Status: design, spike passed 2026-12-15 (results below), clickable prototype
-with mock data in `plugins/writing-studio/` (2026-12-16). Ready for story 1.
+Status: built (stories 1 to 3, closed 2026-12-17). Shaping, the panel and
+the hand-off run on real data and Agent SDK sessions in
+`plugins/writing-studio/`. The hand-off can target the production EmDash
+through `EMDASH_URL` in `.dev.vars`.
 
 ## Goals
 
@@ -244,9 +246,9 @@ What the spike changed in the design:
 3. Story 2: shaping, the full panel (parallel agents, send to one, pin)
    and the hand-off ("Create EmDash draft").
 
-The prototype in `plugins/writing-studio/` is mock-data UI only. Story 1
-can keep its layout and styles but should replace `mock.ts` with real
-data.
+The mock-data prototype was the UI baseline for story 1. Stories 1 to 3
+replaced `mock.ts` and `synthetic.ts` with real data, so nothing synthetic
+is left.
 
 ## Prototype status and open items
 

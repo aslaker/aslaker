@@ -136,3 +136,54 @@ export const untilAborted = (signal: AbortSignal | undefined) =>
 		if (signal?.aborted) fail();
 		else signal?.addEventListener("abort", fail, { once: true });
 	});
+
+/** A post the fake EmDash holds, by slug. */
+export interface FakePost {
+	id: string;
+	status?: string;
+	title?: string;
+}
+
+/**
+ * A stand-in for EmDash's MCP endpoint, as a fetch: content_get finds the
+ * posts in `posts` by slug and answers NOT_FOUND for the rest, in JSON or as
+ * server-sent events. `fail` makes the next calls fail instead: an HTTP
+ * status, or an error to throw (a network failure).
+ */
+export function fakeEmdash({ sse = false } = {}) {
+	const posts = new Map<string, FakePost>();
+	const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+	const state: { fail?: number | Error } = {};
+	const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const body = JSON.parse(String(init?.body)) as {
+			id: number;
+			params: { name: string; arguments: { collection: string; id: string } };
+		};
+		calls.push({
+			url: String(input),
+			headers: Object.fromEntries(new Headers(init?.headers).entries()),
+			body: body as unknown as Record<string, unknown>,
+		});
+		if (state.fail instanceof Error) throw state.fail;
+		if (typeof state.fail === "number") return new Response("Unauthorized", { status: state.fail });
+		const post = posts.get(body.params.arguments.id);
+		const toolResult = post
+			? {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify({
+								item: { id: post.id, slug: body.params.arguments.id, status: post.status ?? "draft", data: { title: post.title } },
+								_rev: "rev1",
+							}),
+						},
+					],
+				}
+			: { content: [{ type: "text", text: `[NOT_FOUND] Content item not found: ${body.params.arguments.id}` }], isError: true };
+		const message = JSON.stringify({ jsonrpc: "2.0", id: body.id, result: toolResult });
+		return sse
+			? new Response(`event: message\ndata: ${message}\n\n`, { headers: { "Content-Type": "text/event-stream" } })
+			: new Response(message, { headers: { "Content-Type": "application/json" } });
+	}) as typeof globalThis.fetch;
+	return { fetch, posts, calls, state };
+}

@@ -1416,7 +1416,7 @@ function HandedOffFooter({ handoff }: { handoff: Handoff }) {
           In EmDash as {handoff.slug}
         </strong>
         <a
-          href={`/_emdash/admin/content/posts/${encodeURIComponent(handoff.postId)}`}
+          href={`${handoff.emdashUrl ?? ""}/_emdash/admin/content/posts/${encodeURIComponent(handoff.postId)}`}
           style={{ ...css.link, marginLeft: "auto", fontSize: 13 }}
         >
           Open in editor <ArrowSquareOut size={12} />
@@ -1426,6 +1426,7 @@ function HandedOffFooter({ handoff }: { handoff: Handoff }) {
         {handoff.firstDraft === "written"
           ? `Saved to ${file}.`
           : `${file} already existed and was kept.`}{" "}
+        {handoff.recovered && "Recovered the existing EmDash draft. "}
         Finish and publish the post in the editor.
       </span>
     </footer>

@@ -339,6 +339,34 @@ describe("StudioPage hand-off", () => {
     );
   });
 
+  it("links to the EmDash the hand-off went to, and says when it recovered an existing draft", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(
+      view([...firstRound, ...secondRound], {
+        pinned: 2,
+        handoff: { ...handoff, emdashUrl: "https://adamslaker.dev", recovered: true },
+      }),
+    );
+
+    expect(screen.getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "https://adamslaker.dev/_emdash/admin/content/posts/01POSTID",
+    );
+    expect(screen.getByText(/Recovered the existing EmDash draft\./)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`Saved to blog-drafts/${SLUG}\\.md`))).toBeInTheDocument();
+  });
+
+  it("keeps a relative editor link and no recovery note for a hand-off without them", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(view([...firstRound, ...secondRound], { pinned: 2, handoff }));
+
+    expect(screen.getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "/_emdash/admin/content/posts/01POSTID",
+    );
+    expect(screen.queryByText(/Recovered the existing EmDash draft/)).not.toBeInTheDocument();
+  });
+
   it("shows the server's reason beside the button and keeps it enabled when the hand-off fails (REQ-31)", async () => {
     api.handOff.mockRejectedValue(new Error("EmDash didn't create the draft: [UNAUTHORIZED] Invalid token"));
     await open(view([...firstRound, ...secondRound], { pinned: 2 }));

@@ -135,6 +135,13 @@ export interface Handoff {
 	at: string;
 	/** Whether the hand-off wrote blog-drafts/<slug>.md or found it there and kept it. */
 	firstDraft: "written" | "kept";
+	/**
+	 * The origin of the EmDash the post is in, from EMDASH_URL. Missing means
+	 * the dev server's own EmDash, so the editor link stays relative.
+	 */
+	emdashUrl?: string;
+	/** Set when the post already existed and the hand-off was finished from it. */
+	recovered?: true;
 }
 
 /** .studio/sessions/<slug>/session.json */
