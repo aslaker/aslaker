@@ -55,6 +55,7 @@ import {
   getSession,
   handOff,
   pinVersion,
+  retryPr,
   sendTurn,
   startSession,
   stopTurn,
@@ -180,6 +181,10 @@ export function StudioPage() {
   const [edits, setEdits] = React.useState<
     Record<string, Partial<ShapingFields>>
   >({});
+  /** A first-draft PR retry running, or why the last one couldn't run, for each idea. */
+  const [prRetries, setPrRetries] = React.useState<
+    Record<string, HandoffState>
+  >({});
   const [shapeWrites, setShapeWrites] = React.useState<
     Record<string, HandoffState>
   >({});
@@ -207,6 +212,7 @@ export function StudioPage() {
   const problem = selected ? problems[selected.slug] : undefined;
   const handoffState = selected ? handoffs[selected.slug] : undefined;
   const writeState = selected ? shapeWrites[selected.slug] : undefined;
+  const prRetry = selected ? prRetries[selected.slug] : undefined;
   const fileText = selected ? files[selected.slug] : undefined;
   const edit: Partial<ShapingFields> = selected
     ? (edits[selected.slug] ?? {})
@@ -536,6 +542,24 @@ export function StudioPage() {
       // read-only.
       await loadSession(item);
       void loadGarden();
+    }
+  };
+
+  /** Runs the first-draft PR step again; the session's handoff records how it went. */
+  const retryDraftPr = async () => {
+    if (!selected || prRetries[selected.slug]?.busy) return;
+    const item = selected;
+    const slug = item.slug;
+    setPrRetries((r) => ({ ...r, [slug]: { busy: true } }));
+    try {
+      const view = await retryPr(slug);
+      setSessions((all) => ({ ...all, [slug]: draftingSession(item, view) }));
+      setPrRetries(({ [slug]: _, ...rest }) => rest);
+    } catch (err) {
+      setPrRetries((r) => ({
+        ...r,
+        [slug]: { busy: false, error: errorText(err) },
+      }));
     }
   };
 
@@ -871,6 +895,9 @@ export function StudioPage() {
                     createBlocked={createBlocked}
                     creating={handoffState?.busy ?? false}
                     createError={handoffState?.error}
+                    onRetryPr={() => void retryDraftPr()}
+                    retryingPr={prRetry?.busy ?? false}
+                    retryPrError={prRetry?.error}
                   />
                 )}
               </section>
@@ -1221,6 +1248,11 @@ function DraftPane(props: {
   creating?: boolean;
   /** The last hand-off's failure, from the server. */
   createError?: string;
+  /** Retries the first-draft PR after it failed to open. */
+  onRetryPr?: () => void;
+  retryingPr?: boolean;
+  /** Why the last Retry couldn't run, from the server. */
+  retryPrError?: string;
 }) {
   const { session, viewVersion, onPin, onCreate } = props;
   const [showChanges, setShowChanges] = React.useState(true);
@@ -1374,7 +1406,12 @@ function DraftPane(props: {
         {streamingThis && props.writing && <span style={css.caret}>▍</span>}
       </article>
       {session.handoff ? (
-        <HandedOffFooter handoff={session.handoff} />
+        <HandedOffFooter
+          handoff={session.handoff}
+          onRetryPr={props.onRetryPr}
+          retryingPr={props.retryingPr ?? false}
+          retryPrError={props.retryPrError}
+        />
       ) : (
         onCreate && (
           <footer style={{ ...css.paneFoot, display: "grid", gap: 6 }}>
@@ -1405,9 +1442,23 @@ function DraftPane(props: {
   );
 }
 
-/** What the hand-off did, and the way to the post. The session is read-only now. */
-function HandedOffFooter({ handoff }: { handoff: Handoff }) {
+/**
+ * What the hand-off did, the way to the post, and the first-draft PR (or why
+ * it didn't open, with Retry). The session is read-only now.
+ */
+function HandedOffFooter({
+  handoff,
+  onRetryPr,
+  retryingPr,
+  retryPrError,
+}: {
+  handoff: Handoff;
+  onRetryPr?: () => void;
+  retryingPr: boolean;
+  retryPrError?: string;
+}) {
   const file = `blog-drafts/${handoff.slug}.md`;
+  const pr = handoff.pr;
   return (
     <footer style={{ ...css.paneFoot, display: "grid", gap: 6 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -1429,6 +1480,38 @@ function HandedOffFooter({ handoff }: { handoff: Handoff }) {
         {handoff.recovered && "Recovered the existing EmDash draft. "}
         Finish and publish the post in the editor.
       </span>
+      {pr && "url" in pr && (
+        <span style={css.muted}>
+          <a href={pr.url} style={{ ...css.link, fontSize: 13 }}>
+            Opened PR <ArrowSquareOut size={12} />
+          </a>{" "}
+          {pr.existing
+            ? "It was already open for this branch."
+            : "Merging it puts the first draft on main."}
+        </span>
+      )}
+      {pr && "error" in pr && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <span style={{ ...css.problem, flex: 1 }}>
+            PR not opened: {pr.error}
+          </span>
+          {onRetryPr && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={retryingPr}
+              onClick={onRetryPr}
+            >
+              {retryingPr ? "Retrying…" : "Retry"}
+            </Button>
+          )}
+        </div>
+      )}
+      {retryPrError && (
+        <div role="alert" style={css.problem}>
+          Couldn't retry the PR: {retryPrError}
+        </div>
+      )}
     </footer>
   );
 }

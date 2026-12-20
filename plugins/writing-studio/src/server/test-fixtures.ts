@@ -5,6 +5,8 @@ import path from "node:path";
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
+import type { RunResult, Runner } from "./pr.ts";
+
 const idea = (front: string, seed: string, notes = "") =>
 	`---\n${front}\n---\n\n## Seed\n\n${seed}\n\n## Notes\n\n${notes}\n`;
 
@@ -187,3 +189,48 @@ export function fakeEmdash({ sse = false } = {}) {
 	}) as typeof globalThis.fetch;
 	return { fetch, posts, calls, state };
 }
+
+/** What a fakeGit command answers: a result (missing fields default to success), or an error to reject with. */
+export type FakeReply = Partial<RunResult> | Error;
+
+/** The key a fakeGit script uses: "git push", "gh auth status", "gh pr create". */
+export const commandKey = (file: string, args: readonly string[]) =>
+	[file, ...args.slice(0, file === "gh" ? 2 : 1)].join(" ");
+
+export const PR_URL = "https://github.com/aslaker/adamslaker.dev/pull/99";
+
+/**
+ * A stand-in Runner for git and gh that records every call. By default it's
+ * on `branch`, logged in, both paths changed, no PR open, and `gh pr create`
+ * prints PR_URL. `on(key, reply)` overrides one command; a function reply
+ * sees the args and may return a promise, to hold the command open.
+ */
+export function fakeGit({ branch = "blog/teaching-an-agent-my-voice" } = {}) {
+	const calls: { file: string; args: string[]; cwd: string }[] = [];
+	type Entry = FakeReply | ((args: readonly string[]) => FakeReply | Promise<FakeReply>);
+	const script = new Map<string, Entry>([
+		["git rev-parse", { stdout: `${branch}\n` }],
+		["git status", { stdout: " M digital-garden/x.md\n?? blog-drafts/x.md\n" }],
+		["git rev-list", { stdout: "0\n" }],
+		["gh pr list", { stdout: "\n" }],
+		["gh pr create", { stdout: `Creating pull request for ${branch} into main\n\n${PR_URL}\n` }],
+	]);
+	const run: Runner = async (file, args, { cwd }) => {
+		calls.push({ file, args: [...args], cwd });
+		const entry = script.get(commandKey(file, args));
+		const reply = await (typeof entry === "function" ? entry(args) : entry);
+		if (reply instanceof Error) throw reply;
+		return { code: 0, stdout: "", stderr: "", ...reply };
+	};
+	return {
+		run,
+		calls,
+		/** The calls as "file arg arg …" keys, in order. */
+		keys: () => calls.map((c) => commandKey(c.file, c.args)),
+		of: (key: string) => calls.filter((c) => commandKey(c.file, c.args) === key),
+		on: (key: string, reply: Entry) => void script.set(key, reply),
+	};
+}
+
+/** An error like execFile's when the program isn't installed. */
+export const notInstalled = (file: string) => Object.assign(new Error(`spawn ${file} ENOENT`), { code: "ENOENT" });

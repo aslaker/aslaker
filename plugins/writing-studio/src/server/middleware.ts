@@ -45,12 +45,15 @@ import {
 	type Expected,
 	type Lookup,
 } from "./handoff.ts";
+import { defaultRun, openDraftPr, type Runner } from "./pr.ts";
 import {
 	AGENT_IDS,
 	FIELDS,
 	SHAPER_IDS,
 	type AgentId,
 	type AgentTurn,
+	type Handoff,
+	type HandoffPr,
 	type ReplyEvent,
 	type ShapeResult,
 	type ShaperId,
@@ -196,10 +199,10 @@ function unseenComments(turns: readonly TurnLine[]) {
 	);
 }
 
-/** Who holds a session: a turn (Stop aborts it), a hand-off or a shaping write. */
+/** Who holds a session: a turn (Stop aborts it), a hand-off, a shaping write or a PR retry. */
 interface Slot {
 	controller: AbortController;
-	kind: "turn" | "handoff" | "shape";
+	kind: "turn" | "handoff" | "shape" | "pr";
 }
 
 /**
@@ -212,7 +215,8 @@ interface Slot {
  *   POST /sessions/:slug/turn        {text, target?, card?} → server-sent events (409 while busy or handed off)
  *   POST /sessions/:slug/stop        stop the running turn (200 either way)
  *   POST /sessions/:slug/pin         {version} → { session, turns } (404 unknown version; 409 handed off)
- *   POST /sessions/:slug/hand-off    create the EmDash draft → { session, turns } (409, 412, 502)
+ *   POST /sessions/:slug/hand-off    create the EmDash draft and open the first-draft PR → { session, turns } (409, 412, 502)
+ *   POST /sessions/:slug/pr          open the first-draft PR again → { session, turns } (409 not handed off or busy)
  *   POST /sessions/:slug/shape       {title, point, audience, notes, preview} → ShapeResult (409 not shaping, busy or stale)
  *   POST /sessions/:slug/draft       shaping → drafting → { session, turns } (409 drafting already or busy)
  */
@@ -220,14 +224,42 @@ export function createStudioMiddleware({
 	root,
 	query,
 	fetch: fetchFn = (input, init) => globalThis.fetch(input, init),
+	run = defaultRun,
 }: {
 	root: string;
 	query: QueryFn;
 	/** For the hand-off's slug lookup; tests stub it. */
 	fetch?: typeof fetch;
+	/** Runs git and gh for the first-draft PR; tests stub it. */
+	run?: Runner;
 }): StudioHandler {
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
+
+	/**
+	 * Commits the first draft and garden link, pushes and opens the PR, then
+	 * records the result on the session's handoff. A failure is recorded, never
+	 * thrown, and leaves the hand-off as it was. Not tied to any request's
+	 * abort: once started it runs to the end.
+	 */
+	async function recordDraftPr(slug: string, handoff: Handoff, title: string, garden: string) {
+		const result = await openDraftPr({
+			root,
+			run,
+			title,
+			firstDraft: `blog-drafts/${handoff.slug}.md`,
+			garden: `digital-garden/${garden}.md`,
+			emdashUrl: handoff.emdashUrl,
+			postId: handoff.postId,
+		});
+		const at = new Date().toISOString();
+		const pr: HandoffPr =
+			"url" in result
+				? { url: result.url, ...(result.existing ? { existing: true as const } : {}), at }
+				: { error: result.error, at };
+		if ("error" in pr) console.warn(`[writing-studio] PR not opened for ${slug}: ${pr.error}`);
+		return updateSession(root, slug, (s) => (s.handoff ? { ...s, handoff: { ...s.handoff, pr } } : s));
+	}
 
 	async function turn(req: IncomingMessage, res: ServerResponse, slug: string) {
 		const body = await readJson(req);
@@ -402,6 +434,11 @@ export function createStudioMiddleware({
 	 * looks the post's slug up itself with one read-only content_get: a post
 	 * that's this hand-off's draft (created by an earlier attempt that never
 	 * finished) is finished from, not created again.
+	 *
+	 * Once the hand-off is written, still inside this request, the middleware
+	 * commits the first draft and the garden link on the blog/<slug> branch,
+	 * pushes and opens the first-draft PR (see pr.ts). That step's failure is
+	 * recorded on the handoff as `pr.error`; the hand-off still answers 200.
 	 */
 	async function handOff(req: IncomingMessage, res: ServerResponse, slug: string) {
 		// The body carries nothing the hand-off needs.
@@ -464,7 +501,14 @@ export function createStudioMiddleware({
 				},
 			}));
 			await linkGardenPost(root, garden, post.slug);
-			sendJson(res, 200, { session, turns: view!.turns });
+			let withPr = session;
+			try {
+				withPr = await recordDraftPr(slug, session.handoff!, expected.title, garden);
+			} catch (err) {
+				// The hand-off is done either way; the footer offers no PR line, and Retry stays a route.
+				console.error("[writing-studio] couldn't record the first-draft PR:", err);
+			}
+			sendJson(res, 200, { session: withPr, turns: view!.turns });
 		}
 
 		try {
@@ -498,6 +542,36 @@ export function createStudioMiddleware({
 			throw new StudioError(502, `EmDash didn't create the draft: ${result.error}`);
 		} finally {
 			finished = true;
+			running.delete(slug);
+		}
+	}
+
+	/**
+	 * Runs the first-draft PR step again for a handed-off session: after a
+	 * failure, or for a session handed off before the studio opened PRs. A
+	 * session whose PR is recorded already answers as it is.
+	 */
+	async function retryPr(req: IncomingMessage, res: ServerResponse, slug: string) {
+		req.resume();
+		const view = await readSession(root, slug);
+		if (!view) throw new StudioError(404, `"${slug}" has no session`);
+		const handoff = view.session.handoff;
+		if (!handoff) throw new StudioError(409, "Create the EmDash draft before opening the PR");
+		if (handoff.pr && "url" in handoff.pr) return sendJson(res, 200, view);
+		if (running.has(slug)) throw new StudioError(409, "The hand-off or a PR attempt is already running for this idea");
+		running.set(slug, { controller: new AbortController(), kind: "pr" });
+		try {
+			const garden = view.session.source?.garden ?? slug;
+			let title: string | undefined;
+			try {
+				title = await gardenTitle(root, garden);
+			} catch (err) {
+				throw new StudioError(409, `Couldn't read the title in digital-garden/${garden}.md: ${errorText(err)}`);
+			}
+			if (!title) throw new StudioError(409, `digital-garden/${garden}.md has no title`);
+			const session = await recordDraftPr(slug, handoff, title, garden);
+			sendJson(res, 200, { session, turns: view.turns });
+		} finally {
 			running.delete(slug);
 		}
 	}
@@ -601,7 +675,7 @@ export function createStudioMiddleware({
 			}
 			return sendJson(res, 201, await createSession(root, slug, phase));
 		}
-		const m = /^\/sessions\/([^/]+)(?:\/(turn|stop|pin|hand-off|shape|draft))?$/.exec(path);
+		const m = /^\/sessions\/([^/]+)(?:\/(turn|stop|pin|hand-off|pr|shape|draft))?$/.exec(path);
 		if (m) {
 			const slug = slugFrom(m[1]!);
 			const action = m[2];
@@ -613,6 +687,7 @@ export function createStudioMiddleware({
 			if (method === "POST" && action === "turn") return turn(req, res, slug);
 			if (method === "POST" && action === "pin") return pin(req, res, slug);
 			if (method === "POST" && action === "hand-off") return handOff(req, res, slug);
+			if (method === "POST" && action === "pr") return retryPr(req, res, slug);
 			if (method === "POST" && action === "shape") return shape(req, res, slug);
 			if (method === "POST" && action === "draft") return beginDrafting(req, res, slug);
 			if (method === "POST" && action === "stop") {

@@ -142,7 +142,15 @@ export interface Handoff {
 	emdashUrl?: string;
 	/** Set when the post already existed and the hand-off was finished from it. */
 	recovered?: true;
+	/**
+	 * The first-draft PR the studio opened (or found open) after the hand-off,
+	 * or why it couldn't. Missing on hand-offs from before the studio opened PRs.
+	 */
+	pr?: HandoffPr;
 }
+
+/** The first-draft PR: its URL (`existing` when it was already open), or why it wasn't opened. */
+export type HandoffPr = { url: string; existing?: true; at: string } | { error: string; at: string };
 
 /** .studio/sessions/<slug>/session.json */
 export interface SessionFile {

@@ -32,7 +32,7 @@ finishes it by hand in the editor).
 | Session storage | Gitignored files under `.studio/sessions/<slug>/` |
 | Starting points | Garden items. EmDash drafts are listed only to open them in the editor |
 | Who writes | Only the Drafter rewrites the post; Clio, Editor and Skeptic comment. One draft, not four competing ones |
-| Hand-off | One action, "Create EmDash draft": saves the pinned version to `blog-drafts/` (once), creates the EmDash draft, links the garden idea. After that EmDash is the source of truth and the session is a read-only record |
+| Hand-off | One action, "Create EmDash draft": saves the pinned version to `blog-drafts/` (once), creates the EmDash draft, links the garden idea, then on a `blog/` branch commits just those two files, pushes and opens the first-draft PR into main (a PR failure is recorded and offers Retry; it never undoes the hand-off). After that EmDash is the source of truth and the session is a read-only record |
 | Idea status | One status per idea, shown the same in the list and on the idea card: seed / growing → ready → drafting → in EmDash → published. The garden file stores seed, growing, ready and published; "drafting" (a drafting session exists) and "in EmDash" (handed off) come from the studio session, so shaping only ever moves an idea to ready |
 | Editor panel | Not in v1. Field-level suggestions without the body aren't worth it; revisit only for surgical body edits (select a passage, ask for a change) |
 | Writing to EmDash | Through the site MCP server, not a hand-rolled Markdown to Portable Text converter |
@@ -91,7 +91,11 @@ EmDash   /_emdash/api/mcp  (site MCP server, personal access token)
    - `POST /__studio/sessions/:id/hand-off`: write the pinned version to
      `blog-drafts/` if that file doesn't exist yet, create the EmDash draft
      through the site MCP server, record the post in the garden file and
-     the session, and lock the session.
+     the session, and lock the session. Then commit `blog-drafts/<slug>.md`
+     and the garden file by explicit pathspec, push and open (or link) the
+     first-draft PR with `gh`, recording it as `handoff.pr`.
+   - `POST /__studio/sessions/:id/pr`: run that PR step again after it
+     failed (409 without a hand-off or while busy).
 3. **Agents.** One Agent SDK session per panel member, resumed across turns
    so each keeps its own context. All read `writing-style` first. Starting
    roles:

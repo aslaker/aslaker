@@ -45,10 +45,10 @@ The argument is a garden idea (a file name in `digital-garden/`, its title, or w
    - the studio link: `http://localhost:<port>/_emdash/admin/plugins/writing-studio/studio`, opened through the dev-bypass link above if the browser has no session yet
    - which garden idea it's for, and whether it needs shaping first (missing title, point or audience)
    - where "Create EmDash draft" will put the post: production when the secrets file sets `EMDASH_URL`, otherwise the local EmDash only
-   - to run `/finish-writing` in this worktree after "Create EmDash draft"
+   - that "Create EmDash draft" also commits the first draft and garden link on `blog/<slug>`, pushes and opens the first-draft PR (the studio links it, or says why it couldn't, with Retry); `/finish-writing` is then only for code fixes, the dev server and the wrap-up
 
 ## Rules
 
 - Never commit, print or copy `.dev.vars` anywhere except into the new worktree.
 - Don't touch the worktree Adam is in now or the main checkout; all work happens in the new worktree.
-- Code fixes Adam makes while writing belong on `blog/<slug>` too; `/finish-writing` ships them with the post.
+- Code fixes Adam makes while writing belong on `blog/<slug>` too; `/finish-writing` commits and pushes them to the post's PR.

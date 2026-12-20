@@ -90,6 +90,12 @@ export const pinVersion = (slug: string, version: number) =>
  */
 export const handOff = (slug: string) => request<SessionView>(`${sessionPath(slug)}/hand-off`, post({}));
 
+/**
+ * Runs the first-draft PR step again after it failed. Answers the session
+ * with the new `handoff.pr`; throws StudioApiError (409 not handed off or busy).
+ */
+export const retryPr = (slug: string) => request<SessionView>(`${sessionPath(slug)}/pr`, post({}));
+
 /** EmDash's draft posts, for the Drafts tab. Uses the admin's session. */
 export async function getEmDashDrafts(): Promise<DraftItem[]> {
 	const { items } = await fetchContentList("posts", { status: "draft" });
