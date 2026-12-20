@@ -96,6 +96,10 @@ EmDash   /_emdash/api/mcp  (site MCP server, personal access token)
      first-draft PR with `gh`, recording it as `handoff.pr`.
    - `POST /__studio/sessions/:id/pr`: run that PR step again after it
      failed (409 without a hand-off or while busy).
+   - `GET /__studio/sessions/:id/progress`: the running hand-off's or PR
+     retry's steps (lookup, create, save, commit, push, pr, each pending,
+     running, done, skipped or failed), `{ steps: [] }` when none runs. The
+     studio polls it to show one line per step while it waits.
 3. **Agents.** One Agent SDK session per panel member, resumed across turns
    so each keeps its own context. All read `writing-style` first. Starting
    roles:

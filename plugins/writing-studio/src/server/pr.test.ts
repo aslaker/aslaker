@@ -121,6 +121,65 @@ describe("openDraftPr", () => {
 	});
 });
 
+describe("openDraftPr progress", () => {
+	const record = () => {
+		const steps: unknown[][] = [];
+		return { steps, onStep: (...args: unknown[]) => void steps.push(args.filter((x) => x !== undefined)) };
+	};
+
+	it("reports commit, push and pr as each starts and ends", async () => {
+		const { steps, onStep } = record();
+		await openDraftPr(input(fakeGit(), { onStep }));
+		expect(steps).toEqual([
+			["commit", "running"],
+			["commit", "done"],
+			["push", "running"],
+			["push", "done"],
+			["pr", "running"],
+			["pr", "done"],
+		]);
+	});
+
+	it("relabels pr when it links the open PR", async () => {
+		const { steps, onStep } = record();
+		const git = fakeGit();
+		git.on("gh pr list", { stdout: "https://github.com/o/r/pull/7\n" });
+		await openDraftPr(input(git, { onStep }));
+		expect(steps.at(-1)).toEqual(["pr", "done", "Link the open PR"]);
+	});
+
+	it("fails commit and skips the rest when it returns early (not on a blog/ branch)", async () => {
+		const { steps, onStep } = record();
+		await openDraftPr(input(fakeGit({ branch: "main" }), { onStep }));
+		expect(steps).toEqual([
+			["commit", "running"],
+			["commit", "failed"],
+			["push", "skipped"],
+			["pr", "skipped"],
+		]);
+	});
+
+	it("fails the step a command failed on and leaves the later ones alone", async () => {
+		const { steps, onStep } = record();
+		const git = fakeGit();
+		git.on("git push", { code: 1, stderr: "fatal: network down" });
+		expect(await openDraftPr(input(git, { onStep }))).toEqual({ error: "git push failed: fatal: network down" });
+		expect(steps).toEqual([
+			["commit", "running"],
+			["commit", "done"],
+			["push", "running"],
+			["push", "failed"],
+		]);
+	});
+
+	it("ignores an onStep that throws", async () => {
+		const onStep = () => {
+			throw new Error("boom");
+		};
+		expect(await openDraftPr(input(fakeGit(), { onStep }))).toEqual({ url: PR_URL });
+	});
+});
+
 describe("prBody", () => {
 	it("links the editor in the EmDash the post went to", () => {
 		const body = prBody({ firstDraft: FIRST, garden: GARDEN, emdashUrl: "https://adamslaker.dev", postId: "01 POST" });

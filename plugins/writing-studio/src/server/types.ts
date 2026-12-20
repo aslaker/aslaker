@@ -195,3 +195,30 @@ export type TurnEnd =
 	| { type: "done" }
 	| { type: "stopped" }
 	| { type: "error"; message: string };
+
+/** One step of a running hand-off or PR retry, as GET /sessions/:slug/progress reports it. */
+export type HandoffStepId = "lookup" | "create" | "save" | "commit" | "push" | "pr";
+export type HandoffStepState = "pending" | "running" | "done" | "skipped" | "failed";
+export interface HandoffStep {
+	id: HandoffStepId;
+	label: string;
+	state: HandoffStepState;
+}
+
+/** Each step's label. A PR step that links an open PR reports "Link the open PR" instead. */
+export const STEP_LABELS: Record<HandoffStepId, string> = {
+	lookup: "Check EmDash for this post",
+	create: "Create the EmDash draft",
+	save: "Save the first draft and link the idea",
+	commit: "Commit the first draft",
+	push: "Push the branch",
+	pr: "Open the PR",
+};
+/** The hand-off's steps, in order; a PR retry runs only PR_STEPS. */
+export const HANDOFF_STEPS: readonly HandoffStepId[] = ["lookup", "create", "save", "commit", "push", "pr"];
+export const PR_STEPS: readonly HandoffStepId[] = ["commit", "push", "pr"];
+
+/** GET /sessions/:slug/progress: the running hand-off's or retry's steps; none when idle. */
+export interface HandoffProgress {
+	steps: HandoffStep[];
+}

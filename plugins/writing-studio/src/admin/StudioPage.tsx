@@ -6,6 +6,10 @@ import { Badge, Button } from "@cloudflare/kumo";
 import {
   ArrowBendUpLeft,
   ArrowSquareOut,
+  Circle,
+  CircleNotch,
+  Minus,
+  XCircle,
   Eye,
   Info,
   SidebarSimple,
@@ -32,7 +36,13 @@ import {
   type GardenEntry,
   type GardenItem,
   type Handoff,
+  type HandoffStep,
+  type HandoffStepId,
+  type HandoffStepState,
   type SessionView,
+  HANDOFF_STEPS,
+  PR_STEPS,
+  STEP_LABELS,
   type ShapingFields,
   type Status,
   type Target,
@@ -52,6 +62,7 @@ import {
   getEmDashDrafts,
   getGarden,
   getGardenFile,
+  getProgress,
   getSession,
   handOff,
   pinVersion,
@@ -185,6 +196,10 @@ export function StudioPage() {
   const [prRetries, setPrRetries] = React.useState<
     Record<string, HandoffState>
   >({});
+  /** The steps of each idea's running hand-off or PR retry, as last polled. */
+  const [progress, setProgress] = React.useState<Record<string, HandoffStep[]>>(
+    {},
+  );
   const [shapeWrites, setShapeWrites] = React.useState<
     Record<string, HandoffState>
   >({});
@@ -213,6 +228,37 @@ export function StudioPage() {
   const handoffState = selected ? handoffs[selected.slug] : undefined;
   const writeState = selected ? shapeWrites[selected.slug] : undefined;
   const prRetry = selected ? prRetries[selected.slug] : undefined;
+  const steps = selected ? progress[selected.slug] : undefined;
+  /** The idea whose hand-off or PR retry is running, polled for its steps. */
+  const polling =
+    selected && (handoffState?.busy || prRetry?.busy) ? selected.slug : null;
+
+  React.useEffect(() => {
+    if (!polling) return;
+    let stopped = false;
+    const tick = async () => {
+      try {
+        const { steps: now } = await getProgress(polling);
+        // None before the server starts or after it ends: keep what shows.
+        if (!stopped && now.length) {
+          setProgress((all) => ({ ...all, [polling]: now }));
+        }
+      } catch {
+        // Progress is only for show; the request's own answer says how it went.
+      }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), 500);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [polling]);
+
+  const showSteps = (slug: string, ids: readonly HandoffStepId[]) =>
+    setProgress((all) => ({ ...all, [slug]: startingSteps(ids) }));
+  const clearSteps = (slug: string) =>
+    setProgress(({ [slug]: _, ...rest }) => rest);
   const fileText = selected ? files[selected.slug] : undefined;
   const edit: Partial<ShapingFields> = selected
     ? (edits[selected.slug] ?? {})
@@ -521,6 +567,7 @@ export function StudioPage() {
     const item = selected;
     const slug = item.slug;
     setHandoffs((h) => ({ ...h, [slug]: { busy: true } }));
+    showSteps(slug, HANDOFF_STEPS);
     try {
       const view = await handOff(slug);
       setSessions((all) => ({ ...all, [slug]: draftingSession(item, view) }));
@@ -542,6 +589,8 @@ export function StudioPage() {
       // read-only.
       await loadSession(item);
       void loadGarden();
+    } finally {
+      clearSteps(slug);
     }
   };
 
@@ -551,6 +600,7 @@ export function StudioPage() {
     const item = selected;
     const slug = item.slug;
     setPrRetries((r) => ({ ...r, [slug]: { busy: true } }));
+    showSteps(slug, PR_STEPS);
     try {
       const view = await retryPr(slug);
       setSessions((all) => ({ ...all, [slug]: draftingSession(item, view) }));
@@ -560,6 +610,8 @@ export function StudioPage() {
         ...r,
         [slug]: { busy: false, error: errorText(err) },
       }));
+    } finally {
+      clearSteps(slug);
     }
   };
 
@@ -898,6 +950,7 @@ export function StudioPage() {
                     onRetryPr={() => void retryDraftPr()}
                     retryingPr={prRetry?.busy ?? false}
                     retryPrError={prRetry?.error}
+                    steps={steps}
                   />
                 )}
               </section>
@@ -1253,6 +1306,8 @@ function DraftPane(props: {
   retryingPr?: boolean;
   /** Why the last Retry couldn't run, from the server. */
   retryPrError?: string;
+  /** The running hand-off's or PR retry's steps. */
+  steps?: HandoffStep[];
 }) {
   const { session, viewVersion, onPin, onCreate } = props;
   const [showChanges, setShowChanges] = React.useState(true);
@@ -1411,6 +1466,7 @@ function DraftPane(props: {
           onRetryPr={props.onRetryPr}
           retryingPr={props.retryingPr ?? false}
           retryPrError={props.retryPrError}
+          steps={props.retryingPr ? props.steps : undefined}
         />
       ) : (
         onCreate && (
@@ -1428,8 +1484,11 @@ function DraftPane(props: {
                   ? ` from v${session.pinned}`
                   : ""}
               </Button>
-              <span style={css.muted}>{createNote}</span>
+              {!(props.creating && props.steps) && (
+                <span style={css.muted}>{createNote}</span>
+              )}
             </div>
+            {props.creating && props.steps && <StepList steps={props.steps} />}
             {props.createError && (
               <div role="alert" style={css.problem}>
                 {props.createError}
@@ -1438,6 +1497,96 @@ function DraftPane(props: {
           </footer>
         )
       )}
+    </>
+  );
+}
+
+/** The steps before the first poll answers: all pending, the first one running. */
+function startingSteps(ids: readonly HandoffStepId[]): HandoffStep[] {
+  return ids.map((id, i) => ({
+    id,
+    label: STEP_LABELS[id],
+    state: i === 0 ? "running" : "pending",
+  }));
+}
+
+const STATE_TEXT: Record<HandoffStepState, string> = {
+  pending: "waiting",
+  running: "in progress",
+  done: "done",
+  skipped: "skipped",
+  failed: "failed",
+};
+
+const srOnly: React.CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+};
+
+/** The spinner turns; it stays still under prefers-reduced-motion. */
+const SPIN_CSS = `@keyframes ws-step-spin{to{transform:rotate(360deg)}}.ws-step-spin{animation:ws-step-spin 1s linear infinite}@media (prefers-reduced-motion: reduce){.ws-step-spin{animation:none}}`;
+
+function StepIcon({ state }: { state: HandoffStepState }) {
+  switch (state) {
+    case "running":
+      return <CircleNotch size={14} className="ws-step-spin" aria-hidden />;
+    case "done":
+      return (
+        <CheckCircle size={14} color="var(--color-kumo-success)" aria-hidden />
+      );
+    case "failed":
+      return (
+        <XCircle size={14} color="var(--text-color-kumo-danger)" aria-hidden />
+      );
+    case "skipped":
+      return <Minus size={14} aria-hidden />;
+    default:
+      return <Circle size={14} aria-hidden />;
+  }
+}
+
+/** The hand-off's or PR retry's steps, one line each, read out as they change. */
+function StepList({ steps }: { steps: HandoffStep[] }) {
+  return (
+    <>
+      <style>{SPIN_CSS}</style>
+      <ol
+        aria-live="polite"
+        aria-label="Progress"
+        style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 4 }}
+      >
+        {steps.map((step) => {
+          const quiet = step.state === "pending" || step.state === "skipped";
+          const shown = step.state === "skipped" || step.state === "failed";
+          return (
+            <li
+              key={step.id}
+              style={{
+                display: "flex",
+                gap: 6,
+                alignItems: "center",
+                fontSize: 12,
+                position: "relative",
+                color: quiet
+                  ? "var(--text-color-kumo-subtle)"
+                  : step.state === "failed"
+                    ? "var(--text-color-kumo-danger)"
+                    : "var(--text-color-kumo-strong)",
+              }}
+            >
+              <StepIcon state={step.state} />
+              <span>{step.label}</span>
+              <span style={shown ? undefined : srOnly}>
+                {shown ? `(${STATE_TEXT[step.state]})` : `: ${STATE_TEXT[step.state]}`}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
     </>
   );
 }
@@ -1451,11 +1600,13 @@ function HandedOffFooter({
   onRetryPr,
   retryingPr,
   retryPrError,
+  steps,
 }: {
   handoff: Handoff;
   onRetryPr?: () => void;
   retryingPr: boolean;
   retryPrError?: string;
+  steps?: HandoffStep[];
 }) {
   const file = `blog-drafts/${handoff.slug}.md`;
   const pr = handoff.pr;
@@ -1507,6 +1658,7 @@ function HandedOffFooter({
           )}
         </div>
       )}
+      {steps && <StepList steps={steps} />}
       {retryPrError && (
         <div role="alert" style={css.problem}>
           Couldn't retry the PR: {retryPrError}

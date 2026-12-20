@@ -36,6 +36,7 @@ const api = vi.hoisted(() => ({
   pinVersion: vi.fn(),
   handOff: vi.fn(),
   retryPr: vi.fn(),
+  getProgress: vi.fn(),
   getGardenFile: vi.fn(),
   writeShape: vi.fn(),
   beginDrafting: vi.fn(),
@@ -100,6 +101,7 @@ beforeEach(() => {
   api.getDrafts.mockResolvedValue([]);
   api.getEmDashDrafts.mockResolvedValue([]);
   api.sendTurn.mockResolvedValue({ type: "done" });
+  api.getProgress.mockResolvedValue({ steps: [] });
 });
 
 /** Opens the page on the idea's drafting session. */
@@ -400,6 +402,87 @@ describe("StudioPage hand-off", () => {
     expect(screen.getByText("PR not opened: nothing to commit")).toBeInTheDocument();
   });
 
+  it("lists the hand-off's steps while it runs: all waiting but the first before the server answers", async () => {
+    api.handOff.mockReturnValue(new Promise(() => {}));
+    api.getProgress.mockReturnValue(new Promise(() => {}));
+    await open(view([...firstRound, ...secondRound], { pinned: 2 }));
+
+    fireEvent.click(createButton());
+    const list = await screen.findByRole("list", { name: "Progress" });
+    expect(list).toHaveAttribute("aria-live", "polite");
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Check EmDash for this post: in progress",
+      "Create the EmDash draft: waiting",
+      "Save the first draft and link the idea: waiting",
+      "Commit the first draft: waiting",
+      "Push the branch: waiting",
+      "Open the PR: waiting",
+    ]);
+    expect(screen.getByRole("button", { name: /Creating…/ })).toBeDisabled();
+    expect(screen.queryByText(/Saving the first draft and creating the post/)).not.toBeInTheDocument();
+    expect(api.getProgress).toHaveBeenCalledWith(SLUG);
+  });
+
+  it("shows each step's state from the server's progress", async () => {
+    let answer!: (v: SessionView) => void;
+    api.handOff.mockReturnValue(new Promise<SessionView>((r) => (answer = r)));
+    api.getProgress.mockResolvedValue({
+      steps: [
+        { id: "lookup", label: "Check EmDash for this post", state: "done" },
+        { id: "create", label: "Create the EmDash draft", state: "skipped" },
+        { id: "save", label: "Save the first draft and link the idea", state: "done" },
+        { id: "commit", label: "Commit the first draft", state: "done" },
+        { id: "push", label: "Push the branch", state: "failed" },
+        { id: "pr", label: "Open the PR", state: "pending" },
+      ],
+    });
+    await open(view([...firstRound, ...secondRound], { pinned: 2 }));
+
+    fireEvent.click(createButton());
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Progress" })).toHaveTextContent("Push the branch(failed)"),
+    );
+    const items = within(screen.getByRole("list", { name: "Progress" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(items).toEqual([
+      "Check EmDash for this post: done",
+      "Create the EmDash draft(skipped)",
+      "Save the first draft and link the idea: done",
+      "Commit the first draft: done",
+      "Push the branch(failed)",
+      "Open the PR: waiting",
+    ]);
+
+    await act(async () => answer(view([...firstRound, ...secondRound], { pinned: 2, handoff })));
+    expect(screen.queryByRole("list", { name: "Progress" })).not.toBeInTheDocument();
+  });
+
+  it("lists commit, push and PR while a PR retry runs", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(
+      view([...firstRound, ...secondRound], { pinned: 2, handoff: { ...handoff, pr: { error: "nothing to commit", at } } }),
+    );
+    api.retryPr.mockReturnValue(new Promise(() => {}));
+    api.getProgress.mockResolvedValue({
+      steps: [
+        { id: "commit", label: "Commit the first draft", state: "done" },
+        { id: "push", label: "Push the branch", state: "running" },
+        { id: "pr", label: "Open the PR", state: "pending" },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: "Progress" }))
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Commit the first draft: done", "Push the branch: in progress", "Open the PR: waiting"]),
+    );
+    expect(screen.getByRole("button", { name: /Retrying…/ })).toBeDisabled();
+  });
+
   it("keeps a relative editor link and no recovery note for a hand-off without them", async () => {
     api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
     await open(view([...firstRound, ...secondRound], { pinned: 2, handoff }));
@@ -467,7 +550,7 @@ describe("StudioPage hand-off", () => {
     expect(within(draft).getByRole("button", { name: "Pin v1" })).toBeEnabled();
 
     fireEvent.click(createButton());
-    expect(await screen.findByText("Saving the first draft and creating the post…")).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Progress" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
     expect(within(thread).getByRole("button", { name: "Pin v1" })).toBeDisabled();
     expect(within(draft).getByRole("button", { name: "Pin v1" })).toBeDisabled();

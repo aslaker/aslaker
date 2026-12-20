@@ -26,7 +26,25 @@ import {
 	textDelta,
 	untilAborted,
 } from "./test-fixtures.ts";
-import type { SessionFile, SessionView, ShapeResult, ShapingFields, TurnLine } from "./types.ts";
+import type { HandoffProgress, SessionFile, SessionView, ShapeResult, ShapingFields, TurnLine } from "./types.ts";
+
+/**
+ * A hold the next session write waits on, so a test can read the hand-off's
+ * progress after its last step and before the request ends.
+ */
+const writes = vi.hoisted(() => ({ hold: undefined as Promise<unknown> | undefined }));
+vi.mock("./files.ts", async (importOriginal) => {
+	const files = await importOriginal<typeof import("./files.ts")>();
+	return {
+		...files,
+		updateSession: async (...args: Parameters<typeof files.updateSession>) => {
+			const hold = writes.hold;
+			writes.hold = undefined;
+			if (hold) await hold;
+			return files.updateSession(...args);
+		},
+	};
+});
 
 const SLUG = "two-way-doors-in-practice";
 /** The idea with a title, so it can be handed off. */
@@ -125,6 +143,7 @@ function expectLockedDown(options: Options, root: string) {
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
+	writes.hold = undefined;
 	while (cleanups.length) await cleanups.pop()!();
 });
 
@@ -1024,6 +1043,141 @@ describe("hand-off", () => {
 		await call(`/sessions/${TITLED}/stop`, { method: "POST", json: {} });
 		await running.readAll();
 		expect(stub.of("handoff")).toEqual([]);
+	});
+
+	describe("progress", () => {
+		type Git = ReturnType<typeof fakeGit>;
+		const states = (p: HandoffProgress) => Object.fromEntries(p.steps.map((st) => [st.id, st.state]));
+		const gated = () => {
+			let release!: () => void;
+			const gate = new Promise<void>((r) => (release = r));
+			return { gate, release };
+		};
+		/** Holds `key` open until released; `reply` is what it answers then. */
+		const holdCommand = (git: Git, key: string, reply: { code?: number; stderr?: string } = {}) => {
+			const { gate, release } = gated();
+			git.on(key, async () => {
+				await gate;
+				return reply;
+			});
+			return release;
+		};
+
+		it("answers no steps when nothing runs, and each step's state while the hand-off runs", async () => {
+			const agent = gated();
+			const stub = stubQuery((c) => (c.agent === "handoff" ? { ...defaultScript(c), before: agent.gate } : defaultScript(c)));
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const releasePush = holdCommand(git, "git push");
+			const { call, handOff } = await ready(stub, { git });
+			const progress = async () => (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+
+			expect(await progress()).toEqual({ steps: [] });
+			const running = handOff();
+			await vi.waitFor(() => expect(stub.of("handoff")).toHaveLength(1));
+			const during = await progress();
+			expect(during.steps.map((st) => [st.id, st.label])).toEqual([
+				["lookup", "Check EmDash for this post"],
+				["create", "Create the EmDash draft"],
+				["save", "Save the first draft and link the idea"],
+				["commit", "Commit the first draft"],
+				["push", "Push the branch"],
+				["pr", "Open the PR"],
+			]);
+			expect(states(during)).toEqual({
+				lookup: "done",
+				create: "running",
+				save: "pending",
+				commit: "pending",
+				push: "pending",
+				pr: "pending",
+			});
+
+			agent.release();
+			await vi.waitFor(() => expect(git.keys()).toContain("git push"));
+			expect(states(await progress())).toEqual({
+				lookup: "done",
+				create: "done",
+				save: "done",
+				commit: "done",
+				push: "running",
+				pr: "pending",
+			});
+			releasePush();
+			expect((await running).status).toBe(200);
+			expect(await progress()).toEqual({ steps: [] });
+		});
+
+		it("skips create when it recovers the post already in EmDash", async () => {
+			const emdash = fakeEmdash();
+			emdash.posts.set(TITLED, { id: "01EARLIER", title: "Teaching an agent my voice" });
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const release = holdCommand(git, "git push");
+			const { call, handOff } = await ready(stubQuery(), { emdash, git });
+
+			const running = handOff();
+			await vi.waitFor(() => expect(git.keys()).toContain("git push"));
+			const during = (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+			expect(states(during)).toMatchObject({ lookup: "done", create: "skipped", save: "done", commit: "done", push: "running" });
+			release();
+			expect((await running).status).toBe(200);
+		});
+
+		it("marks push failed and leaves the PR step pending when the push fails", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const { gate, release } = gated();
+			// The PR result's session write waits, so the steps can be read after the push failed.
+			git.on("git push", () => {
+				writes.hold = gate;
+				return { code: 1, stderr: "fatal: network down" };
+			});
+			const { call, handOff } = await ready(stubQuery(), { git });
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+			const running = handOff();
+			await vi.waitFor(async () => {
+				const p = (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+				expect(states(p)).toEqual({
+					lookup: "done",
+					create: "done",
+					save: "done",
+					commit: "done",
+					push: "failed",
+					pr: "pending",
+				});
+			});
+			release();
+			expect((await running).status).toBe(200);
+			warned.mockRestore();
+		});
+
+		it("reports only commit, push and pr for a retry, with pr relabelled when it links the open PR", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			git.on("gh auth status", { code: 1, stderr: "not logged in" });
+			const { call, handOff } = await ready(stubQuery(), { git });
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+			expect((await handOff()).status).toBe(200);
+			warned.mockRestore();
+
+			git.on("gh auth status", { code: 0 });
+			git.on("gh pr list", { stdout: "https://github.com/o/r/pull/7\n" });
+			const { gate, release } = gated();
+			git.on("git push", () => {
+				writes.hold = gate;
+				return { code: 0 };
+			});
+			const retry = call(`/sessions/${TITLED}/pr`, { method: "POST", json: {} });
+			await vi.waitFor(async () => {
+				const p = (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+				expect(p.steps).toEqual([
+					{ id: "commit", label: "Commit the first draft", state: "done" },
+					{ id: "push", label: "Push the branch", state: "done" },
+					{ id: "pr", label: "Link the open PR", state: "done" },
+				]);
+			});
+			release();
+			expect((await retry).status).toBe(200);
+			expect(await (await call(`/sessions/${TITLED}/progress`)).json()).toEqual({ steps: [] });
+		});
 	});
 
 	describe("the first-draft PR", () => {

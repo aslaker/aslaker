@@ -45,7 +45,7 @@ import {
 	type Expected,
 	type Lookup,
 } from "./handoff.ts";
-import { defaultRun, openDraftPr, type Runner } from "./pr.ts";
+import { defaultRun, openDraftPr, type PrStepId, type Runner } from "./pr.ts";
 import {
 	AGENT_IDS,
 	FIELDS,
@@ -54,6 +54,12 @@ import {
 	type AgentTurn,
 	type Handoff,
 	type HandoffPr,
+	type HandoffStep,
+	type HandoffStepId,
+	type HandoffStepState,
+	HANDOFF_STEPS,
+	PR_STEPS,
+	STEP_LABELS,
 	type ReplyEvent,
 	type ShapeResult,
 	type ShaperId,
@@ -217,6 +223,7 @@ interface Slot {
  *   POST /sessions/:slug/pin         {version} → { session, turns } (404 unknown version; 409 handed off)
  *   POST /sessions/:slug/hand-off    create the EmDash draft and open the first-draft PR → { session, turns } (409, 412, 502)
  *   POST /sessions/:slug/pr          open the first-draft PR again → { session, turns } (409 not handed off or busy)
+ *   GET  /sessions/:slug/progress    the running hand-off's or PR retry's steps → { steps } ([] when idle)
  *   POST /sessions/:slug/shape       {title, point, audience, notes, preview} → ShapeResult (409 not shaping, busy or stale)
  *   POST /sessions/:slug/draft       shaping → drafting → { session, turns } (409 drafting already or busy)
  */
@@ -235,6 +242,22 @@ export function createStudioMiddleware({
 }): StudioHandler {
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
+	/** The steps of each running hand-off or PR retry; cleared with its slot. */
+	const progress = new Map<string, HandoffStep[]>();
+
+	const startProgress = (slug: string, ids: readonly HandoffStepId[]) =>
+		progress.set(
+			slug,
+			ids.map((id) => ({ id, label: STEP_LABELS[id], state: "pending" })),
+		);
+	const mark = (slug: string, id: HandoffStepId, state: HandoffStepState, label?: string) => {
+		const steps = progress.get(slug);
+		if (!steps) return;
+		progress.set(
+			slug,
+			steps.map((s) => (s.id === id ? { ...s, state, ...(label ? { label } : {}) } : s)),
+		);
+	};
 
 	/**
 	 * Commits the first draft and garden link, pushes and opens the PR, then
@@ -251,6 +274,7 @@ export function createStudioMiddleware({
 			garden: `digital-garden/${garden}.md`,
 			emdashUrl: handoff.emdashUrl,
 			postId: handoff.postId,
+			onStep: (id: PrStepId, state, label) => mark(slug, id, state, label),
 		});
 		const at = new Date().toISOString();
 		const pr: HandoffPr =
@@ -474,6 +498,7 @@ export function createStudioMiddleware({
 
 		const controller = new AbortController();
 		running.set(slug, { controller, kind: "handoff" });
+		startProgress(slug, HANDOFF_STEPS);
 		let finished = false;
 		// A client that goes away stops the agent, so a hung agent or MCP server can't hold the slot.
 		res.on("close", () => {
@@ -485,6 +510,7 @@ export function createStudioMiddleware({
 		async function finish(post: { postId: string; slug: string; status?: string }, recovered: boolean) {
 			// Only once EmDash has the post. A recovered post keeps the body it was
 			// created with, which can differ from the pinned version after a re-pin.
+			mark(slug, "save", "running");
 			const firstDraft = await writeFirstDraft(root, { slug: postSlug, title: expected.title, garden, text: pinned!.text });
 			// The lock, written before the garden file, so a failed garden write
 			// can never lead to a second post.
@@ -501,6 +527,7 @@ export function createStudioMiddleware({
 				},
 			}));
 			await linkGardenPost(root, garden, post.slug);
+			mark(slug, "save", "done");
 			let withPr = session;
 			try {
 				withPr = await recordDraftPr(slug, session.handoff!, expected.title, garden);
@@ -512,37 +539,56 @@ export function createStudioMiddleware({
 		}
 
 		try {
+			mark(slug, "lookup", "running");
 			let before: Lookup;
 			try {
 				before = await lookupPost({ mcpUrl, token, slug: postSlug, fetch: fetchFn, signal: controller.signal });
 			} catch (err) {
+				mark(slug, "lookup", "failed");
 				throw new StudioError(502, `Couldn't check EmDash for ${postSlug}: ${errorText(err)}`);
 			}
 			if (before.found) {
 				if (!isHandOffDraft(before.post, expected)) {
+					mark(slug, "lookup", "failed");
 					throw new StudioError(
 						409,
 						`EmDash already has a post with the slug ${postSlug}, and it isn't this idea's draft (a different title, or not a draft). Rename or remove that post, or retitle the idea.`,
 					);
 				}
+				mark(slug, "lookup", "done");
+				mark(slug, "create", "skipped");
 				return await finish(before.post, true);
 			}
+			mark(slug, "lookup", "done");
 
+			mark(slug, "create", "running");
 			const result = await runHandOff({
 				prompt: handoffPrompt(expected),
 				options: handoffOptions({ root, mcpUrl, token, expected, abortController: controller }),
 				query,
 			});
-			if (result.ok) return await finish(result, false);
+			if (result.ok) {
+				mark(slug, "create", "done");
+				return await finish(result, false);
+			}
 
 			// The agent failed, but EmDash may have created the post before it did.
 			// Not tied to the request: a client that went away still gets the post recorded.
 			const after = await lookupPost({ mcpUrl, token, slug: postSlug, fetch: fetchFn }).catch(() => null);
-			if (after?.found && isHandOffDraft(after.post, expected)) return await finish(after.post, true);
+			if (after?.found && isHandOffDraft(after.post, expected)) {
+				mark(slug, "create", "done");
+				return await finish(after.post, true);
+			}
+			mark(slug, "create", "failed");
 			throw new StudioError(502, `EmDash didn't create the draft: ${result.error}`);
+		} catch (err) {
+			// A failure while saving (the EmDash steps are marked where they fail).
+			if (progress.get(slug)?.find((st) => st.id === "save")?.state === "running") mark(slug, "save", "failed");
+			throw err;
 		} finally {
 			finished = true;
 			running.delete(slug);
+			progress.delete(slug);
 		}
 	}
 
@@ -560,6 +606,7 @@ export function createStudioMiddleware({
 		if (handoff.pr && "url" in handoff.pr) return sendJson(res, 200, view);
 		if (running.has(slug)) throw new StudioError(409, "The hand-off or a PR attempt is already running for this idea");
 		running.set(slug, { controller: new AbortController(), kind: "pr" });
+		startProgress(slug, PR_STEPS);
 		try {
 			const garden = view.session.source?.garden ?? slug;
 			let title: string | undefined;
@@ -573,6 +620,7 @@ export function createStudioMiddleware({
 			sendJson(res, 200, { session, turns: view.turns });
 		} finally {
 			running.delete(slug);
+			progress.delete(slug);
 		}
 	}
 
@@ -675,7 +723,7 @@ export function createStudioMiddleware({
 			}
 			return sendJson(res, 201, await createSession(root, slug, phase));
 		}
-		const m = /^\/sessions\/([^/]+)(?:\/(turn|stop|pin|hand-off|pr|shape|draft))?$/.exec(path);
+		const m = /^\/sessions\/([^/]+)(?:\/(turn|stop|pin|hand-off|pr|progress|shape|draft))?$/.exec(path);
 		if (m) {
 			const slug = slugFrom(m[1]!);
 			const action = m[2];
@@ -684,6 +732,7 @@ export function createStudioMiddleware({
 				if (!view) throw new StudioError(404, `"${slug}" has no session`);
 				return sendJson(res, 200, view);
 			}
+			if (method === "GET" && action === "progress") return sendJson(res, 200, { steps: progress.get(slug) ?? [] });
 			if (method === "POST" && action === "turn") return turn(req, res, slug);
 			if (method === "POST" && action === "pin") return pin(req, res, slug);
 			if (method === "POST" && action === "hand-off") return handOff(req, res, slug);
