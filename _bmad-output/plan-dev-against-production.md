@@ -3,14 +3,14 @@ title: 'Local dev against the production database (dev:prod)'
 type: feature
 ticket: ''
 created: '2026-12-21'
-status: draft
-baseline_revision: 'c9e613d'
+status: built
+baseline_revision: '058621962288fef273628b8d9453231614c80d95'
 route: full
-route_source: auto
+route_source: pinned
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - astro.config.mjs
@@ -76,18 +76,18 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] **Spike first (no production):** confirm (a) the adapter's `configPath` accepts a generated file under `.wrangler/` and `"remote": true` on a D1 and R2 binding switches them to remote in `astro dev`; (b) `src/middleware.ts` runs before EmDash's dev-bypass route; (c) `EMDASH_MIGRATIONS_MODE=check` is honored by the dev server. Check (a) with `"remote": true` pointing at a throwaway D1/R2 only if Adam provides one; otherwise verify it from adapter source and leave the live check to Adam. Stop and report if any fails.
-- [ ] `scripts/dev-prod.mjs` -- reads `wrangler.jsonc` (JSONC-aware), sets `"remote": true` on the `DB` and `MEDIA` bindings only, writes `.wrangler/dev-prod.wrangler.jsonc`, checks `wrangler whoami` (P-2), prints the production-data warning, then runs `astro dev` with `EMDASH_DEV_TARGET=prod` and `EMDASH_MIGRATIONS_MODE=check`, passing extra args through (P-8).
-- [ ] `astro.config.mjs` -- when `EMDASH_DEV_TARGET=prod`, pass `configPath: '.wrangler/dev-prod.wrangler.jsonc'` to `cloudflare()`; otherwise unchanged.
-- [ ] `src/middleware.ts` -- in prod mode, 403 the two dev-bypass routes (P-4) and add a small fixed "PRODUCTION DATA" banner to HTML responses (or the admin and site layouts, whichever the spike shows is cleaner).
-- [ ] `src/lib/dev-target.ts` + test -- one place that reads the target and builds the remote config, unit-tested (binding selection, other bindings untouched, unknown target rejected).
-- [ ] `package.json` -- add `"dev:prod": "node scripts/dev-prod.mjs"`.
-- [ ] `docs/dev-against-production.md` -- what `dev:prod` does, what is remote, the guards, D1 Time Travel as the undo for database mistakes (R2 deletes have no undo), and the one-time local admin setup:
+- [x] **Spike first (no production):** confirm (a) the adapter's `configPath` accepts a generated file under `.wrangler/` and `"remote": true` on a D1 and R2 binding switches them to remote in `astro dev`; (b) `src/middleware.ts` runs before EmDash's dev-bypass route; (c) `EMDASH_MIGRATIONS_MODE=check` is honored by the dev server. Check (a) with `"remote": true` pointing at a throwaway D1/R2 only if Adam provides one; otherwise verify it from adapter source and leave the live check to Adam. Stop and report if any fails.
+- [x] `scripts/dev-prod.mjs` -- reads `wrangler.jsonc` (JSONC-aware), sets `"remote": true` on the `DB` and `MEDIA` bindings only, writes `.wrangler/dev-prod.wrangler.jsonc`, checks `wrangler whoami` (P-2), prints the production-data warning, then runs `astro dev` with `EMDASH_DEV_TARGET=prod` and `EMDASH_MIGRATIONS_MODE=check`, passing extra args through (P-8).
+- [x] `astro.config.mjs` -- when `EMDASH_DEV_TARGET=prod`, pass `configPath: '.wrangler/dev-prod.wrangler.jsonc'` to `cloudflare()`; otherwise unchanged.
+- [x] `src/middleware.ts` -- in prod mode, 403 the two dev-bypass routes (P-4) and add a small fixed "PRODUCTION DATA" banner to HTML responses (or the admin and site layouts, whichever the spike shows is cleaner).
+- [x] `src/lib/dev-target.ts` + test -- one place that reads the target and builds the remote config, unit-tested (binding selection, other bindings untouched, unknown target rejected).
+- [x] `package.json` -- add `"dev:prod": "node scripts/dev-prod.mjs"`.
+- [x] `docs/dev-against-production.md` -- what `dev:prod` does, what is remote, the guards, D1 Time Travel as the undo for database mistakes (R2 deletes have no undo), and the one-time local admin setup:
   1. In the production admin (adamslaker.dev), invite a new Admin user with an address Adam owns (for example a `+local` alias).
   2. Copy the invite link from the Users page, change its host to `http://localhost:4321`, and open it while `npm run dev:prod` runs.
   3. Register a passkey there. It is bound to `localhost`, so this user can only sign in locally (P-5, P-6).
   The spike checks that EmDash accepts the invite on the localhost origin; if it does not, the doc gives the fallback Adam approves at that point.
-- [ ] `CLAUDE.md` + `.dev.vars.example` -- document `dev:prod`, the two-script split and the guards.
+- [x] `CLAUDE.md` + `.dev.vars.example` -- document `dev:prod`, the two-script split and the guards.
 
 **Acceptance Criteria:**
 - WHEN Adam runs `npm run dev:prod` while logged in to wrangler, the local site and admin shall show production posts, drafts and media, and the Writing Studio shall be available.
@@ -114,3 +114,13 @@ context:
 **Manual checks (Adam, against production):**
 - `npm run dev:prod`: live posts and drafts show; banner visible; dev-bypass returns 403; local admin signs in at localhost and fails at adamslaker.dev.
 - `npm run dev`: dev-bypass still works against local data.
+
+## Review Triage Log
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | Pending migrations give per-request 503s; AC says `dev:prod` shall not start | medium | patch | EmDash `check` mode runs per request (`enforceRuntimeMigrationPolicy`). `emdash migrate --check --from-config --wrangler-config` exists in v1.7.1, so the script can check before spawning `astro dev`. |
+| 2 | First request registers the Writing Studio plugin and writes a `_plugin_state` row to production D1 | low | patch (doc) | `installUnrecordedConfigPlugins` → `createActiveIfAbsent` runs against `DB`. Showing the Studio requires registration (intent), so document it; effect on the deployed Worker unverified. |
+| 3 | `.dev.vars` overrides the guard vars (`EMDASH_MIGRATIONS_MODE`, `EMDASH_DEV_TARGET`) because the script links it next to the generated config | high | patch | Wrangler gives `.dev.vars` precedence over config `vars`; a leftover `EMDASH_MIGRATIONS_MODE=auto` would migrate production. |
+| 4 | Middleware guards (403, 204) have no tests | medium | patch | Only pure helpers are tested; `onRequest` branches are not. |
+| 5 | Dev scheduler 204 is beyond the plan | false | rejected | Frozen Always says cron stays local; `/_emdash/api/dev/scheduled-tasks` is EmDash's dev stand-in for cron, so blocking it implements that constraint. |
