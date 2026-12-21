@@ -26,13 +26,22 @@ From a voice call on Dec 21, 2026. Quotes are Adam's words, lightly cleaned up f
 
 ### Possible titles and framing
 
-- Working title for the series: **"Your agent has cognitive biases."** He said "I think we're getting closer." Hoarding maps to status quo bias, and confidently wrong maps to overconfidence bias (the mapping was Claude's suggestion).
+- Lead title family: **blind spots**, the plainer, less technical one. "Blind spots is good. Yep, that's great."
+- Candidates from the conversation (Claude's suggestions): "Your agent has blind spots", "Your agent's blind spots are your blind spots", "Same blind spots, faster" (ties back to his first post), and "Your agent inherited your biases", which he said "I do like that" to.
+- Alternative: **"Your agent has cognitive biases."** He said "I think we're getting closer." Hoarding maps to status quo bias, and confidently wrong maps to overconfidence bias (the mapping was Claude's suggestion).
 - What he wants from the hook: eye-catching but accurate.
 - "Agents are not always right... they seem magical when it first happens... we really do have to continue to critically think about it."
 - "How can I find something that highlights agents as just as wrong as we can be? While still being incredibly effective and very useful tools."
 - The tie to his first post: these patterns have existed for years. "How can we leverage solutions for these patterns... within the agentic space? That way, people don't think, 'Oh my gosh, all this agent stuff is brand new.' It's not. We have the answers for this or many of these things already."
 - Candidates he passed on: "psychosis" (eye-catching, but flippant and not inclusive), "superstitions" (misleading), "bad habits" (doesn't strike him).
 - He wants to keep exploring this angle.
+
+### Built-in biases vs. layered-on biases
+
+- He wants to split "the baked in agent biases that actually come from the training data and the company that built them" from "the additional biases that can be factored in from the user."
+- Built in: "The agent was built with this training data, with these biases built in. Can't get away from them."
+- Layered on: "in the context and memory and the different things that it does with the user... those are additional biases that get layered on."
+- His metaphor, with his own hedge: "it's not the best one, but it's almost a nature versus nurture, right?"
 
 ### Where it came from: repo discipline
 
