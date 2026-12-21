@@ -3,11 +3,13 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
 	buildRemoteConfig,
+	guardVarsInDevVars,
 	injectProdBanner,
 	isDevBypassPath,
 	parseDevTarget,
 	parseJsonc,
 	PROD_BANNER_HTML,
+	prodGuardResponse,
 } from './dev-target'
 
 const wranglerJsonc = readFileSync(join(process.cwd(), 'wrangler.jsonc'), 'utf8')
@@ -104,5 +106,40 @@ describe('injectProdBanner', () => {
 
 	it('appends when there is no body tag', () => {
 		expect(injectProdBanner('<p>hi</p>')).toBe(`<p>hi</p>${PROD_BANNER_HTML}`)
+	})
+})
+
+describe('prodGuardResponse', () => {
+	it.each(['/_emdash/api/setup/dev-bypass', '/_emdash/api/auth/dev-bypass'])('returns 403 for %s', async (p) => {
+		const res = prodGuardResponse(p, 'prod')
+		expect(res?.status).toBe(403)
+		expect(await res?.text()).toContain('docs/dev-against-production.md')
+	})
+
+	it('returns 204 for the dev scheduler', () => {
+		expect(prodGuardResponse('/_emdash/api/dev/scheduled-tasks', 'prod')?.status).toBe(204)
+	})
+
+	it.each(['/', '/blog/a-post', '/_emdash/admin', '/_emdash/api/auth/passkey/options'])('lets %s through', (p) => {
+		expect(prodGuardResponse(p, 'prod')).toBeNull()
+	})
+
+	it.each(['/_emdash/api/setup/dev-bypass', '/_emdash/api/auth/dev-bypass', '/_emdash/api/dev/scheduled-tasks'])(
+		'blocks nothing under the local target (%s)',
+		(p) => {
+			expect(prodGuardResponse(p, 'local')).toBeNull()
+		},
+	)
+})
+
+describe('guardVarsInDevVars', () => {
+	it('finds guard vars, with or without export', () => {
+		const text = 'EMDASH_TOKEN=abc\nexport EMDASH_MIGRATIONS_MODE=auto\n  EMDASH_DEV_TARGET = local\r\n'
+		expect(guardVarsInDevVars(text)).toEqual(['EMDASH_DEV_TARGET', 'EMDASH_MIGRATIONS_MODE'])
+	})
+
+	it('ignores comments, other keys and values that mention the names', () => {
+		const text = '# EMDASH_MIGRATIONS_MODE=auto\nEMDASH_TOKEN=EMDASH_DEV_TARGET=prod\nEMDASH_ENCRYPTION_KEY=x\n'
+		expect(guardVarsInDevVars(text)).toEqual([])
 	})
 })

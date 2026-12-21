@@ -73,7 +73,7 @@ npm run test:run # Run tests once
 **Dev against production (`npm run dev:prod`):**
 - Two scripts: `npm run dev` uses local D1/R2 (testing, risky changes); `npm run dev:prod` connects only the `DB` (D1) and `MEDIA` (R2) bindings to production through Cloudflare remote bindings. `SESSION`, `EMDASH_ROOMS` and cron stay local. Every save is real
 - `scripts/dev-prod.mjs` generates `.wrangler/dev-prod.wrangler.jsonc` from `wrangler.jsonc` on each start (never edit it; `wrangler.jsonc` stays the deploy config), checks `wrangler whoami`, then runs `astro dev` with `EMDASH_DEV_TARGET=prod`. Target logic lives in `src/lib/dev-target.ts`; `astro build` refuses to run with that var set
-- Guards: EmDash migrations are check-only (pending migrations give 503s, nothing migrates), `src/middleware.ts` returns 403 for both dev-bypass routes, no-ops EmDash's dev scheduler and adds a PRODUCTION DATA label to every page
+- Guards: the script runs `emdash migrate --check` first and won't start if production has pending migrations (the Worker also runs EmDash in check mode); it refuses a `.dev.vars` that sets the guard vars; `src/middleware.ts` returns 403 for both dev-bypass routes, no-ops EmDash's dev scheduler and adds a PRODUCTION DATA label to every page
 - Sign in as a local-only Admin whose passkey is bound to `localhost`; setup steps in `docs/dev-against-production.md`
 - Agents never run `npm run dev:prod`; use `npm run dev`
 

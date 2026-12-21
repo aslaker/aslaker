@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildRemoteConfig, DEV_PROD_CONFIG_PATH, DEV_TARGET_VAR } from '../src/lib/dev-target.ts'
+import { buildRemoteConfig, DEV_PROD_CONFIG_PATH, DEV_TARGET_VAR, guardVarsInDevVars } from '../src/lib/dev-target.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const red = (s) => `\x1b[1;37;41m${s}\x1b[0m`
@@ -27,22 +27,62 @@ writeFileSync(
 )
 
 // Wrangler reads .dev.vars next to the config file, so link the project's.
+// Its values override config vars, so it must not set the guard vars.
+const devVarsFile = path.join(root, '.dev.vars')
 const devVarsLink = path.join(path.dirname(configFile), '.dev.vars')
+if (existsSync(devVarsFile)) {
+	const overridden = guardVarsInDevVars(readFileSync(devVarsFile, 'utf8'))
+	if (overridden.length) {
+		console.error(`\n.dev.vars sets ${overridden.join(' and ')}, which would turn off the dev:prod guards.`)
+		console.error('Remove it from .dev.vars and try again.\n')
+		process.exit(1)
+	}
+}
 if (existsSync(devVarsLink) || isSymlink(devVarsLink)) rmSync(devVarsLink)
-if (existsSync(path.join(root, '.dev.vars'))) symlinkSync('../.dev.vars', devVarsLink)
+if (existsSync(devVarsFile)) symlinkSync('../.dev.vars', devVarsLink)
 
 // 2. Remote bindings use your own `wrangler login`. No fallback to local data.
-const whoami = spawnSync(process.execPath, [path.join(root, 'node_modules/wrangler/bin/wrangler.js'), 'whoami', '--json'], {
-	cwd: root,
-	encoding: 'utf8',
-})
+const wrangler = (...args) =>
+	spawnSync(process.execPath, [path.join(root, 'node_modules/wrangler/bin/wrangler.js'), ...args], { cwd: root, encoding: 'utf8' })
+const whoami = wrangler('whoami', '--json')
 if (whoami.status !== 0) {
 	console.error('\nnpm run dev:prod needs Cloudflare credentials for the remote D1 and R2 bindings.')
 	console.error('Run `npx wrangler login` and try again.\n')
 	process.exit(1)
 }
 
-// 3. Say loudly what this is.
+// 3. Refuse to start if production is missing migrations this EmDash has
+// (or has ones it doesn't know). Read-only. EMDASH_MIGRATIONS_MODE=check in
+// the Worker stays as the second layer. EmDash's CLI talks to the D1 API and
+// needs a token and account id; fall back to the `wrangler login` ones.
+const checkEnv = { ...process.env }
+delete checkEnv[DEV_TARGET_VAR] // astro.config.mjs refuses it outside `astro dev`
+if (!checkEnv.CLOUDFLARE_API_TOKEN) {
+	const token = wrangler('auth', 'token', '--json')
+	if (token.status === 0) checkEnv.CLOUDFLARE_API_TOKEN = JSON.parse(token.stdout).token
+}
+if (!checkEnv.CLOUDFLARE_ACCOUNT_ID) {
+	const accounts = JSON.parse(whoami.stdout).accounts ?? []
+	if (accounts.length === 1) checkEnv.CLOUDFLARE_ACCOUNT_ID = accounts[0].id
+}
+console.log('Checking production for pending EmDash migrations...')
+const migrate = spawnSync(
+	process.execPath,
+	[path.join(root, 'node_modules/emdash/dist/cli/index.mjs'), 'migrate', '--check', '--from-config', '--wrangler-config', DEV_PROD_CONFIG_PATH],
+	{ cwd: root, stdio: 'inherit', env: checkEnv },
+)
+if (migrate.status !== 0) {
+	console.error(
+		migrate.status === 2 || migrate.status === 3
+			? '\nProduction and this branch disagree on EmDash migrations (pending or unknown, listed above).\n' +
+					'dev:prod will not start: production is migrated only by a deploy. Use `npm run dev` until then.\n'
+			: '\nCould not check production migrations (see above), so dev:prod will not start.\n' +
+					'If the error is about credentials, run `npx wrangler login`, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.\n',
+	)
+	process.exit(1)
+}
+
+// 4. Say loudly what this is.
 console.log(`
 ${red('  PRODUCTION DATA  ')}
   DB (D1) and MEDIA (R2) are the live adamslaker.dev database and bucket.
@@ -50,7 +90,7 @@ ${red('  PRODUCTION DATA  ')}
   Migrations: check only. Dev bypass: blocked (sign in as your local admin).
 `)
 
-// 4. Run astro dev with the prod target, passing extra args through.
+// 5. Run astro dev with the prod target, passing extra args through.
 const child = spawn(process.execPath, [path.join(root, 'node_modules/astro/bin/astro.mjs'), 'dev', ...process.argv.slice(2)], {
 	cwd: root,
 	stdio: 'inherit',

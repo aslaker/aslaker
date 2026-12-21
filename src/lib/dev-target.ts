@@ -130,6 +130,41 @@ export function isDevBypassPath(pathname: string): boolean {
 	return (DEV_BYPASS_PATHS as readonly string[]).includes(path)
 }
 
+/**
+ * The prod-mode guard for a request, or null to let it through. Under the
+ * local target nothing is blocked.
+ */
+export function prodGuardResponse(pathname: string, target: DevTarget): Response | null {
+	if (target !== 'prod') return null
+	if (isDevBypassPath(pathname)) {
+		return new Response(
+			'Dev bypass is disabled under npm run dev:prod: it would apply seed.json and create an admin user in the production database.\n' +
+				'Sign in as your local admin instead. One-time setup: docs/dev-against-production.md\n',
+			{ status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } },
+		)
+	}
+	// The dev server's stand-in for cron. Answer it without running
+	// maintenance against production; production's own cron does that.
+	if (pathname === DEV_SCHEDULER_PATH) return new Response(null, { status: 204 })
+	return null
+}
+
+/** Vars the generated config sets that .dev.vars must not override. */
+export const GUARD_VARS = [DEV_TARGET_VAR, 'EMDASH_MIGRATIONS_MODE'] as const
+
+/**
+ * Guard vars a .dev.vars file defines. Wrangler lets .dev.vars override
+ * config vars, so any hit would silently turn a guard off.
+ */
+export function guardVarsInDevVars(devVars: string): string[] {
+	const keys = new Set<string>()
+	for (const line of devVars.split(/\r?\n/)) {
+		const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)
+		if (match) keys.add(match[1])
+	}
+	return GUARD_VARS.filter((k) => keys.has(k))
+}
+
 export const PROD_BANNER_HTML =
 	'<div role="status" style="position:fixed;left:12px;bottom:12px;z-index:2147483647;pointer-events:none;' +
 	'padding:6px 10px;border-radius:6px;background:#b91c1c;color:#fff;font:700 12px/1.2 system-ui,sans-serif;' +

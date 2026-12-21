@@ -20,24 +20,27 @@ Everything else stays local: the `SESSION` KV (sign-in sessions), the `EMDASH_RO
 
 Every save, publish and delete is real. Reads and writes go over the network, so pages are slower than under `npm run dev`.
 
+One write happens without you doing anything: the first `dev:prod` request registers the dev-only Writing Studio plugin (EmDash's `installUnrecordedConfigPlugins`), which adds a `_plugin_state` row for it to the production D1.
+
 ## How it works
 
 `scripts/dev-prod.mjs` runs on every start:
 
-1. It reads `wrangler.jsonc` and writes `.wrangler/dev-prod.wrangler.jsonc` with `"remote": true` on `DB` and `MEDIA` only, plus the vars `EMDASH_DEV_TARGET=prod` and `EMDASH_MIGRATIONS_MODE=check`. The file is generated each time (gitignored, never edited by hand), so it can't drift from `wrangler.jsonc`, which stays the deploy config. It also links `.wrangler/.dev.vars` to your `.dev.vars`, because Wrangler looks for `.dev.vars` next to the config file.
+1. It reads `wrangler.jsonc` and writes `.wrangler/dev-prod.wrangler.jsonc` with `"remote": true` on `DB` and `MEDIA` only, plus the vars `EMDASH_DEV_TARGET=prod` and `EMDASH_MIGRATIONS_MODE=check`. The file is generated each time (gitignored, never edited by hand), so it can't drift from `wrangler.jsonc`, which stays the deploy config. It also links `.wrangler/.dev.vars` to your `.dev.vars`, because Wrangler looks for `.dev.vars` next to the config file. Because `.dev.vars` values override config vars, it refuses to start if `.dev.vars` sets `EMDASH_DEV_TARGET` or `EMDASH_MIGRATIONS_MODE`.
 2. It runs `wrangler whoami`. If you are not logged in it stops and tells you to run `npx wrangler login`. It never falls back to local data. Remote bindings use your own login; no credentials live in the repo.
-3. It prints a **PRODUCTION DATA** warning and starts `astro dev` with `EMDASH_DEV_TARGET=prod`. `astro.config.mjs` then points the Cloudflare adapter at the generated config.
+3. It runs `emdash migrate --check --from-config --wrangler-config .wrangler/dev-prod.wrangler.jsonc`, a read-only check of the production migration table. If production has pending or unknown migrations, or the check fails, it stops. The check uses `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` if set, and otherwise your `wrangler login` token and (if you have only one) account.
+4. It prints a **PRODUCTION DATA** warning and starts `astro dev` with `EMDASH_DEV_TARGET=prod`. `astro.config.mjs` then points the Cloudflare adapter at the generated config.
 
 The code that builds the config and reads the target is in `src/lib/dev-target.ts` (tested in `dev-target.test.ts`). `astro build` refuses to run with `EMDASH_DEV_TARGET=prod` set, so the remote config can't end up in a deploy.
 
 ## Guards
 
-- **Migrations are check-only.** EmDash normally migrates the database on the first dev request. Under `dev:prod` it only checks. If your branch has a newer EmDash with migrations production hasn't run, every page returns 503 "Database migrations are required" and the terminal lists the pending migrations. Nothing is migrated; production is migrated only by a deploy. Use `npm run dev` until that deploy lands.
+- **Migrations are check-only.** EmDash normally migrates the database on the first dev request. If your branch has a newer EmDash with migrations production hasn't run, `dev:prod` won't start (step 3 above). As a second layer the Worker runs EmDash with `EMDASH_MIGRATIONS_MODE=check`, so even then every page would return 503 "Database migrations are required" rather than migrate. Production is migrated only by a deploy. Use `npm run dev` until that deploy lands.
 - **Dev bypass is blocked.** `/_emdash/api/setup/dev-bypass` and `/_emdash/api/auth/dev-bypass` return 403. They apply `seed.json` and create the `dev@emdash.local` admin, which must never happen in production. EmDash still prints the dev-bypass link when the server starts; ignore it. Sign in as your local admin (below).
 - **The dev scheduler is off.** Under `astro dev` EmDash calls `/_emdash/api/dev/scheduled-tasks` every minute in place of cron. Under `dev:prod` that call is answered without running anything, so the laptop never publishes scheduled posts or runs maintenance on production. Production's own cron does that.
 - **A red PRODUCTION DATA label** sits in the bottom-left corner of every page, on the site and in the admin.
 
-The guards live in `src/middleware.ts` and only switch on when the Worker has `EMDASH_DEV_TARGET=prod`, which only the generated config sets.
+The request guards are decided in `prodGuardResponse` (`src/lib/dev-target.ts`), called from `src/middleware.ts`. They only switch on when the Worker has `EMDASH_DEV_TARGET=prod`, which only the generated config sets.
 
 ## Undoing mistakes
 
