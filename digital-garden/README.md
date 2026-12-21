@@ -2,6 +2,10 @@
 
 Blog ideas for adamslaker.dev, kept in public. An idea starts as one sentence and grows here, a little at a time, until it's ready to become a post.
 
+## Guiding idea
+
+Every post ties back to an old idea, then calls out what's actually new. If there's no old idea, say it's something new. See [_guiding-idea.md](_guiding-idea.md).
+
 ## How an idea grows
 
 Each idea is one Markdown file with a `stage` in its front matter.

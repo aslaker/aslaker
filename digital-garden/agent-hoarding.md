@@ -69,6 +69,8 @@ From a voice call on Dec 21, 2026. Quotes are Adam's words, lightly cleaned up f
 
 ### Related
 
+- [Guiding idea: old idea first, then what's new](_guiding-idea.md): this series is a clean case of it.
+
 - [How much to understand what agents build](how-much-to-understand-what-agents-build.md): the other side of the same problem. There, what the agent built is a black box to him; here, what the agent left behind outlives its reasons.
 
 ### Open questions
