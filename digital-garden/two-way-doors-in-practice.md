@@ -1,7 +1,7 @@
 ---
 stage: seed
 planted: 2026-12-10
-tended: 2026-12-11
+tended: 2026-12-21
 title:
 point:
 audience:
@@ -24,6 +24,7 @@ From a voice brainstorm on Dec 10, 2026. Quotes are Adam's words, lightly cleane
 ### Related
 
 - [Teaching an agent my voice](teaching-an-agent-my-voice.md): tunes voice rules from his edits the way this one tunes the classifier's rules from real PRs.
+- [How much to understand what agents build](how-much-to-understand-what-agents-build.md): asked where this classifier draws the line between medium and high, he couldn't say, because agents built it.
 
 ### Start with my personal site
 
@@ -67,6 +68,16 @@ From a voice brainstorm on Dec 10, 2026. Quotes are Adam's words, lightly cleane
 - Example: small UI enhancements now auto-merge "because now I have a verify step that actually posts screenshot proof to show what was changed. So I don't actually need to spin it up and look at it anymore."
 - He still glances at the screenshots for content changes and "pretty much any significant changes to the UI." Small updates and color changes: "I'm fine with auto merging."
 - Possible angle (Claude's framing, which he didn't push back on): you widen auto-merge by making trust cheaper to earn, with evidence like screenshots, not by caring less.
+
+### How others tier agent PRs (research, Dec 21, 2026)
+
+Gathered by Claude from public write-ups after a voice call. These are research notes, not Adam's opinions.
+
+- **Vercel:** an LLM classifier labels each PR high or low risk, and low risk is approved with no human. 58% of PRs in their largest monorepo now merge without human review, with zero reverts across 671 auto-approved PRs. Auth, payments, data and infrastructure changes are always high, and so is any PR over 100 files. Paths with code owners always need a human, and the classifier fails open to human review. ([Vercel](https://vercel.com/blog/58-percent-of-prs-in-our-largest-monorepo-merge-without-human-review))
+- **Path rules as the floor:** a common pattern is that fixed path rules set the minimum tier, an AI reviewer may raise a tier but never lower it, the author (human or agent) never grades its own work, and the agent can't edit the rules that grade it. ([AI Pattern Book](https://aipatternbook.com/risk-based-review))
+- **Cognition's Devin Bots** auto-merge low-risk work. The critique: most teams never wrote down what low risk means. ([devdot](https://www.devdot.co/blog/devin-bots-auto-merge-low-risk-changes-define-low-risk-in-code))
+- **Reversibility is scored apart from size.** A tiny feature flag default change can be a one-way door, and a huge docs change can be a two-way door.
+- **The catch**, which Adam asked to keep in: nearly all of this evidence comes from the companies that built or sell these systems. There are no independent studies behind it yet. He called it "something worth considering."
 
 ### Open questions
 
