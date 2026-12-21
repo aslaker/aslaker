@@ -47,6 +47,10 @@ npm run test:run # Run tests once
 - `docs/plans/2026-12-07-emdash-blog.md` - EmDash blog setup and launch steps
 - `plugins/writing-studio/` - Writing Studio, a native EmDash plugin registered only under `astro dev` (admin page at `/_emdash/admin/plugins/writing-studio/studio`). Currently a prototype on synthetic data; design in `docs/plans/2026-12-15-writing-studio.md`
 - `.claude/skills/creating-plugins/` - EmDash's own skill for writing plugins; follow it when working on `plugins/`
+- `src/lib/garden.ts` - Loads the seeds in `digital-garden/` (Vite glob, server-only); `src/lib/garden-status.ts` merges them with live status (pure); `src/lib/garden-read.ts` reads EmDash on the Worker; `src/lib/garden-markdown.ts` renders a seed's notes
+- `src/pages/garden/` + `src/components/garden/` - The digital garden (`/garden`, `/garden/<slug>`), the home hero's `ThinkingLine` and the blog's `GardenStrip`. `GET /api/garden/status` (`src/pages/api/garden/status.ts`) is read-only JSON the prerendered home page polls
+- `garden_status` - Hidden EmDash collection in `seed/seed.json`: one entry per seed (entry slug = seed slug) with `last_thought_at` and `active_until`. Agents write it through EmDash's REST API or MCP `content_update` with a personal access token; the site adds no write endpoint or secret. Only the two dates are read from it; titles and text come from the repo
+- `scripts/garden-ping.mjs` - `node scripts/garden-ping.mjs <slug> [--done]` marks a seed as being thought about (needs `EMDASH_URL`, `EMDASH_TOKEN`). `scripts/garden-sync.mjs [--apply]` creates missing `garden_status` entries after new seeds deploy. Agents point them only at local dev (`http://localhost:4321`), never production
 
 **Component Organization:**
 - `src/components/shell/` - Layout components (AppShell, navigation, mobile menu, font selector)
@@ -81,7 +85,7 @@ npm run test:run # Run tests once
 - All site content is defined in `src/data/site-data.ts` as typed constants
 - PortfolioApp imports data and passes to section components as props
 - Contact form submits to HubSpot API (portal/form IDs in PortfolioApp.tsx)
-- Blog ideas live in `digital-garden/`, one Markdown file per idea with a `stage` (seed, growing, ready, published); see its README. The folder isn't part of the site build
+- Blog ideas live in `digital-garden/`, one Markdown file per idea with a `stage` (seed, growing, ready, published); see its README. They ship with the build and show at `/garden` (`listed: false` hides one)
 
 **Testing:**
 - Vitest with jsdom environment

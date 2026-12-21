@@ -4,6 +4,7 @@ import { Mail, Code2 } from 'lucide-react'
 import { Github, Linkedin } from '../../ui/BrandIcons'
 import { decodeDuration, decodeFrame, prefersReducedMotion, typedLength } from '../../../lib/motion'
 import { trackPointer } from '../../../lib/pointer'
+import { ThinkingLine } from '../../garden/ThinkingLine'
 
 interface HeroProps {
   hero: HeroType
@@ -125,6 +126,9 @@ export function Hero({
 
       {/* Content */}
       <div className="relative z-10 mx-auto max-w-4xl px-6 text-center">
+        {/* What Adam is thinking about, live from the digital garden. Fills in after load. */}
+        <ThinkingLine className="mb-6" />
+
         <p className="mb-8 font-mono text-sm tracking-wider" style={{ color: 'rgba(var(--theme-primary-dark-rgb), 0.75)' }}>
           <span style={{ color: 'var(--theme-secondary)' }}>&gt;</span> initializing portfolio...{' '}
           <span

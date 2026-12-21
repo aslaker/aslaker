@@ -2,15 +2,19 @@ import { useState, useCallback } from 'react'
 import { BlogList } from './sections/blog'
 import type { Tag } from './sections/blog'
 import type { Writing } from '../types'
+import type { SeedStatus } from '../lib/garden-status'
+import { GardenStrip } from './garden/GardenStrip'
 
 interface BlogListPageProps {
   /** Published posts, newest first (loaded from EmDash by the Astro page) */
   writings: Writing[]
   /** Tags to offer as filters */
   tags: string[]
+  /** Digital-garden status for the strip above the posts (read by the Astro page) */
+  garden?: { statuses: SeedStatus[]; now: number }
 }
 
-export function BlogListPage({ writings, tags }: BlogListPageProps) {
+export function BlogListPage({ writings, tags, garden }: BlogListPageProps) {
   const [activeTag, setActiveTag] = useState<Tag | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -52,6 +56,7 @@ export function BlogListPage({ writings, tags }: BlogListPageProps) {
 
       {/* Main content with top padding for fixed nav */}
       <div className="pt-16">
+        {garden && <GardenStrip statuses={garden.statuses} now={garden.now} />}
         <BlogList
           writings={writings}
           tags={tags}

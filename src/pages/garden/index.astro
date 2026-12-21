@@ -1,0 +1,21 @@
+---
+import GardenDocument from '../../components/garden/GardenDocument.astro'
+import { GardenPage } from '../../components/garden/GardenPage'
+import { seeds } from '../../lib/garden'
+import { readGardenStatus } from '../../lib/garden-read'
+
+// Rendered on the Worker: seeds ship with the build, and their live status
+// comes from EmDash's garden_status collection on each request.
+const { statuses, cacheHint, now } = await readGardenStatus()
+if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
+
+const cards = seeds.map(({ body: _body, ...card }) => card)
+---
+
+<GardenDocument
+	title="Digital garden | Adam Slaker"
+	description="Blog ideas grown in public, from one-sentence seeds to published posts, with what Adam is thinking about right now."
+	path="/garden"
+>
+	<GardenPage seeds={cards} statuses={statuses} now={now} client:load />
+</GardenDocument>

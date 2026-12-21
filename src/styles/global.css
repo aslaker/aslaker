@@ -189,6 +189,29 @@
 	50% { opacity: 1; }
 }
 
+/* Digital garden: a plant someone is thinking about sways from its base and glows. */
+@keyframes fx-sway {
+	0%, 100% { transform: rotate(-3deg); }
+	50% { transform: rotate(3deg); }
+}
+
+@keyframes fx-glow-pulse {
+	0%, 100% { opacity: 0.35; transform: scale(0.9); }
+	50% { opacity: 0.8; transform: scale(1.05); }
+}
+
+.garden-plant-sway {
+	transform-box: fill-box;
+	transform-origin: 50% 100%;
+	animation: fx-sway 3.2s ease-in-out infinite;
+}
+
+.garden-plant-glow {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: fx-glow-pulse 2.4s ease-in-out infinite;
+}
+
 /* Theme-aware colors for hover states, usable with variants (hover:theme-glow). */
 @utility theme-text {
 	color: var(--theme-primary);
@@ -406,7 +429,9 @@
 	.animate-pulse,
 	.animate-spin,
 	.animate-blink,
-	.animate-wave {
+	.animate-wave,
+	.garden-plant-sway,
+	.garden-plant-glow {
 		animation: none !important;
 	}
 
