@@ -18,11 +18,21 @@ From a voice call on Dec 21, 2026. Quotes are Adam's words, lightly cleaned up f
 
 ### Maybe the first of a series
 
-- A possible series on agent failure patterns that look a lot like human ones. His framing, said lightly: "for lack of a better term, we're seeing some agentic psychosis, which is not all that different than what we see in human beings."
+- A possible series on agent failure patterns that look a lot like human ones, "not all that different than what we see in human beings." He first called it "agentic psychosis" ("for lack of a better term"), then dropped that term (see below).
 - "We're seeing some of these patterns of hoarding."
 - A second pattern he named: "being confidently wrong about something when it doesn't have all the context."
 - "Let's outline some of these things maybe individually even. Like, I think agent hoarding is a great one."
 - He framed it as something to help the model get better at, not a dig: "this is just like something that's part of the model, right? And I want to help you get better at this."
+
+### Possible titles and framing
+
+- Working title for the series: **"Your agent has cognitive biases."** He said "I think we're getting closer." Hoarding maps to status quo bias, and confidently wrong maps to overconfidence bias (the mapping was Claude's suggestion).
+- What he wants from the hook: eye-catching but accurate.
+- "Agents are not always right... they seem magical when it first happens... we really do have to continue to critically think about it."
+- "How can I find something that highlights agents as just as wrong as we can be? While still being incredibly effective and very useful tools."
+- The tie to his first post: these patterns have existed for years. "How can we leverage solutions for these patterns... within the agentic space? That way, people don't think, 'Oh my gosh, all this agent stuff is brand new.' It's not. We have the answers for this or many of these things already."
+- Candidates he passed on: "psychosis" (eye-catching, but flippant and not inclusive), "superstitions" (misleading), "bad habits" (doesn't strike him).
+- He wants to keep exploring this angle.
 
 ### Where it came from: repo discipline
 
