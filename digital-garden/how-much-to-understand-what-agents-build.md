@@ -29,6 +29,7 @@ From a voice call on Dec 21, 2026. Quotes are Adam's words, lightly cleaned up f
 ### Related
 
 - [Two-way doors in practice](two-way-doors-in-practice.md): the classifier this came up about. It already lists "what exactly does the Tasterra classifier check?" as an open question.
+- [Agent hoarding](agent-hoarding.md): agents keep every comment and doc, so stale context outlives its reasons.
 
 ### Open questions
 
