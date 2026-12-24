@@ -4,7 +4,7 @@ location: CLAUDE.md:46
 source_spec: `tickets/story-adam-drafts-a-garden-idea-with-the-drafter-streamed-and-save-plan.md`
 severity: low
 reason: CLAUDE.md line 46 says "Currently a prototype on synthetic data". Story 1 wired the garden and Drafts lists and a real Drafter (Agent SDK, local Claude Code login) through the dev-only /__studio middleware, which keeps sessions in .studio/sessions/<slug>/, and `npm run build` now also runs scripts/check-no-studio.mjs. The fix edits an agent-context file, so the follow-up review deferred it.
-status: open
+status: done
 
 ### DW-2: A very long post's content_create result might reach the hand-off cut short, so it fails to parse after EmDash created the post.
 origin: spec-deferred 800c79a771b2
@@ -20,4 +20,4 @@ location: CLAUDE.md:46; plugins/writing-studio/package.json:5; docs/plans/2026-1
 source_spec: `tickets/story-adam-shapes-a-seed-into-a-ready-idea-with-clio-and-the-skept-plan.md`
 severity: low
 reason: CLAUDE.md line 46 says "Currently a prototype on synthetic data" (open as DW-1 since story 1). plugins/writing-studio/package.json's description starts "PROTOTYPE.", and docs/plans/2026-12-15-writing-studio.md says "clickable prototype with mock data ... Ready for story 1". Story 3 deleted mock.ts and synthetic.ts and made shaping real, so nothing synthetic is left. The fix edits an agent-context file, so the review deferred it.
-status: open
+status: done

@@ -15,6 +15,8 @@ import type { QueryFn } from "../server/agent.ts";
 import { createStudioMiddleware } from "../server/middleware.ts";
 import {
   createdPost,
+  fakeEmdash,
+  fakeGit,
   handOffReply,
   makeRepo,
   messageStart,
@@ -31,6 +33,7 @@ import {
   getSession,
   handOff,
   pinVersion,
+  retryPr,
   sendTurn,
   startSession,
   stopTurn,
@@ -57,7 +60,9 @@ async function serve(
   phase?: "shaping" | "drafting",
 ) {
   const { root, cleanup } = await makeRepo();
-  const handle = createStudioMiddleware({ root, query });
+  // The hand-off's slug lookup goes to a fake EmDash, not the stubbed global fetch,
+  // and its PR step to a fake git and gh.
+  const handle = createStudioMiddleware({ root, query, fetch: fakeEmdash().fetch, run: fakeGit().run });
   const server: Server = createServer((req, res) =>
     handle(req, res, () => {
       res.statusCode = 404;
@@ -209,7 +214,10 @@ describe("pinVersion and handOff", () => {
       postId: "01POST",
       slug: TITLED,
       firstDraft: "written",
+      pr: { url: expect.stringMatching(/^https:\/\/github\.com\//) },
     });
+    // Already recorded: a retry answers the session as it is.
+    expect((await retryPr(TITLED)).session.handoff?.pr).toMatchObject({ url: expect.any(String) });
   });
 
   it("throws StudioApiError with the server's status and reason", async () => {
@@ -221,6 +229,7 @@ describe("pinVersion and handOff", () => {
     expect(noPin).toBeInstanceOf(StudioApiError);
     expect(noPin).toMatchObject({ status: 409, message: "Pin a version first" });
 
+    await expect(retryPr(TITLED)).rejects.toMatchObject({ status: 409 });
     await pinVersion(TITLED, 1);
     await expect(handOff(TITLED)).rejects.toMatchObject({
       status: 412,
