@@ -9,6 +9,7 @@ import { defineConfig } from 'astro/config';
 import emdash from 'emdash/astro';
 import { writingStudioPlugin } from '@local/emdash-writing-studio';
 import { writingStudioDev } from '@local/emdash-writing-studio/dev';
+import { DEV_PROD_CONFIG_PATH, DEV_TARGET_VAR, parseDevTarget } from './src/lib/dev-target.ts';
 
 // The Writing Studio (PROTOTYPE) exists only under `astro dev`, and
 // `npm run build` fails if dist/ has studio code. writingStudioDev() checks
@@ -29,6 +30,17 @@ const devPort = Number(
 			: process.argv[portFlag + 1],
 );
 
+// `npm run dev:prod` (scripts/dev-prod.mjs) sets EMDASH_DEV_TARGET=prod and
+// writes a copy of wrangler.jsonc with the DB and MEDIA bindings marked
+// remote. Pointing the adapter at that copy connects them to production.
+// Unset (npm run dev, build, deploy) keeps wrangler.jsonc as is.
+// See docs/dev-against-production.md.
+const devTarget = parseDevTarget(process.env[DEV_TARGET_VAR]);
+// A build would bake the remote config (and its prod-mode vars) into dist/.
+if (devTarget === 'prod' && !isDev) {
+	throw new Error(`${DEV_TARGET_VAR}=prod is for \`astro dev\` only (npm run dev:prod). Unset it to build or deploy.`);
+}
+
 // https://astro.build/config
 //
 // The home page is prerendered (`export const prerender = true` in
@@ -37,7 +49,7 @@ const devPort = Number(
 export default defineConfig({
 	site: 'https://adamslaker.dev',
 	output: 'server',
-	adapter: cloudflare(),
+	adapter: cloudflare(devTarget === 'prod' ? { configPath: DEV_PROD_CONFIG_PATH } : {}),
 	server: { port: devPort },
 	integrations: [
 		react(),

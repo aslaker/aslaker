@@ -1,5 +1,8 @@
 # Copy to .dev.vars for local dev. Wrangler reads it in place of the
-# production vars in wrangler.jsonc.
+# production vars in wrangler.jsonc. Both `npm run dev` and `npm run dev:prod`
+# use it (dev:prod links it into .wrangler/ next to its generated config).
+# dev:prod needs nothing here: remote D1/R2 use your `wrangler login`. See
+# docs/dev-against-production.md.
 
 # No SITE_URL needed: under `astro dev`, astro.config.mjs sets EmDash's
 # siteUrl to http://localhost:<dev port> (4321, or whatever --port says).
