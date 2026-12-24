@@ -14,3 +14,10 @@
 # (/_emdash/admin/settings/api-tokens) with the scopes content:read,
 # content:write and schema:read.
 # EMDASH_TOKEN=
+
+# Optional. Which EmDash the Writing Studio hand-off creates the draft in, as
+# an origin with no path. Unset, it's this dev server's local EmDash. To
+# hand off to production, set it and make EMDASH_TOKEN a production token
+# (created in the production admin). "Open in editor" then links there.
+# Read fresh on each hand-off, like EMDASH_TOKEN.
+# EMDASH_URL=https://adamslaker.dev

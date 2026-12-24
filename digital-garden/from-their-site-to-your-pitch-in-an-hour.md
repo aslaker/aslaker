@@ -1,10 +1,10 @@
 ---
-stage: seed
+stage: ready
 planted: 2026-12-10
-tended: 2026-12-10
-title:
-point:
-audience:
+tended: 2026-12-24
+title: Redesign Their Site Before You Pitch Them
+point: "Skip the cold email: redesign the prospect's own site before you pitch, because a skill makes that cheap enough (about an hour) to do for every prospect."
+audience: Freelance developers and small agency owners selling web work to local service businesses
 post:
 ---
 
@@ -44,3 +44,9 @@ A roofer scans the QR code on a mailer and sees their own business, redesigned.
 
 - Real numbers for section 8: minutes and dollars per prospect.
 - Keep every prospect's name and site out of the post and this file, since the repo is public.
+
+## Shaping notes (2026-12-24)
+
+- You: Help me shape this idea.
+- Clio proposed the title "Redesign Their Site Before You Pitch Them".
+- The Skeptic proposed the point "Skip the cold email: redesign the prospect's own site before you pitch, because a skill makes that cheap enough (about an hour) to do for every prospect." and the audience "Freelance developers and small agency owners selling web work to local service businesses".

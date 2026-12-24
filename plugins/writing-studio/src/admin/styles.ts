@@ -1,4 +1,4 @@
-// Inline styles on Kumo's theme variables, so the prototype follows the
+// Inline styles on Kumo's theme variables, so the studio follows the
 // admin's light and dark themes without depending on the host's Tailwind build.
 import type * as React from "react";
 

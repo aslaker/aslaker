@@ -147,6 +147,9 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
  * Runs the hand-off agent. Success needs a content_create tool result that
  * names the post; once one arrives, a later failure (a stop, a crash) can't
  * undo it, so the caller records the post and never creates a second one.
+ * EmDash can create the post before its result arrives (a stop, a dropped
+ * connection), so a failure here doesn't mean there's no post: the caller
+ * looks the slug up with lookupPost and finishes from what it finds.
  */
 export async function runHandOff({
 	prompt,
@@ -202,3 +205,143 @@ export async function runHandOff({
 		error: resultError ?? toolError ?? (lastText || "The hand-off agent finished without creating the post"),
 	};
 }
+
+/**
+ * The EmDash origin an EMDASH_URL value names: http(s), with no path, query,
+ * fragment or credentials ("https://adamslaker.dev/" is fine). Null when the
+ * value isn't one. The value itself never goes into an error message.
+ */
+export function emdashBase(value: string): string | null {
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+	if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
+	return url.origin;
+}
+
+/** The MCP endpoint of the EmDash at `base`. */
+export const mcpUrlOf = (base: string) => `${base}/_emdash/api/mcp`;
+
+/** A post as content_get gives it, with what the hand-off compares. */
+export interface FoundPost {
+	postId: string;
+	slug: string;
+	status?: string;
+	title?: string;
+}
+
+export type Lookup = { found: false } | { found: true; post: FoundPost };
+
+const LOOKUP_TIMEOUT_MS = 15_000;
+
+/** The JSON-RPC message answering `id`, from a JSON body or server-sent events. */
+function rpcAnswer(text: string, id: number): Record<string, unknown> | null {
+	const candidates: unknown[] = [];
+	const trimmed = text.trim();
+	if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+		try {
+			candidates.push(JSON.parse(trimmed));
+		} catch {
+			return null;
+		}
+	} else {
+		// Server-sent events: one JSON message per event, on its data lines.
+		for (const event of text.replace(/\r\n?/g, "\n").split("\n\n")) {
+			const data = event
+				.split("\n")
+				.filter((l) => l.startsWith("data:"))
+				.map((l) => l.slice(5).replace(/^ /, ""))
+				.join("\n");
+			if (!data) continue;
+			try {
+				candidates.push(JSON.parse(data));
+			} catch {
+				// Not JSON: skip it.
+			}
+		}
+	}
+	const all = candidates.flatMap((c) => (Array.isArray(c) ? c : [c]));
+	return (all.find((m) => isObject(m) && m.id === id && ("result" in m || "error" in m)) as Record<string, unknown>) ?? null;
+}
+
+/**
+ * Looks the post with `slug` up in EmDash: one read-only content_get on
+ * posts, sent as a single stateless JSON-RPC call (no MCP session). Answers
+ * found or not found, and throws on anything else (a status that isn't 2xx,
+ * a network error, an answer it can't read). Error messages never carry the
+ * token.
+ */
+export async function lookupPost({
+	mcpUrl,
+	token,
+	slug,
+	fetch: fetchFn,
+	signal,
+}: {
+	mcpUrl: string;
+	token: string;
+	slug: string;
+	fetch: typeof fetch;
+	signal?: AbortSignal;
+}): Promise<Lookup> {
+	const id = 1;
+	const timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
+	const res = await fetchFn(mcpUrl, {
+		method: "POST",
+		headers: {
+			Authorization: `Bearer ${token}`,
+			"Content-Type": "application/json",
+			Accept: "application/json, text/event-stream",
+		},
+		// Hard-coded: the middleware's own call only ever reads one post.
+		body: JSON.stringify({
+			jsonrpc: "2.0",
+			id,
+			method: "tools/call",
+			params: { name: "content_get", arguments: { collection: "posts", id: slug } },
+		}),
+		signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+	});
+	const text = await res.text();
+	if (!res.ok) throw new Error(`EmDash answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`);
+	const answer = rpcAnswer(text, id);
+	if (!answer) throw new Error(`EmDash's answer wasn't a JSON-RPC result: ${text.slice(0, 200)}`);
+	if (isObject(answer.error)) {
+		const message = typeof answer.error.message === "string" ? answer.error.message : "unknown error";
+		throw new Error(`EmDash answered with an error: ${message}`);
+	}
+	const toolResult = isObject(answer.result) ? answer.result : {};
+	const body = resultText(toolResult.content);
+	if (toolResult.isError) {
+		if (body.includes("[NOT_FOUND]")) return { found: false };
+		throw new Error(body.slice(0, 300) || "content_get failed");
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(body);
+	} catch {
+		throw new Error(`content_get answered with something other than JSON: ${body.slice(0, 200)}`);
+	}
+	const item = isObject(parsed) && isObject(parsed.item) ? parsed.item : null;
+	if (!item || typeof item.id !== "string" || !item.id || typeof item.slug !== "string") {
+		throw new Error(`content_get answered without a post id and slug: ${body.slice(0, 200)}`);
+	}
+	const data = isObject(item.data) ? item.data : {};
+	return {
+		found: true,
+		post: {
+			postId: item.id,
+			slug: item.slug,
+			...(typeof item.status === "string" ? { status: item.status } : {}),
+			...(typeof data.title === "string" ? { title: data.title } : {}),
+		},
+	};
+}
+
+/** Whether a looked-up post is this hand-off's draft: same slug and title, still a draft. */
+export const isHandOffDraft = (post: FoundPost, expected: Pick<Expected, "slug" | "title">) =>
+	post.slug === expected.slug && post.status === "draft" && post.title === expected.title;
