@@ -7,6 +7,7 @@ import type {
 	DraftFile,
 	DraftItem,
 	GardenEntry,
+	HandoffProgress,
 	ReplyEvent,
 	SessionView,
 	ShapeResult,
@@ -89,6 +90,15 @@ export const pinVersion = (slug: string, version: number) =>
  * Throws StudioApiError with the server's reason (409, 412, 502).
  */
 export const handOff = (slug: string) => request<SessionView>(`${sessionPath(slug)}/hand-off`, post({}));
+
+/**
+ * Runs the first-draft PR step again after it failed. Answers the session
+ * with the new `handoff.pr`; throws StudioApiError (409 not handed off or busy).
+ */
+export const retryPr = (slug: string) => request<SessionView>(`${sessionPath(slug)}/pr`, post({}));
+
+/** The running hand-off's or PR retry's steps; `{ steps: [] }` when none runs. */
+export const getProgress = (slug: string) => request<HandoffProgress>(`${sessionPath(slug)}/progress`);
 
 /** EmDash's draft posts, for the Drafts tab. Uses the admin's session. */
 export async function getEmDashDrafts(): Promise<DraftItem[]> {

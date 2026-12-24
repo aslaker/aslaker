@@ -35,6 +35,8 @@ const api = vi.hoisted(() => ({
   stopTurn: vi.fn(),
   pinVersion: vi.fn(),
   handOff: vi.fn(),
+  retryPr: vi.fn(),
+  getProgress: vi.fn(),
   getGardenFile: vi.fn(),
   writeShape: vi.fn(),
   beginDrafting: vi.fn(),
@@ -99,6 +101,7 @@ beforeEach(() => {
   api.getDrafts.mockResolvedValue([]);
   api.getEmDashDrafts.mockResolvedValue([]);
   api.sendTurn.mockResolvedValue({ type: "done" });
+  api.getProgress.mockResolvedValue({ steps: [] });
 });
 
 /** Opens the page on the idea's drafting session. */
@@ -339,6 +342,161 @@ describe("StudioPage hand-off", () => {
     );
   });
 
+  it("links to the EmDash the hand-off went to, and says when it recovered an existing draft", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(
+      view([...firstRound, ...secondRound], {
+        pinned: 2,
+        handoff: { ...handoff, emdashUrl: "https://adamslaker.dev", recovered: true },
+      }),
+    );
+
+    expect(screen.getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "https://adamslaker.dev/_emdash/admin/content/posts/01POSTID",
+    );
+    expect(screen.getByText(/Recovered the existing EmDash draft\./)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`Saved to blog-drafts/${SLUG}\\.md`))).toBeInTheDocument();
+  });
+
+  it("links the first-draft PR the hand-off opened", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    const url = "https://github.com/aslaker/adamslaker.dev/pull/99";
+    await open(view([...firstRound, ...secondRound], { pinned: 2, handoff: { ...handoff, pr: { url, at } } }));
+
+    expect(screen.getByRole("link", { name: /Opened PR/ })).toHaveAttribute("href", url);
+    expect(screen.queryByText(/PR not opened/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+  });
+
+  it("says why the PR didn't open and retries it, then links it", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    const failed = { ...handoff, pr: { error: "git push failed: fatal: network down", at } };
+    await open(view([...firstRound, ...secondRound], { pinned: 2, handoff: failed }));
+    expect(screen.getByText("PR not opened: git push failed: fatal: network down")).toBeInTheDocument();
+
+    let answer!: (v: SessionView) => void;
+    api.retryPr.mockReturnValue(new Promise<SessionView>((r) => (answer = r)));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(api.retryPr).toHaveBeenCalledWith(SLUG);
+    expect(await screen.findByRole("button", { name: /Retrying/ })).toBeDisabled();
+
+    const url = "https://github.com/aslaker/adamslaker.dev/pull/99";
+    await act(async () =>
+      answer(view([...firstRound, ...secondRound], { pinned: 2, handoff: { ...handoff, pr: { url, at } } })),
+    );
+    expect(screen.getByRole("link", { name: /Opened PR/ })).toHaveAttribute("href", url);
+    expect(screen.queryByText(/PR not opened/)).not.toBeInTheDocument();
+  });
+
+  it("shows why a Retry couldn't run and keeps Retry enabled", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(
+      view([...firstRound, ...secondRound], { pinned: 2, handoff: { ...handoff, pr: { error: "nothing to commit", at } } }),
+    );
+    api.retryPr.mockRejectedValue(new Error("The hand-off or a PR attempt is already running for this idea"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/already running/);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByText("PR not opened: nothing to commit")).toBeInTheDocument();
+  });
+
+  it("lists the hand-off's steps while it runs: all waiting but the first before the server answers", async () => {
+    api.handOff.mockReturnValue(new Promise(() => {}));
+    api.getProgress.mockReturnValue(new Promise(() => {}));
+    await open(view([...firstRound, ...secondRound], { pinned: 2 }));
+
+    fireEvent.click(createButton());
+    const list = await screen.findByRole("list", { name: "Progress" });
+    expect(list).toHaveAttribute("aria-live", "polite");
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Check EmDash for this post: in progress",
+      "Create the EmDash draft: waiting",
+      "Save the first draft and link the idea: waiting",
+      "Commit the first draft: waiting",
+      "Push the branch: waiting",
+      "Open the PR: waiting",
+    ]);
+    expect(screen.getByRole("button", { name: /Creating…/ })).toBeDisabled();
+    expect(screen.queryByText(/Saving the first draft and creating the post/)).not.toBeInTheDocument();
+    expect(api.getProgress).toHaveBeenCalledWith(SLUG);
+  });
+
+  it("shows each step's state from the server's progress", async () => {
+    let answer!: (v: SessionView) => void;
+    api.handOff.mockReturnValue(new Promise<SessionView>((r) => (answer = r)));
+    api.getProgress.mockResolvedValue({
+      steps: [
+        { id: "lookup", label: "Check EmDash for this post", state: "done" },
+        { id: "create", label: "Create the EmDash draft", state: "skipped" },
+        { id: "save", label: "Save the first draft and link the idea", state: "done" },
+        { id: "commit", label: "Commit the first draft", state: "done" },
+        { id: "push", label: "Push the branch", state: "failed" },
+        { id: "pr", label: "Open the PR", state: "pending" },
+      ],
+    });
+    await open(view([...firstRound, ...secondRound], { pinned: 2 }));
+
+    fireEvent.click(createButton());
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Progress" })).toHaveTextContent("Push the branch(failed)"),
+    );
+    const items = within(screen.getByRole("list", { name: "Progress" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(items).toEqual([
+      "Check EmDash for this post: done",
+      "Create the EmDash draft(skipped)",
+      "Save the first draft and link the idea: done",
+      "Commit the first draft: done",
+      "Push the branch(failed)",
+      "Open the PR: waiting",
+    ]);
+
+    await act(async () => answer(view([...firstRound, ...secondRound], { pinned: 2, handoff })));
+    expect(screen.queryByRole("list", { name: "Progress" })).not.toBeInTheDocument();
+  });
+
+  it("lists commit, push and PR while a PR retry runs", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(
+      view([...firstRound, ...secondRound], { pinned: 2, handoff: { ...handoff, pr: { error: "nothing to commit", at } } }),
+    );
+    api.retryPr.mockReturnValue(new Promise(() => {}));
+    api.getProgress.mockResolvedValue({
+      steps: [
+        { id: "commit", label: "Commit the first draft", state: "done" },
+        { id: "push", label: "Push the branch", state: "running" },
+        { id: "pr", label: "Open the PR", state: "pending" },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: "Progress" }))
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Commit the first draft: done", "Push the branch: in progress", "Open the PR: waiting"]),
+    );
+    expect(screen.getByRole("button", { name: /Retrying…/ })).toBeDisabled();
+  });
+
+  it("keeps a relative editor link and no recovery note for a hand-off without them", async () => {
+    api.getGarden.mockResolvedValue([{ ...idea, status: "in EmDash" }]);
+    await open(view([...firstRound, ...secondRound], { pinned: 2, handoff }));
+
+    expect(screen.getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "/_emdash/admin/content/posts/01POSTID",
+    );
+    expect(screen.queryByText(/Recovered the existing EmDash draft/)).not.toBeInTheDocument();
+    // A hand-off from before the studio opened PRs shows no PR line.
+    expect(screen.queryByRole("link", { name: /Opened PR/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/PR not opened/)).not.toBeInTheDocument();
+  });
+
   it("shows the server's reason beside the button and keeps it enabled when the hand-off fails (REQ-31)", async () => {
     api.handOff.mockRejectedValue(new Error("EmDash didn't create the draft: [UNAUTHORIZED] Invalid token"));
     await open(view([...firstRound, ...secondRound], { pinned: 2 }));
@@ -392,7 +550,7 @@ describe("StudioPage hand-off", () => {
     expect(within(draft).getByRole("button", { name: "Pin v1" })).toBeEnabled();
 
     fireEvent.click(createButton());
-    expect(await screen.findByText("Saving the first draft and creating the post…")).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Progress" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
     expect(within(thread).getByRole("button", { name: "Pin v1" })).toBeDisabled();
     expect(within(draft).getByRole("button", { name: "Pin v1" })).toBeDisabled();

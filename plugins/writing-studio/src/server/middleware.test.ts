@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -12,16 +12,39 @@ import { AGENTS, READ_DENY_RULES, READ_TOOLS, SHAPING_ROLES, type QueryFn } from
 import { createInput, emdashBody } from "./handoff.ts";
 import { createStudioMiddleware } from "./middleware.ts";
 import {
+	assistant,
 	createdPost,
+	fakeEmdash,
+	fakeGit,
 	handOffReply,
 	makeRepo,
 	messageStart,
+	notInstalled,
+	PR_URL,
 	result,
 	systemInit,
 	textDelta,
 	untilAborted,
 } from "./test-fixtures.ts";
-import type { SessionFile, SessionView, ShapeResult, ShapingFields, TurnLine } from "./types.ts";
+import type { HandoffProgress, SessionFile, SessionView, ShapeResult, ShapingFields, TurnLine } from "./types.ts";
+
+/**
+ * A hold the next session write waits on, so a test can read the hand-off's
+ * progress after its last step and before the request ends.
+ */
+const writes = vi.hoisted(() => ({ hold: undefined as Promise<unknown> | undefined }));
+vi.mock("./files.ts", async (importOriginal) => {
+	const files = await importOriginal<typeof import("./files.ts")>();
+	return {
+		...files,
+		updateSession: async (...args: Parameters<typeof files.updateSession>) => {
+			const hold = writes.hold;
+			writes.hold = undefined;
+			if (hold) await hold;
+			return files.updateSession(...args);
+		},
+	};
+});
 
 const SLUG = "two-way-doors-in-practice";
 /** The idea with a title, so it can be handed off. */
@@ -120,12 +143,13 @@ function expectLockedDown(options: Options, root: string) {
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
+	writes.hold = undefined;
 	while (cleanups.length) await cleanups.pop()!();
 });
 
-async function setup(query: QueryFn = stubQuery().query) {
+async function setup(query: QueryFn = stubQuery().query, emdash = fakeEmdash(), git = fakeGit()) {
 	const { root, cleanup } = await makeRepo();
-	const handle = createStudioMiddleware({ root, query });
+	const handle = createStudioMiddleware({ root, query, fetch: emdash.fetch, run: git.run });
 	const server = createServer((req, res) =>
 		handle(req, res, () => {
 			res.statusCode = 418;
@@ -154,7 +178,7 @@ async function setup(query: QueryFn = stubQuery().query) {
 			.map((l) => JSON.parse(l) as TurnLine);
 	const session = async (slug = SLUG) => JSON.parse(await readFile(sessionFile("session.json", slug), "utf8")) as SessionFile;
 	const start = (slug = SLUG) => call("/sessions", { method: "POST", json: { slug } });
-	return { root, base, host, call, sessionFile, turns, session, start };
+	return { root, base, host, call, sessionFile, turns, session, start, emdash, git };
 }
 
 type Call_ = Awaited<ReturnType<typeof setup>>["call"];
@@ -731,10 +755,13 @@ describe("hand-off", () => {
 	};
 
 	/** A titled idea with two versions, v2 pinned, and a token in .dev.vars. */
-	async function ready(stub = stubQuery(), { token = true } = {}) {
-		const env = await setup(stub.query);
+	async function ready(
+		stub = stubQuery(),
+		{ token = true, emdash = fakeEmdash(), vars = "", git = fakeGit({ branch: `blog/${TITLED}` }) } = {},
+	) {
+		const env = await setup(stub.query, emdash, git);
 		const { call, root, start } = env;
-		if (token) await writeFile(path.join(root, ".dev.vars"), `SITE_URL=http://x\nEMDASH_TOKEN=${TOKEN}\n`);
+		if (token) await writeFile(path.join(root, ".dev.vars"), `SITE_URL=http://x\nEMDASH_TOKEN=${TOKEN}\n${vars}`);
 		await start(TITLED);
 		await turnAll(call, "Write the first draft.", { slug: TITLED, target: "drafter" });
 		await turnAll(call, "Again", { slug: TITLED, target: "drafter" });
@@ -746,12 +773,19 @@ describe("hand-off", () => {
 	}
 
 	it("writes the first draft, creates the post through the agent, links the idea and locks the session (REQ-26 to REQ-29)", async () => {
-		const { call, host, stub, gardenPath, draftPath, handOff, gardenBefore, session, root } = await ready();
+		const { call, host, stub, gardenPath, draftPath, handOff, gardenBefore, session, root, emdash } = await ready();
 
 		const res = await handOff();
 		expect(res.status).toBe(200);
 		const view = (await res.json()) as SessionView;
-		const handoff = { postId: "01POST", slug: TITLED, status: "draft", at: expect.any(String), firstDraft: "written" };
+		const handoff = {
+			postId: "01POST",
+			slug: TITLED,
+			status: "draft",
+			at: expect.any(String),
+			firstDraft: "written",
+			pr: { url: PR_URL, at: expect.any(String) },
+		};
 		expect(view.session.handoff).toEqual(handoff);
 		expect((await session(TITLED)).handoff).toEqual(handoff);
 
@@ -781,6 +815,11 @@ describe("hand-off", () => {
 				toolUseID: "t",
 			} as never),
 		).toEqual({ behavior: "allow" });
+
+		// No EMDASH_URL: the lookup also goes to this dev server's EmDash, on posts only.
+		expect(emdash.calls.map((c) => [c.url, c.body.params])).toEqual([
+			[`http://${host}/_emdash/api/mcp`, { name: "content_get", arguments: { collection: "posts", id: TITLED } }],
+		]);
 
 		// REQ-29: the garden file gets post and nothing else.
 		const gardenAfter = await readFile(gardenPath, "utf8");
@@ -1004,6 +1043,548 @@ describe("hand-off", () => {
 		await call(`/sessions/${TITLED}/stop`, { method: "POST", json: {} });
 		await running.readAll();
 		expect(stub.of("handoff")).toEqual([]);
+	});
+
+	describe("progress", () => {
+		type Git = ReturnType<typeof fakeGit>;
+		const states = (p: HandoffProgress) => Object.fromEntries(p.steps.map((st) => [st.id, st.state]));
+		const gated = () => {
+			let release!: () => void;
+			const gate = new Promise<void>((r) => (release = r));
+			return { gate, release };
+		};
+		/** Holds `key` open until released; `reply` is what it answers then. */
+		const holdCommand = (git: Git, key: string, reply: { code?: number; stderr?: string } = {}) => {
+			const { gate, release } = gated();
+			git.on(key, async () => {
+				await gate;
+				return reply;
+			});
+			return release;
+		};
+
+		it("answers no steps when nothing runs, and each step's state while the hand-off runs", async () => {
+			const agent = gated();
+			const stub = stubQuery((c) => (c.agent === "handoff" ? { ...defaultScript(c), before: agent.gate } : defaultScript(c)));
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const releasePush = holdCommand(git, "git push");
+			const { call, handOff } = await ready(stub, { git });
+			const progress = async () => (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+
+			expect(await progress()).toEqual({ steps: [] });
+			const running = handOff();
+			await vi.waitFor(() => expect(stub.of("handoff")).toHaveLength(1));
+			const during = await progress();
+			expect(during.steps.map((st) => [st.id, st.label])).toEqual([
+				["lookup", "Check EmDash for this post"],
+				["create", "Create the EmDash draft"],
+				["save", "Save the first draft and link the idea"],
+				["commit", "Commit the first draft"],
+				["push", "Push the branch"],
+				["pr", "Open the PR"],
+			]);
+			expect(states(during)).toEqual({
+				lookup: "done",
+				create: "running",
+				save: "pending",
+				commit: "pending",
+				push: "pending",
+				pr: "pending",
+			});
+
+			agent.release();
+			await vi.waitFor(() => expect(git.keys()).toContain("git push"));
+			expect(states(await progress())).toEqual({
+				lookup: "done",
+				create: "done",
+				save: "done",
+				commit: "done",
+				push: "running",
+				pr: "pending",
+			});
+			releasePush();
+			expect((await running).status).toBe(200);
+			expect(await progress()).toEqual({ steps: [] });
+		});
+
+		it("skips create when it recovers the post already in EmDash", async () => {
+			const emdash = fakeEmdash();
+			emdash.posts.set(TITLED, { id: "01EARLIER", title: "Teaching an agent my voice" });
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const release = holdCommand(git, "git push");
+			const { call, handOff } = await ready(stubQuery(), { emdash, git });
+
+			const running = handOff();
+			await vi.waitFor(() => expect(git.keys()).toContain("git push"));
+			const during = (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+			expect(states(during)).toMatchObject({ lookup: "done", create: "skipped", save: "done", commit: "done", push: "running" });
+			release();
+			expect((await running).status).toBe(200);
+		});
+
+		it("marks push failed and leaves the PR step pending when the push fails", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const { gate, release } = gated();
+			// The PR result's session write waits, so the steps can be read after the push failed.
+			git.on("git push", () => {
+				writes.hold = gate;
+				return { code: 1, stderr: "fatal: network down" };
+			});
+			const { call, handOff } = await ready(stubQuery(), { git });
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+			const running = handOff();
+			await vi.waitFor(async () => {
+				const p = (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+				expect(states(p)).toEqual({
+					lookup: "done",
+					create: "done",
+					save: "done",
+					commit: "done",
+					push: "failed",
+					pr: "pending",
+				});
+			});
+			release();
+			expect((await running).status).toBe(200);
+			warned.mockRestore();
+		});
+
+		it("reports only commit, push and pr for a retry, with pr relabelled when it links the open PR", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			git.on("gh auth status", { code: 1, stderr: "not logged in" });
+			const { call, handOff } = await ready(stubQuery(), { git });
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+			expect((await handOff()).status).toBe(200);
+			warned.mockRestore();
+
+			git.on("gh auth status", { code: 0 });
+			git.on("gh pr list", { stdout: "https://github.com/o/r/pull/7\n" });
+			const { gate, release } = gated();
+			git.on("git push", () => {
+				writes.hold = gate;
+				return { code: 0 };
+			});
+			const retry = call(`/sessions/${TITLED}/pr`, { method: "POST", json: {} });
+			await vi.waitFor(async () => {
+				const p = (await (await call(`/sessions/${TITLED}/progress`)).json()) as HandoffProgress;
+				expect(p.steps).toEqual([
+					{ id: "commit", label: "Commit the first draft", state: "done" },
+					{ id: "push", label: "Push the branch", state: "done" },
+					{ id: "pr", label: "Link the open PR", state: "done" },
+				]);
+			});
+			release();
+			expect((await retry).status).toBe(200);
+			expect(await (await call(`/sessions/${TITLED}/progress`)).json()).toEqual({ steps: [] });
+		});
+	});
+
+	describe("the first-draft PR", () => {
+		const FIRST = `blog-drafts/${TITLED}.md`;
+		const GARDEN = `digital-garden/${TITLED}.md`;
+		const TITLE = "Teaching an agent my voice";
+		const argv = (git: ReturnType<typeof fakeGit>, key: string) => git.of(key).map((c) => c.args);
+
+		it("commits only the first draft and the garden file, pushes and opens the PR, and links it (PR-1)", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const { handOff, session, root, draftPath, gardenPath, gardenBefore } = await ready(stubQuery(), { git });
+
+			const res = await handOff();
+			expect(res.status).toBe(200);
+			const view = (await res.json()) as SessionView;
+			expect(view.session.handoff?.pr).toEqual({ url: PR_URL, at: expect.any(String) });
+			expect((await session(TITLED)).handoff?.pr).toEqual(view.session.handoff?.pr);
+
+			expect(git.keys()).toEqual([
+				"git rev-parse",
+				"gh auth status",
+				"git status",
+				"git add",
+				"git commit",
+				"git push",
+				"gh pr list",
+				"gh pr create",
+			]);
+			// Exactly the two paths, by pathspec: nothing else Adam has staged or lying around.
+			expect(argv(git, "git add")).toEqual([["add", "--", FIRST, GARDEN]]);
+			expect(argv(git, "git commit")).toEqual([["commit", "--only", "-m", `blog: first draft of "${TITLE}"`, "--", FIRST, GARDEN]]);
+			expect(argv(git, "git push")).toEqual([["push", "-u", "origin", "HEAD"]]);
+			const create = argv(git, "gh pr create")[0]!;
+			expect(create.slice(0, 8)).toEqual(["pr", "create", "--base", "main", "--head", `blog/${TITLED}`, "--title", `Blog draft: ${TITLE}`]);
+			const body = create[9]!;
+			expect(body).toContain(FIRST);
+			expect(body).toContain(GARDEN);
+			expect(body).toContain("The draft is only in the local EmDash.");
+			// The commands run at the repo root, and no .dev.vars value reaches them.
+			expect(git.calls.every((c) => c.cwd === root)).toBe(true);
+			expect(JSON.stringify(git.calls)).not.toContain(TOKEN);
+
+			// The files as the hand-off wrote them, before git ran.
+			expect(await readFile(draftPath, "utf8")).toMatch(/# Draft 2/);
+			expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore.replace("\npost:\n", `\npost: ${TITLED}\n`));
+		});
+
+		it("opens the PR for a recovered hand-off, with the production editor link (PR-2)", async () => {
+			const emdash = fakeEmdash();
+			emdash.posts.set(TITLED, { id: "01EARLIER", title: TITLE });
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const { stub, handOff, session } = await ready(stubQuery(), {
+				emdash,
+				git,
+				vars: "EMDASH_URL=https://adamslaker.dev\n",
+			});
+
+			expect((await handOff()).status).toBe(200);
+			expect(stub.of("handoff")).toEqual([]);
+			expect((await session(TITLED)).handoff).toMatchObject({ recovered: true, pr: { url: PR_URL } });
+			expect(argv(git, "git add")).toEqual([["add", "--", FIRST, GARDEN]]);
+			expect(argv(git, "gh pr create")[0]![9]).toContain("https://adamslaker.dev/_emdash/admin/content/posts/01EARLIER");
+		});
+
+		it("records the PR that's already open for the branch instead of opening another (PR-3)", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			git.on("gh pr list", { stdout: "https://github.com/o/r/pull/7\n" });
+			const { handOff, session } = await ready(stubQuery(), { git });
+
+			expect((await handOff()).status).toBe(200);
+			expect((await session(TITLED)).handoff?.pr).toEqual({
+				url: "https://github.com/o/r/pull/7",
+				existing: true,
+				at: expect.any(String),
+			});
+			expect(git.keys()).toContain("git push");
+			expect(git.of("gh pr create")).toEqual([]);
+		});
+
+		it.each([
+			["not on a blog/ branch (PR-4)", (git: ReturnType<typeof fakeGit>): void => git.on("git rev-parse", { stdout: "main\n" }), /^not on a blog\/ branch \(on main\)$/, false],
+			[
+				"gh isn't logged in (PR-5)",
+				(git: ReturnType<typeof fakeGit>): void => git.on("gh auth status", { code: 1, stderr: "not logged in" }),
+				/^gh isn't logged in to github\.com \(not logged in\): run `gh auth login`/,
+				false,
+			],
+			[
+				"nothing to commit (PR-6)",
+				(git: ReturnType<typeof fakeGit>): void => git.on("git status", { stdout: "" }),
+				/^nothing to commit$/,
+				false,
+			],
+			[
+				"the push fails (PR-8)",
+				(git: ReturnType<typeof fakeGit>): void => git.on("git push", { code: 128, stderr: "remote: Permission denied\nfatal: unable to access\n" }),
+				/^git push failed: fatal: unable to access$/,
+				true,
+			],
+			["gh isn't installed (PR-8)", (git: ReturnType<typeof fakeGit>): void => git.on("gh auth status", notInstalled("gh")), /gh isn't installed/, false],
+		] as const)("still answers 200 and keeps the hand-off when %s, recording why", async (_, arrange, reason, staged) => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			arrange(git);
+			const { handOff, session, draftPath, gardenPath, gardenBefore } = await ready(stubQuery(), { git });
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+			const res = await handOff();
+			expect(res.status).toBe(200);
+			warned.mockRestore();
+			const handoff = (await session(TITLED)).handoff!;
+			expect(handoff).toMatchObject({ postId: "01POST", firstDraft: "written" });
+			expect(handoff.pr).toEqual({ error: expect.stringMatching(reason), at: expect.any(String) });
+			expect(((await res.json()) as SessionView).session.handoff?.pr).toEqual(handoff.pr);
+			expect(git.keys().includes("git add")).toBe(staged);
+			expect(await readFile(draftPath, "utf8")).toMatch(/# Draft 2/);
+			expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore.replace("\npost:\n", `\npost: ${TITLED}\n`));
+			expect((await handOff()).status).toBe(409);
+		});
+
+		it("retries after a failed push without committing again, and answers a recorded PR as it is (PR-7, PR-9)", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			git.on("git push", { code: 1, stderr: "fatal: network down" });
+			const { call, handOff, session } = await ready(stubQuery(), { git });
+			const retry = () => call(`/sessions/${TITLED}/pr`, { method: "POST", json: {} });
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+			expect((await handOff()).status).toBe(200);
+			warned.mockRestore();
+			expect((await session(TITLED)).handoff?.pr).toMatchObject({ error: "git push failed: fatal: network down" });
+
+			// The commit landed; the working tree matches it now.
+			git.calls.length = 0;
+			git.on("git push", { code: 0 });
+			git.on("git status", { stdout: "" });
+			git.on("git rev-list", { stdout: "1\n" });
+			const res = await retry();
+			expect(res.status).toBe(200);
+			expect(((await res.json()) as SessionView).session.handoff?.pr).toEqual({ url: PR_URL, at: expect.any(String) });
+			expect(git.keys()).toEqual([
+				"git rev-parse",
+				"gh auth status",
+				"git status",
+				"git rev-list",
+				"git push",
+				"gh pr list",
+				"gh pr create",
+			]);
+			expect((await session(TITLED)).handoff).toMatchObject({ postId: "01POST", firstDraft: "written", pr: { url: PR_URL } });
+
+			git.calls.length = 0;
+			const again = await retry();
+			expect(again.status).toBe(200);
+			expect(((await again.json()) as SessionView).session.handoff?.pr).toMatchObject({ url: PR_URL });
+			expect(git.calls).toEqual([]);
+		});
+
+		it("answers 409 to a retry without a hand-off, or while one runs; runs it for a hand-off from before PRs (PR-9)", async () => {
+			const git = fakeGit({ branch: `blog/${TITLED}` });
+			const { call, handOff, session, sessionFile } = await ready(stubQuery(), { git });
+			const retry = () => call(`/sessions/${TITLED}/pr`, { method: "POST", json: {} });
+
+			const early = await retry();
+			expect(early.status).toBe(409);
+			expect(((await early.json()) as { error: string }).error).toMatch(/Create the EmDash draft/);
+			expect(git.calls).toEqual([]);
+
+			expect((await handOff()).status).toBe(200);
+			// A session handed off before the studio opened PRs has no pr.
+			const { pr: _, ...legacy } = (await session(TITLED)).handoff!;
+			await writeFile(sessionFile("session.json", TITLED), JSON.stringify({ ...(await session(TITLED)), handoff: legacy }));
+			git.calls.length = 0;
+			let release!: () => void;
+			const gate = new Promise<void>((r) => (release = r));
+			git.on("git push", async () => {
+				await gate;
+				return { code: 0 };
+			});
+
+			const first = retry();
+			await vi.waitFor(() => expect(git.keys()).toContain("git push"));
+			const busy = await retry();
+			expect(busy.status).toBe(409);
+			release();
+			expect((await first).status).toBe(200);
+			expect((await session(TITLED)).handoff?.pr).toMatchObject({ url: PR_URL });
+			expect(git.of("gh pr create")).toHaveLength(1);
+		});
+	});
+
+	describe("EMDASH_URL and finding a post that's already there", () => {
+		const TITLE = "Teaching an agent my voice";
+		const ours = { id: "01EARLIER", title: TITLE };
+		const recoveredRecord = (postId: string) => ({
+			postId,
+			slug: TITLED,
+			status: "draft",
+			at: expect.any(String),
+			firstDraft: "written",
+			recovered: true,
+			pr: { url: PR_URL, at: expect.any(String) },
+		});
+
+		/** A hand-off agent that calls content_create, EmDash creates the post, and then the run fails as `end` says. */
+		const createsThenFails = (emdash: ReturnType<typeof fakeEmdash>, end: "wait" | Error) =>
+			stubQuery((c) => {
+				if (c.agent !== "handoff") return defaultScript(c);
+				emdash.posts.set(TITLED, { id: "01CREATED", title: TITLE });
+				return {
+					messages: [
+						systemInit("h"),
+						assistant("h", [{ toolUse: { id: "toolu_create", name: "mcp__emdash__content_create", input: {} } }]),
+					],
+					then: end,
+				};
+			});
+
+		it("talks to the EmDash EMDASH_URL names and records its origin (URL-1)", async () => {
+			const emdash = fakeEmdash();
+			const { stub, handOff, session } = await ready(stubQuery(), { emdash, vars: "EMDASH_URL=https://adamslaker.dev/\n" });
+
+			const res = await handOff();
+			expect(res.status).toBe(200);
+			const [agent] = stub.of("handoff");
+			expect(agent!.options.mcpServers).toEqual({
+				emdash: {
+					type: "http",
+					url: "https://adamslaker.dev/_emdash/api/mcp",
+					headers: { Authorization: `Bearer ${TOKEN}` },
+					alwaysLoad: true,
+				},
+			});
+			expect(agent!.options).toMatchObject({ strictMcpConfig: true, tools: [], settings: { disableClaudeAiConnectors: true } });
+			expect(emdash.calls.map((c) => c.url)).toEqual(["https://adamslaker.dev/_emdash/api/mcp"]);
+			expect(emdash.calls[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`);
+			const handoff = (await session(TITLED)).handoff;
+			expect(handoff).toMatchObject({ postId: "01POST", emdashUrl: "https://adamslaker.dev", firstDraft: "written" });
+			expect(handoff).not.toHaveProperty("recovered");
+		});
+
+		it.each(["ftp://x", "https://x/admin", "not a url"])(
+			"answers 412 naming EMDASH_URL for %j, before any lookup, agent or write (URL-3)",
+			async (value) => {
+				const emdash = fakeEmdash();
+				const { stub, handOff, session, draftPath, gardenPath, gardenBefore } = await ready(stubQuery(), {
+					emdash,
+					vars: `EMDASH_URL=${value}\n`,
+				});
+
+				const res = await handOff();
+				expect(res.status).toBe(412);
+				const { error } = (await res.json()) as { error: string };
+				expect(error).toContain("EMDASH_URL");
+				expect(error).not.toContain(value);
+				expect(error).not.toContain(TOKEN);
+				expect(stub.of("handoff")).toEqual([]);
+				expect(emdash.calls).toEqual([]);
+				await expect(access(draftPath)).rejects.toThrow();
+				expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore);
+				expect((await session(TITLED)).handoff).toBeUndefined();
+			},
+		);
+
+		it("finishes from the post EmDash created when the run fails after content_create (R1)", async () => {
+			const emdash = fakeEmdash();
+			const stub = createsThenFails(emdash, new Error("socket hang up"));
+			const { handOff, session, draftPath, gardenPath, gardenBefore } = await ready(stub, { emdash });
+
+			const res = await handOff();
+			expect(res.status).toBe(200);
+			const view = (await res.json()) as SessionView;
+			expect(view.session.handoff).toEqual(recoveredRecord("01CREATED"));
+			expect((await session(TITLED)).handoff).toEqual(recoveredRecord("01CREATED"));
+			expect(await readFile(draftPath, "utf8")).toMatch(/\n---\n\n# Draft 2\n\nBody 2\.\n$/);
+			expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore.replace("\npost:\n", `\npost: ${TITLED}\n`));
+			// One lookup before the agent, one after it failed.
+			expect(emdash.calls).toHaveLength(2);
+			expect(stub.of("handoff")).toHaveLength(1);
+		});
+
+		it("records the post when the client disconnects after content_create (R1, abort)", async () => {
+			const emdash = fakeEmdash();
+			const stub = createsThenFails(emdash, "wait");
+			const { call, session, draftPath, gardenPath, gardenBefore } = await ready(stub, { emdash });
+
+			const client = new AbortController();
+			const request = call(`/sessions/${TITLED}/hand-off`, { method: "POST", json: {}, signal: client.signal }).catch(
+				(e: unknown) => e,
+			);
+			await vi.waitFor(() => expect(emdash.posts.has(TITLED)).toBe(true));
+			client.abort();
+			await request;
+
+			await vi.waitFor(async () => expect((await session(TITLED)).handoff).toEqual(recoveredRecord("01CREATED")));
+			expect(await readFile(draftPath, "utf8")).toMatch(/# Draft 2/);
+			await vi.waitFor(async () =>
+				expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore.replace("\npost:\n", `\npost: ${TITLED}\n`)),
+			);
+			expect(stub.of("handoff")[0]!.options.abortController?.signal.aborted).toBe(true);
+		});
+
+		it("answers 500 when the first-draft write fails after the post exists, and the retry finishes without the agent (R2)", async () => {
+			const emdash = fakeEmdash();
+			// The agent's post lands in EmDash, then blog-drafts/ can't be written.
+			const stub = stubQuery((c) => {
+				if (c.agent === "handoff") emdash.posts.set(TITLED, { id: "01POST", title: TITLE });
+				return defaultScript(c);
+			});
+			const { handOff, session, root, draftPath } = await ready(stub, { emdash });
+			const blogDrafts = path.join(root, "blog-drafts");
+			await rm(blogDrafts, { recursive: true });
+			await writeFile(blogDrafts, "not a directory");
+
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			const res = await handOff();
+			expect(res.status).toBe(500);
+			logged.mockRestore();
+			expect((await session(TITLED)).handoff).toBeUndefined();
+			expect(stub.of("handoff")).toHaveLength(1);
+
+			await rm(blogDrafts);
+			await mkdir(blogDrafts);
+			const retry = await handOff();
+			expect(retry.status).toBe(200);
+			expect((await session(TITLED)).handoff).toEqual(recoveredRecord("01POST"));
+			expect(await readFile(draftPath, "utf8")).toMatch(/# Draft 2/);
+			expect(stub.of("handoff")).toHaveLength(1);
+		});
+
+		it("finishes from this idea's draft already in EmDash without running the agent (R3)", async () => {
+			const emdash = fakeEmdash({ sse: true });
+			emdash.posts.set(TITLED, ours);
+			const { stub, handOff, session, draftPath } = await ready(stubQuery(), {
+				emdash,
+				vars: "EMDASH_URL=https://adamslaker.dev\n",
+			});
+
+			const res = await handOff();
+			expect(res.status).toBe(200);
+			expect(stub.of("handoff")).toEqual([]);
+			expect((await session(TITLED)).handoff).toEqual({ ...recoveredRecord("01EARLIER"), emdashUrl: "https://adamslaker.dev" });
+			expect(await readFile(draftPath, "utf8")).toMatch(/source: writing-studio/);
+		});
+
+		it.each([
+			["a different title", { id: "01OTHER", title: "Someone else's post" }],
+			["a published post", { id: "01OTHER", title: TITLE, status: "published" }],
+		])("answers 409 when the slug is held by %s, and runs or writes nothing (SLUG)", async (_, post) => {
+			const emdash = fakeEmdash();
+			emdash.posts.set(TITLED, post);
+			const { stub, handOff, session, draftPath, gardenPath, gardenBefore } = await ready(stubQuery(), { emdash });
+
+			const res = await handOff();
+			expect(res.status).toBe(409);
+			const { error } = (await res.json()) as { error: string };
+			expect(error).toContain(TITLED);
+			expect(error).toMatch(/isn't this idea's draft/);
+			expect(stub.of("handoff")).toEqual([]);
+			await expect(access(draftPath)).rejects.toThrow();
+			expect(await readFile(gardenPath, "utf8")).toBe(gardenBefore);
+			expect((await session(TITLED)).handoff).toBeUndefined();
+		});
+
+		it.each([
+			["a 401", 401 as number | Error, /401/],
+			["a network error", new TypeError("fetch failed"), /fetch failed/],
+		])("answers 502 when the lookup fails with %s, before the agent runs (LOOKUP)", async (_, fail, reason) => {
+			const emdash = fakeEmdash();
+			emdash.state.fail = fail;
+			const { stub, handOff, session, draftPath } = await ready(stubQuery(), { emdash });
+
+			const res = await handOff();
+			expect(res.status).toBe(502);
+			const { error } = (await res.json()) as { error: string };
+			expect(error).toMatch(new RegExp(`^Couldn't check EmDash for ${TITLED}: `));
+			expect(error).toMatch(reason);
+			expect(error).not.toContain(TOKEN);
+			expect(stub.of("handoff")).toEqual([]);
+			await expect(access(draftPath)).rejects.toThrow();
+			expect((await session(TITLED)).handoff).toBeUndefined();
+		});
+
+		it("answers 502 on an answer that isn't JSON (LOOKUP)", async () => {
+			const html = Object.assign(fakeEmdash(), {
+				fetch: (async () => new Response("<html>Sign in</html>")) as typeof fetch,
+			});
+			const { stub, handOff } = await ready(stubQuery(), { emdash: html });
+			const res = await handOff();
+			expect(res.status).toBe(502);
+			expect(((await res.json()) as { error: string }).error).toMatch(/^Couldn't check EmDash for /);
+			expect(stub.of("handoff")).toEqual([]);
+		});
+
+		it("keeps the agent's error when the lookup after a failed run fails too (LOOKUP)", async () => {
+			const emdash = fakeEmdash();
+			const stub = stubQuery((c) => {
+				if (c.agent !== "handoff") return defaultScript(c);
+				emdash.state.fail = 503;
+				return { messages: handOffReply("[INTERNAL_ERROR] Boom", { isError: true }) };
+			});
+			const { handOff, session } = await ready(stub, { emdash });
+
+			const res = await handOff();
+			expect(res.status).toBe(502);
+			expect(((await res.json()) as { error: string }).error).toBe("EmDash didn't create the draft: [INTERNAL_ERROR] Boom");
+			expect(emdash.calls).toHaveLength(2);
+			expect((await session(TITLED)).handoff).toBeUndefined();
+		});
 	});
 });
 

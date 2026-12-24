@@ -5,14 +5,17 @@ import { describe, expect, it } from "vitest";
 import type { QueryFn } from "./agent.ts";
 import {
 	createInput,
+	emdashBase,
 	emdashBody,
 	handoffGate,
 	handoffOptions,
 	handoffPrompt,
+	isHandOffDraft,
+	lookupPost,
 	runHandOff,
 	type Expected,
 } from "./handoff.ts";
-import { assistant, createdPost, handOffReply, result, systemInit, toolResult } from "./test-fixtures.ts";
+import { assistant, createdPost, fakeEmdash, handOffReply, result, systemInit, toolResult } from "./test-fixtures.ts";
 
 const expected: Expected = {
 	title: "Teaching an agent my voice",
@@ -202,5 +205,101 @@ describe("runHandOff", () => {
 			ok: false,
 			error: 'content_create answered without a post id and slug: {"ok":true}',
 		});
+	});
+});
+
+describe("emdashBase", () => {
+	it.each([
+		["https://adamslaker.dev", "https://adamslaker.dev"],
+		["https://adamslaker.dev/", "https://adamslaker.dev"],
+		["http://localhost:4321", "http://localhost:4321"],
+		["HTTPS://AdamSlaker.dev:443/", "https://adamslaker.dev"],
+	])("takes %s as %s", (value, base) => {
+		expect(emdashBase(value)).toBe(base);
+	});
+
+	it.each(["ftp://x", "https://x/admin", "not a url", "", "https://x/?a=1", "https://x/#top", "https://user:pw@x", "javascript:alert(1)"])(
+		"refuses %j",
+		(value) => {
+			expect(emdashBase(value)).toBeNull();
+		},
+	);
+});
+
+describe("lookupPost", () => {
+	const args = (fetch: typeof globalThis.fetch) => ({
+		mcpUrl: "https://example.test/_emdash/api/mcp",
+		token: "secret-token",
+		slug: expected.slug,
+		fetch,
+	});
+
+	it("sends one content_get on posts, with the token and both accept types", async () => {
+		const emdash = fakeEmdash();
+		await lookupPost(args(emdash.fetch));
+		expect(emdash.calls).toHaveLength(1);
+		const [call] = emdash.calls;
+		expect(call!.url).toBe("https://example.test/_emdash/api/mcp");
+		expect(call!.headers).toMatchObject({
+			authorization: "Bearer secret-token",
+			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
+		});
+		expect(call!.body).toEqual({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/call",
+			params: { name: "content_get", arguments: { collection: "posts", id: expected.slug } },
+		});
+	});
+
+	it.each([false, true])("finds a post in a JSON or SSE answer (sse: %s)", async (sse) => {
+		const emdash = fakeEmdash({ sse });
+		emdash.posts.set(expected.slug, { id: "01POST", title: expected.title });
+		expect(await lookupPost(args(emdash.fetch))).toEqual({
+			found: true,
+			post: { postId: "01POST", slug: expected.slug, status: "draft", title: expected.title },
+		});
+	});
+
+	it("answers not found on NOT_FOUND", async () => {
+		expect(await lookupPost(args(fakeEmdash().fetch))).toEqual({ found: false });
+		expect(await lookupPost(args(fakeEmdash({ sse: true }).fetch))).toEqual({ found: false });
+	});
+
+	it("throws on a 401, a network error, a non-JSON answer and a tool error, without the token", async () => {
+		const emdash = fakeEmdash();
+		emdash.state.fail = 401;
+		const unauthorized = await lookupPost(args(emdash.fetch)).catch((e: Error) => e);
+		expect(unauthorized).toBeInstanceOf(Error);
+		expect((unauthorized as Error).message).toMatch(/401/);
+
+		emdash.state.fail = new TypeError("fetch failed");
+		await expect(lookupPost(args(emdash.fetch))).rejects.toThrow("fetch failed");
+
+		const html = (async () => new Response("<html>login</html>", { status: 200 })) as typeof fetch;
+		await expect(lookupPost(args(html))).rejects.toThrow(/JSON-RPC/);
+
+		const denied = (async () =>
+			Response.json({
+				jsonrpc: "2.0",
+				id: 1,
+				result: { content: [{ type: "text", text: "[INSUFFICIENT_SCOPE] Needs content:read" }], isError: true },
+			})) as typeof fetch;
+		await expect(lookupPost(args(denied))).rejects.toThrow(/INSUFFICIENT_SCOPE/);
+
+		for (const err of [unauthorized, await lookupPost(args(html)).catch((e: Error) => e)]) {
+			expect((err as Error).message).not.toContain("secret-token");
+		}
+	});
+});
+
+describe("isHandOffDraft", () => {
+	const post = { postId: "01POST", slug: expected.slug, status: "draft", title: expected.title };
+	it("matches a draft with the expected slug and title only", () => {
+		expect(isHandOffDraft(post, expected)).toBe(true);
+		expect(isHandOffDraft({ ...post, title: "Something else" }, expected)).toBe(false);
+		expect(isHandOffDraft({ ...post, status: "published" }, expected)).toBe(false);
+		expect(isHandOffDraft({ ...post, slug: "other" }, expected)).toBe(false);
 	});
 });
