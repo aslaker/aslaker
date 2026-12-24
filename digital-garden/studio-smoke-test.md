@@ -6,4 +6,5 @@ title: Testing the studio
 point:
 audience:
 post: testing-the-studio
+listed: false
 ---

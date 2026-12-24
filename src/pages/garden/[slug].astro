@@ -1,0 +1,22 @@
+---
+import GardenDocument from '../../components/garden/GardenDocument.astro'
+import { GardenSeedPage } from '../../components/garden/GardenSeedPage'
+import { findSeed, seeds } from '../../lib/garden'
+import { renderSeedMarkdown } from '../../lib/garden-markdown'
+import { readGardenStatus } from '../../lib/garden-read'
+
+const seed = findSeed(Astro.params.slug ?? '')
+if (!seed) return Astro.rewrite('/404')
+
+const { statuses, cacheHint, now } = await readGardenStatus()
+if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
+
+const { body, ...card } = seed
+const html = renderSeedMarkdown(body, new Set(seeds.map((s) => s.slug)))
+const status = statuses.find((s) => s.slug === seed.slug) ?? null
+const description = seed.seed || `${seed.title}, an idea growing in Adam Slaker's digital garden.`
+---
+
+<GardenDocument title={`${seed.title} | Digital garden | Adam Slaker`} description={description} path={`/garden/${seed.slug}`}>
+	<GardenSeedPage seed={card} html={html} status={status} statuses={statuses} now={now} client:load />
+</GardenDocument>

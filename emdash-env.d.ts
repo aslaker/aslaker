@@ -5,6 +5,21 @@
 
 import type { BylineSummary, ContentBylineCredit, TaxonomyTerm, PortableTextBlock } from "emdash";
 
+export interface GardenStatu {
+  id: string;
+  slug: string | null;
+  status: string;
+  seed?: string;
+  last_thought_at?: string;
+  active_until?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  publishedAt: Date | null;
+  byline?: BylineSummary | null;
+  bylines?: ContentBylineCredit[];
+  terms?: Record<string, TaxonomyTerm[]>;
+}
+
 export interface Post {
   id: string;
   slug: string | null;
@@ -23,6 +38,7 @@ export interface Post {
 
 declare module "emdash" {
   interface EmDashCollections {
+    garden_status: GardenStatu;
     posts: Post;
   }
 }

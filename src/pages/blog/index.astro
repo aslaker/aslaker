@@ -5,6 +5,7 @@ import { getImage } from 'astro:assets'
 import { getEmDashCollection } from 'emdash'
 import { BlogListPage } from '../../components/BlogListPage'
 import { tagsInUse, toWriting } from '../../lib/blog'
+import { readGardenStatus } from '../../lib/garden-read'
 import { withThumbnails } from '../../lib/blog-images'
 import { blogIndexGraph, toJsonLd } from '../../lib/schema'
 
@@ -17,6 +18,10 @@ const { entries, error, cacheHint } = await getEmDashCollection('posts', {
 })
 if (error) throw error
 if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
+
+// The "Growing in the garden" strip above the posts. Never fails the page.
+const { statuses: gardenStatuses, cacheHint: gardenCacheHint, now: gardenNow } = await readGardenStatus()
+if (Astro.cache?.enabled) Astro.cache.set(gardenCacheHint)
 
 const writings = await withThumbnails(getImage, entries.map(toWriting), Astro.url.origin)
 const tags = tagsInUse(writings)
@@ -56,6 +61,6 @@ const tags = tagsInUse(writings)
 		<Fonts />
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
-		<BlogListPage writings={writings} tags={tags} client:load />
+		<BlogListPage writings={writings} tags={tags} garden={{ statuses: gardenStatuses, now: gardenNow }} client:load />
 	</body>
 </html>

@@ -23,6 +23,22 @@
 				{ "slug": "featured_image", "label": "Featured Image", "type": "image" },
 				{ "slug": "content", "label": "Content", "type": "portableText", "searchable": true }
 			]
+		},
+		{
+			"slug": "garden_status",
+			"label": "Garden status",
+			"labelSingular": "Garden status",
+			"description": "When Adam last thought about each digital-garden seed. One entry per seed; the entry slug is the seed's file name. Agents update it through the REST API or MCP.",
+			"supports": [],
+			"hidden": true,
+			"routable": false,
+			"titleField": "seed",
+			"editLocking": false,
+			"fields": [
+				{ "slug": "seed", "label": "Seed", "type": "string" },
+				{ "slug": "last_thought_at", "label": "Last thought at", "type": "datetime" },
+				{ "slug": "active_until", "label": "Active until", "type": "datetime" }
+			]
 		}
 	],
 	"taxonomies": [
