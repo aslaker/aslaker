@@ -33,8 +33,8 @@ import {
 	writeFirstDraft,
 	writeGardenFile,
 } from "./files.ts";
+import { listEmDashDrafts } from "./emdash-drafts.ts";
 import {
-	emdashBase,
 	emdashBody,
 	handoffOptions,
 	handoffPrompt,
@@ -46,6 +46,7 @@ import {
 	type Lookup,
 } from "./handoff.ts";
 import { defaultRun, openDraftPr, type PrStepId, type Runner } from "./pr.ts";
+import { isProblem, resolveTarget, TARGET_DEV_VARS, TARGET_VAR, targetInfo, type EmDashTarget, type Resolved } from "./target.ts";
 import {
 	AGENT_IDS,
 	FIELDS,
@@ -64,6 +65,7 @@ import {
 	type ShapeResult,
 	type ShaperId,
 	type ShapingFields,
+	type EmDashDrafts,
 	type Target,
 	type TurnLine,
 	type UserTurn,
@@ -72,9 +74,6 @@ import {
 export const PREFIX = "/__studio";
 const MAX_BODY = 1024 * 1024;
 const LOCKED = "This idea is in EmDash. The session is a read-only record.";
-const NO_TOKEN = "Add EMDASH_TOKEN to .dev.vars (see .dev.vars.example)";
-const BAD_URL =
-	"EMDASH_URL in .dev.vars has to be an http(s) origin with no path, like https://adamslaker.dev. Fix it, or remove it to use this dev server's EmDash.";
 
 export type Next = (err?: unknown) => void;
 export type StudioHandler = (req: IncomingMessage, res: ServerResponse, next: Next) => void;
@@ -216,6 +215,8 @@ interface Slot {
  *   GET  /garden                     garden ideas
  *   GET  /garden/:slug               { slug, text }: the garden file (404 if none)
  *   GET  /drafts                     blog-drafts/ files
+ *   GET  /target                     the EmDash the studio targets → TargetInfo (never a token)
+ *   GET  /emdash-drafts              the target's draft posts → EmDashDrafts (412 not set up; 502 EmDash failed)
  *   POST /sessions {slug, phase?}    start a session, "shaping" or drafting (201; 404 unknown idea; 409 exists)
  *   GET  /sessions/:slug             { session, turns } (404 if none)
  *   POST /sessions/:slug/turn        {text, target?, card?} → server-sent events (409 while busy or handed off)
@@ -232,13 +233,16 @@ export function createStudioMiddleware({
 	query,
 	fetch: fetchFn = (input, init) => globalThis.fetch(input, init),
 	run = defaultRun,
+	env = process.env,
 }: {
 	root: string;
 	query: QueryFn;
-	/** For the hand-off's slug lookup; tests stub it. */
+	/** For the hand-off's slug lookup and the Drafts tab's list; tests stub it. */
 	fetch?: typeof fetch;
 	/** Runs git and gh for the first-draft PR; tests stub it. */
 	run?: Runner;
+	/** Where WRITING_STUDIO_TARGET is read, on each request; tests pass their own. */
+	env?: Record<string, string | undefined>;
 }): StudioHandler {
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
@@ -283,6 +287,36 @@ export function createStudioMiddleware({
 				: { error: result.error, at };
 		if ("error" in pr) console.warn(`[writing-studio] PR not opened for ${slug}: ${pr.error}`);
 		return updateSession(root, slug, (s) => (s.handoff ? { ...s, handoff: { ...s.handoff, pr } } : s));
+	}
+
+	/**
+	 * The EmDash this request targets: WRITING_STUDIO_TARGET from the
+	 * environment and .dev.vars, both read fresh. Never log the token.
+	 */
+	async function resolve(req: IncomingMessage): Promise<Resolved> {
+		const vars = Object.fromEntries(
+			await Promise.all(TARGET_DEV_VARS.map(async (name) => [name, await readDevVar(root, name)] as const)),
+		);
+		return resolveTarget({ mode: env[TARGET_VAR], vars, host: req.headers.host ?? "localhost" });
+	}
+
+	/** The target, or a 412 saying what to set up. */
+	async function usableTarget(req: IncomingMessage): Promise<EmDashTarget> {
+		const resolved = await resolve(req);
+		if (isProblem(resolved)) throw new StudioError(412, resolved.error);
+		return resolved;
+	}
+
+	async function emdashDrafts(req: IncomingMessage, res: ServerResponse) {
+		const target = await usableTarget(req);
+		let drafts;
+		try {
+			drafts = await listEmDashDrafts({ target, fetch: fetchFn });
+		} catch (err) {
+			throw new StudioError(502, `Couldn't load drafts from ${target.origin}: ${errorText(err)}`);
+		}
+		const body: EmDashDrafts = { target: targetInfo(target), drafts };
+		sendJson(res, 200, body);
 	}
 
 	async function turn(req: IncomingMessage, res: ServerResponse, slug: string) {
@@ -453,9 +487,10 @@ export function createStudioMiddleware({
 	 * (and saves) the new version. When a matching post is already in EmDash,
 	 * a retry finishes from it, and the post keeps the body it was created with.
 	 *
-	 * EMDASH_URL in .dev.vars picks the EmDash (the dev server's own when
-	 * unset). Before the agent runs, and again when it fails, the middleware
-	 * looks the post's slug up itself with one read-only content_get: a post
+	 * The target picks the EmDash: production (EMDASH_URL and EMDASH_TOKEN in
+	 * .dev.vars) by default, or the dev server's own with EMDASH_LOCAL_TOKEN
+	 * under `npm run dev:local` (see target.ts). Before the agent runs, and
+	 * again when it fails, the middleware looks the post's slug up itself with one read-only content_get: a post
 	 * that's this hand-off's draft (created by an earlier attempt that never
 	 * finished) is finished from, not created again.
 	 *
@@ -486,13 +521,12 @@ export function createStudioMiddleware({
 		if (!title) throw new StudioError(409, `digital-garden/${garden}.md has no title. Give the idea a title first.`);
 		const postSlug = firstDraftSlug(title);
 		if (!postSlug) throw new StudioError(409, `The title "${title}" has no letters or digits to make a slug from`);
-		// Both read fresh, and neither value goes into a log or an error.
-		const token = await readDevVar(root, "EMDASH_TOKEN");
-		if (!token) throw new StudioError(412, NO_TOKEN);
-		const emdashUrl = await readDevVar(root, "EMDASH_URL");
-		const base = emdashUrl === undefined ? undefined : emdashBase(emdashUrl);
-		if (base === null) throw new StudioError(412, BAD_URL);
-		const mcpUrl = mcpUrlOf(base ?? `http://${req.headers.host}`);
+		// Read fresh; the token goes into no log or error.
+		const target = await usableTarget(req);
+		const { token } = target;
+		const mcpUrl = mcpUrlOf(target.origin);
+		/** Recorded for production, so "Open in editor" goes there; local links stay relative. */
+		const base = target.kind === "production" ? target.origin : undefined;
 		// Checked again: the awaits above leave room for a turn to start.
 		if (running.has(slug)) throw new StudioError(409, "Wait for the panel to finish before creating the EmDash draft");
 
@@ -708,6 +742,8 @@ export function createStudioMiddleware({
 		const method = req.method ?? "GET";
 		if (method === "GET" && path === "/garden") return sendJson(res, 200, await listGarden(root));
 		if (method === "GET" && path === "/drafts") return sendJson(res, 200, await listBlogDrafts(root));
+		if (method === "GET" && path === "/target") return sendJson(res, 200, targetInfo(await resolve(req)));
+		if (method === "GET" && path === "/emdash-drafts") return emdashDrafts(req, res);
 		const g = /^\/garden\/([^/]+)$/.exec(path);
 		if (method === "GET" && g) {
 			const slug = slugFrom(g[1]!);

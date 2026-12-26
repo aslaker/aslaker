@@ -7,8 +7,12 @@ when EmDash runs locally (`npm run dev`); nothing of it ships to production.
 
 Status: built (stories 1 to 3, closed 2026-12-17). Shaping, the panel and
 the hand-off run on real data and Agent SDK sessions in
-`plugins/writing-studio/`. The hand-off can target the production EmDash
-through `EMDASH_URL` in `.dev.vars`.
+`plugins/writing-studio/`. The studio targets the production EmDash by
+default (`EMDASH_URL` and `EMDASH_TOKEN` in `.dev.vars`; unset, it shows
+"EmDash: not set up" and refuses to hand off). `npm run dev:local` points
+it at the dev server's own EmDash with `EMDASH_LOCAL_TOKEN`, for testing
+large or structural changes. One target decides the hand-off, the Drafts
+tab and the editor links, and the page always shows it.
 
 ## Goals
 
@@ -82,6 +86,10 @@ EmDash   /_emdash/api/mcp  (site MCP server, personal access token)
    Endpoints (sketch):
    - `GET /__studio/garden`: garden items with front matter.
    - `GET /__studio/drafts`: files in `blog-drafts/`.
+   - `GET /__studio/target`: the target EmDash's kind and origin, or why
+     none is set up (never a token).
+   - `GET /__studio/emdash-drafts`: the target's draft posts, read over
+     EmDash's REST API with the target's token, each with its editor link.
    - `POST /__studio/sessions`: start a session from a garden slug.
    - `POST /__studio/sessions/:id/shape`: write the agreed title, point and
      audience to the garden file and set `stage: ready`.
@@ -167,7 +175,8 @@ Pin), not as the full text. Older rounds collapse their comments to one
 line; long comments clamp to three lines.
 
 The Drafts tab lists `blog-drafts/` files (read-only, for the learning
-loop) and EmDash drafts (link to the editor). It starts no sessions.
+loop) and the target EmDash's drafts (link to its editor: absolute for
+production, relative for local). It starts no sessions.
 
 ## Guardrails
 

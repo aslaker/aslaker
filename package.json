@@ -4,6 +4,7 @@
   "version": "0.0.1",
   "scripts": {
     "dev": "astro dev",
+    "dev:local": "WRITING_STUDIO_TARGET=local astro dev",
     "build": "astro build && node scripts/check-no-studio.mjs",
     "preview": "astro preview",
     "check": "astro check",

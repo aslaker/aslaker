@@ -30,6 +30,7 @@ import {
   beginDrafting,
   getEmDashDrafts,
   getGardenFile,
+  getTarget,
   getSession,
   handOff,
   pinVersion,
@@ -40,9 +41,6 @@ import {
   StudioApiError,
   writeShape,
 } from "./api";
-
-const fetchContentList = vi.hoisted(() => vi.fn());
-vi.mock("@emdash-cms/admin", () => ({ fetchContentList }));
 
 const SLUG = "two-way-doors-in-practice";
 const realFetch = globalThis.fetch;
@@ -58,11 +56,12 @@ async function serve(
   query: QueryFn,
   slug = SLUG,
   phase?: "shaping" | "drafting",
+  { emdash = fakeEmdash(), env = { WRITING_STUDIO_TARGET: "local" } as Record<string, string> } = {},
 ) {
   const { root, cleanup } = await makeRepo();
-  // The hand-off's slug lookup goes to a fake EmDash, not the stubbed global fetch,
-  // and its PR step to a fake git and gh.
-  const handle = createStudioMiddleware({ root, query, fetch: fakeEmdash().fetch, run: fakeGit().run });
+  // EmDash calls go to a fake EmDash, not the stubbed global fetch, and the
+  // PR step to a fake git and gh. The studio runs as `npm run dev:local` unless `env` says otherwise.
+  const handle = createStudioMiddleware({ root, query, fetch: emdash.fetch, run: fakeGit().run, env });
   const server: Server = createServer((req, res) =>
     handle(req, res, () => {
       res.statusCode = 404;
@@ -206,7 +205,7 @@ describe("pinVersion and handOff", () => {
 
   it("pins a version and hands it off, returning the session (REQ-24, REQ-28)", async () => {
     const root = await serve(panelStub, TITLED);
-    await writeFile(path.join(root, ".dev.vars"), "EMDASH_TOKEN=test-token\n");
+    await writeFile(path.join(root, ".dev.vars"), "EMDASH_LOCAL_TOKEN=test-token\n");
     await sendTurn(TITLED, "Write the first draft.", "drafter", handlers());
 
     expect((await pinVersion(TITLED, 1)).session.pinned).toBe(1);
@@ -233,7 +232,7 @@ describe("pinVersion and handOff", () => {
     await pinVersion(TITLED, 1);
     await expect(handOff(TITLED)).rejects.toMatchObject({
       status: 412,
-      message: "Add EMDASH_TOKEN to .dev.vars (see .dev.vars.example)",
+      message: expect.stringMatching(/^Add EMDASH_LOCAL_TOKEN to \.dev\.vars/),
     });
   });
 });
@@ -310,28 +309,36 @@ describe("shaping", () => {
   });
 });
 
-describe("getEmDashDrafts", () => {
-  it("lists EmDash draft posts with a link to the editor", async () => {
-    fetchContentList.mockResolvedValue({
-      items: [
-        {
-          id: "01MA07DKEMB6SJSDMNBE68TPE4",
-          slug: "why-emdash",
-          data: { title: "Why I moved the blog to EmDash" },
-          updatedAt: "2026-12-14T09:30:00.000Z",
-        },
-      ],
-    });
+describe("getTarget and getEmDashDrafts", () => {
+  const PROD = "EMDASH_URL=https://adamslaker.dev\nEMDASH_TOKEN=test-token\n";
 
+  it("names the target and lists its drafts with links to its editor", async () => {
+    const emdash = fakeEmdash();
+    emdash.posts.set("why-emdash", {
+      id: "01MA07DKEMB6SJSDMNBE68TPE4",
+      title: "Why I moved the blog to EmDash",
+      updatedAt: "2026-12-14T09:30:00.000Z",
+    });
+    const root = await serve(panelStub, SLUG, undefined, { emdash, env: {} });
+    await writeFile(path.join(root, ".dev.vars"), PROD);
+
+    expect(await getTarget()).toEqual({ kind: "production", origin: "https://adamslaker.dev" });
     expect(await getEmDashDrafts()).toEqual([
       {
         key: "emdash:01MA07DKEMB6SJSDMNBE68TPE4",
         title: "Why I moved the blog to EmDash",
         where: "emdash",
         date: "2026-12-14",
-        href: "/_emdash/admin/content/posts/01MA07DKEMB6SJSDMNBE68TPE4",
+        href: "https://adamslaker.dev/_emdash/admin/content/posts/01MA07DKEMB6SJSDMNBE68TPE4",
       },
     ]);
-    expect(fetchContentList).toHaveBeenCalledWith("posts", { status: "draft" });
+  });
+
+  it("throws StudioApiError with the server's reason when no EmDash is set up", async () => {
+    await serve(panelStub, SLUG, undefined, { env: {} });
+    expect(await getTarget()).toMatchObject({ problem: expect.stringContaining("npm run dev:local") });
+    const err = await getEmDashDrafts().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StudioApiError);
+    expect(err).toMatchObject({ status: 412, message: expect.stringContaining("EMDASH_URL") });
   });
 });

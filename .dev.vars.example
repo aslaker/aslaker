@@ -8,16 +8,21 @@
 # Generate one with: npx emdash secrets generate
 # EMDASH_ENCRYPTION_KEY=
 
-# Optional. Only needed for the Writing Studio's "Create EmDash draft" hand-off
-# (dev only), which reads it fresh from .dev.vars. Create a personal access
-# token in the EmDash admin under Settings > API tokens
-# (/_emdash/admin/settings/api-tokens) with the scopes content:read,
-# content:write and schema:read.
+# The Writing Studio (dev only) reads the rest fresh on each request, never
+# sends a token to the browser, and shows which EmDash it targets.
+#
+# Production is the default target: under `npm run dev`, "Create EmDash
+# draft", the Drafts tab and the editor links use the EmDash EMDASH_URL
+# names, with EMDASH_TOKEN. EMDASH_URL is an origin with no path. Without
+# it the studio shows "EmDash: not set up" and refuses to hand off. Create
+# EMDASH_TOKEN in the production admin under Settings > API tokens
+# (https://adamslaker.dev/_emdash/admin/settings/api-tokens) with the scopes
+# content:read, content:write and schema:read.
+# EMDASH_URL=https://adamslaker.dev
 # EMDASH_TOKEN=
 
-# Optional. Which EmDash the Writing Studio hand-off creates the draft in, as
-# an origin with no path. Unset, it's this dev server's local EmDash. To
-# hand off to production, set it and make EMDASH_TOKEN a production token
-# (created in the production admin). "Open in editor" then links there.
-# Read fresh on each hand-off, like EMDASH_TOKEN.
-# EMDASH_URL=https://adamslaker.dev
+# Local, for testing large or structural changes: `npm run dev:local` points
+# the studio at this dev server's own EmDash and ignores EMDASH_URL and
+# EMDASH_TOKEN. Create the token in the local admin
+# (/_emdash/admin/settings/api-tokens), with the same scopes.
+# EMDASH_LOCAL_TOKEN=

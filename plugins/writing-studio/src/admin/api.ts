@@ -1,11 +1,10 @@
-// Browser client for the dev-only /__studio middleware, plus the EmDash
-// drafts list from the admin API.
-import { fetchContentList } from "@emdash-cms/admin";
-
+// Browser client for the dev-only /__studio middleware. Every EmDash read
+// goes through it, to the target EmDash, so the browser never holds a token.
 import type {
 	AgentId,
 	DraftFile,
 	DraftItem,
+	EmDashDrafts,
 	GardenEntry,
 	HandoffProgress,
 	ReplyEvent,
@@ -13,6 +12,7 @@ import type {
 	ShapeResult,
 	ShapingFields,
 	Target,
+	TargetInfo,
 	TurnEnd,
 } from "../server/types.ts";
 
@@ -100,16 +100,22 @@ export const retryPr = (slug: string) => request<SessionView>(`${sessionPath(slu
 /** The running hand-off's or PR retry's steps; `{ steps: [] }` when none runs. */
 export const getProgress = (slug: string) => request<HandoffProgress>(`${sessionPath(slug)}/progress`);
 
-/** EmDash's draft posts, for the Drafts tab. Uses the admin's session. */
+/** The EmDash the studio targets, or why none is set up. Never a token. */
+export const getTarget = () => request<TargetInfo>("/target");
+
+/**
+ * The target EmDash's draft posts, for the Drafts tab, each linking to its
+ * editor. Throws StudioApiError (412 not set up, 502 EmDash failed) with
+ * the server's message.
+ */
 export async function getEmDashDrafts(): Promise<DraftItem[]> {
-	const { items } = await fetchContentList("posts", { status: "draft" });
-	return items.map((item) => ({
-		key: `emdash:${item.id}`,
-		title:
-			(typeof item.data.title === "string" && item.data.title) || item.slug || "Untitled",
+	const { drafts } = await request<EmDashDrafts>("/emdash-drafts");
+	return drafts.map((d) => ({
+		key: `emdash:${d.id}`,
+		title: d.title,
 		where: "emdash",
-		date: item.updatedAt?.slice(0, 10),
-		href: `/_emdash/admin/content/posts/${encodeURIComponent(item.id)}`,
+		...(d.updatedAt ? { date: d.updatedAt.slice(0, 10) } : {}),
+		href: d.href,
 	}));
 }
 

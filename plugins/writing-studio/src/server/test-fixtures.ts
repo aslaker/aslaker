@@ -144,25 +144,44 @@ export interface FakePost {
 	id: string;
 	status?: string;
 	title?: string;
+	updatedAt?: string;
 }
 
 /**
- * A stand-in for EmDash's MCP endpoint, as a fetch: content_get finds the
+ * A stand-in for EmDash, as a fetch. Its MCP endpoint: content_get finds the
  * posts in `posts` by slug and answers NOT_FOUND for the rest, in JSON or as
- * server-sent events. `fail` makes the next calls fail instead: an HTTP
- * status, or an error to throw (a network failure).
+ * server-sent events. Its REST list, `GET …/_emdash/api/content/posts?status=…`:
+ * the posts with that status (all of them for `status=all` or none given).
+ * `fail` makes the next calls fail instead: an HTTP status, or an error to
+ * throw (a network failure). A GET's call has an empty body.
  */
 export function fakeEmdash({ sse = false } = {}) {
 	const posts = new Map<string, FakePost>();
-	const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+	const calls: { url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
 	const state: { fail?: number | Error } = {};
 	const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const method = (init?.method ?? "GET").toUpperCase();
+		if (method === "GET") {
+			const url = new URL(String(input));
+			calls.push({ url: String(input), method, headers: Object.fromEntries(new Headers(init?.headers).entries()), body: {} });
+			if (state.fail instanceof Error) throw state.fail;
+			if (typeof state.fail === "number") return new Response("Unauthorized", { status: state.fail });
+			if (url.pathname !== "/_emdash/api/content/posts") return new Response("Not found", { status: 404 });
+			const status = url.searchParams.get("status");
+			const items = [...posts].flatMap(([slug, p]) => {
+				const s = p.status ?? "draft";
+				if (status && status !== "all" && s !== status) return [];
+				return [{ id: p.id, slug, status: s, data: { title: p.title }, ...(p.updatedAt ? { updatedAt: p.updatedAt } : {}) }];
+			});
+			return Response.json({ success: true, data: { items } });
+		}
 		const body = JSON.parse(String(init?.body)) as {
 			id: number;
 			params: { name: string; arguments: { collection: string; id: string } };
 		};
 		calls.push({
 			url: String(input),
+			method,
 			headers: Object.fromEntries(new Headers(init?.headers).entries()),
 			body: body as unknown as Record<string, unknown>,
 		});

@@ -52,6 +52,8 @@ const TITLED = "teaching-an-agent-my-voice";
 const TERMINAL = ["done", "stopped", "error"];
 const PANEL = ["drafter", "clio", "editor", "skeptic"];
 const TOKEN = "test-token-not-real";
+/** The environment `npm run dev:local` gives the dev server. */
+const LOCAL = { WRITING_STUDIO_TARGET: "local" };
 
 interface Call {
 	agent: string;
@@ -147,9 +149,15 @@ afterEach(async () => {
 	while (cleanups.length) await cleanups.pop()!();
 });
 
-async function setup(query: QueryFn = stubQuery().query, emdash = fakeEmdash(), git = fakeGit()) {
+/** A studio on a local port. `env` is its environment: `npm run dev:local`'s unless a test says otherwise. */
+async function setup(
+	query: QueryFn = stubQuery().query,
+	emdash = fakeEmdash(),
+	git = fakeGit(),
+	env: Record<string, string | undefined> = LOCAL,
+) {
 	const { root, cleanup } = await makeRepo();
-	const handle = createStudioMiddleware({ root, query, fetch: emdash.fetch, run: git.run });
+	const handle = createStudioMiddleware({ root, query, fetch: emdash.fetch, run: git.run, env });
 	const server = createServer((req, res) =>
 		handle(req, res, () => {
 			res.statusCode = 418;
@@ -296,6 +304,156 @@ describe("lists", () => {
 		expect((await call("/nope")).status).toBe(404);
 		expect((await call("/garden", { method: "POST", json: {} })).status).toBe(404);
 		expect((await call(`/sessions/${SLUG}/publish`, { method: "POST", json: {} })).status).toBe(404);
+	});
+});
+
+describe("the EmDash target", () => {
+	const PROD_VARS = `EMDASH_URL=https://adamslaker.dev\nEMDASH_TOKEN=${TOKEN}\n`;
+	/** A studio in `env` with `vars` as its .dev.vars. */
+	async function target(env: Record<string, string | undefined>, vars: string, emdash = fakeEmdash()) {
+		const studio = await setup(stubQuery().query, emdash, fakeGit(), env);
+		await writeFile(path.join(studio.root, ".dev.vars"), vars);
+		/** GET a route, with its status and body text; the token is never in it. */
+		const get = async (route: string) => {
+			const res = await studio.call(route);
+			const text = await res.text();
+			expect(text).not.toContain(TOKEN);
+			expect(text).not.toContain("local-token-not-real");
+			return { status: res.status, body: JSON.parse(text) as Record<string, unknown> };
+		};
+		return { ...studio, get };
+	}
+
+	it("GET /target names production by default, and its origin (T-1)", async () => {
+		const { get } = await target({}, PROD_VARS);
+		expect(await get("/target")).toEqual({ status: 200, body: { kind: "production", origin: "https://adamslaker.dev" } });
+	});
+
+	it("GET /target says nothing is set up without EMDASH_URL, naming npm run dev:local (T-2)", async () => {
+		const { get } = await target({}, `EMDASH_TOKEN=${TOKEN}\n`);
+		const { status, body } = await get("/target");
+		expect(status).toBe(200);
+		expect(body).toEqual({ kind: "production", problem: expect.stringContaining("EMDASH_URL") });
+		expect(body.problem).toContain("npm run dev:local");
+	});
+
+	it("GET /target names production and the missing EMDASH_TOKEN (T-3)", async () => {
+		const { get } = await target({}, "EMDASH_URL=https://adamslaker.dev\nEMDASH_LOCAL_TOKEN=local-token-not-real\n");
+		const { body } = await get("/target");
+		expect(body).toMatchObject({ kind: "production", origin: "https://adamslaker.dev" });
+		expect(body.problem).toContain("EMDASH_TOKEN");
+	});
+
+	it("GET /target names local under dev:local, whatever EMDASH_URL says (T-4)", async () => {
+		const { get, host } = await target(LOCAL, `${PROD_VARS}EMDASH_LOCAL_TOKEN=local-token-not-real\n`);
+		expect(await get("/target")).toEqual({ status: 200, body: { kind: "local", origin: `http://${host}` } });
+	});
+
+	it("GET /target names a bad target value and what it may be (T-8)", async () => {
+		const { get } = await target({ WRITING_STUDIO_TARGET: "production" }, PROD_VARS);
+		const { body } = await get("/target");
+		expect(body).toEqual({ problem: expect.stringContaining("WRITING_STUDIO_TARGET") });
+		expect(body.problem).toContain('"local"');
+	});
+
+	it("reads .dev.vars fresh on each request", async () => {
+		const { get, root } = await target({}, "");
+		expect((await get("/target")).body).toHaveProperty("problem");
+		await writeFile(path.join(root, ".dev.vars"), PROD_VARS);
+		expect((await get("/target")).body).toEqual({ kind: "production", origin: "https://adamslaker.dev" });
+	});
+
+	it("GET /emdash-drafts lists production's drafts with editor links there, read with the token (T-7)", async () => {
+		const emdash = fakeEmdash();
+		emdash.posts.set("why-emdash", { id: "01DRAFT", title: "Why I moved the blog to EmDash", updatedAt: "2026-12-14T09:30:00.000Z" });
+		emdash.posts.set("untitled-one", { id: "01BARE" });
+		const { get } = await target({}, PROD_VARS, emdash);
+
+		expect(await get("/emdash-drafts")).toEqual({
+			status: 200,
+			body: {
+				target: { kind: "production", origin: "https://adamslaker.dev" },
+				drafts: [
+					{
+						id: "01DRAFT",
+						slug: "why-emdash",
+						title: "Why I moved the blog to EmDash",
+						updatedAt: "2026-12-14T09:30:00.000Z",
+						href: "https://adamslaker.dev/_emdash/admin/content/posts/01DRAFT",
+					},
+					{ id: "01BARE", slug: "untitled-one", title: "untitled-one", href: "https://adamslaker.dev/_emdash/admin/content/posts/01BARE" },
+				],
+			},
+		});
+		// One read-only GET, at the target, with the token.
+		expect(emdash.calls.map((c) => [c.method, c.url])).toEqual([
+			["GET", "https://adamslaker.dev/_emdash/api/content/posts?status=draft"],
+		]);
+		expect(emdash.calls[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`);
+	});
+
+	it("GET /emdash-drafts leaves out posts that aren't drafts", async () => {
+		// A token without content:read_drafts gets published posts back instead.
+		const emdash = fakeEmdash();
+		emdash.posts.set("live-post", { id: "01LIVE", title: "Live", status: "published" });
+		const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input).replace("status=draft", "status=all");
+			return emdash.fetch(url, init);
+		}) as typeof globalThis.fetch;
+		const { get } = await target({}, PROD_VARS, { ...emdash, fetch });
+		expect((await get("/emdash-drafts")).body.drafts).toEqual([]);
+	});
+
+	it("GET /emdash-drafts lists the local EmDash under dev:local, with relative links, never calling EMDASH_URL (T-4)", async () => {
+		const emdash = fakeEmdash();
+		emdash.posts.set("local-post", { id: "01LOCAL", title: "Local post" });
+		const { get, host } = await target(LOCAL, `${PROD_VARS}EMDASH_LOCAL_TOKEN=local-token-not-real\n`, emdash);
+
+		const { status, body } = await get("/emdash-drafts");
+		expect(status).toBe(200);
+		expect(body).toEqual({
+			target: { kind: "local", origin: `http://${host}` },
+			drafts: [{ id: "01LOCAL", slug: "local-post", title: "Local post", href: "/_emdash/admin/content/posts/01LOCAL" }],
+		});
+		expect(emdash.calls.map((c) => c.url)).toEqual([`http://${host}/_emdash/api/content/posts?status=draft`]);
+		expect(emdash.calls[0]!.headers.authorization).toBe("Bearer local-token-not-real");
+	});
+
+	it.each([
+		["no EMDASH_URL (T-2)", {}, `EMDASH_TOKEN=${TOKEN}\n`, ["EMDASH_URL", "npm run dev:local"]],
+		["no EMDASH_TOKEN (T-3)", {}, "EMDASH_URL=https://adamslaker.dev\n", ["EMDASH_TOKEN"]],
+		["no EMDASH_LOCAL_TOKEN (T-5)", LOCAL, PROD_VARS, ["EMDASH_LOCAL_TOKEN"]],
+		["a bad EMDASH_URL (T-6)", {}, `EMDASH_URL=https://x/admin\nEMDASH_TOKEN=${TOKEN}\n`, ["EMDASH_URL", "no path"]],
+		["a bad target value (T-8)", { WRITING_STUDIO_TARGET: "prod" }, PROD_VARS, ["WRITING_STUDIO_TARGET", '"local"']],
+	] as const)("GET /emdash-drafts answers 412 with %s, calling no EmDash", async (_, env, vars, names) => {
+		const emdash = fakeEmdash();
+		const { get } = await target(env, vars, emdash);
+		const { status, body } = await get("/emdash-drafts");
+		expect(status).toBe(412);
+		for (const name of names) expect(body.error).toContain(name);
+		expect(body.error).not.toContain("https://x/admin");
+		expect(emdash.calls).toEqual([]);
+	});
+
+	it.each([
+		["a 401", 401 as number | Error, /EmDash answered 401/],
+		["a network error", new TypeError("fetch failed"), /fetch failed/],
+	])("GET /emdash-drafts answers 502 naming the origin when EmDash fails with %s (T-7)", async (_, fail, reason) => {
+		const emdash = fakeEmdash();
+		emdash.state.fail = fail;
+		const { get } = await target({}, PROD_VARS, emdash);
+		const { status, body } = await get("/emdash-drafts");
+		expect(status).toBe(502);
+		expect(body.error).toMatch(/^Couldn't load drafts from https:\/\/adamslaker\.dev: /);
+		expect(body.error).toMatch(reason);
+	});
+
+	it("GET /emdash-drafts answers 502 on an answer that isn't the list", async () => {
+		const html = Object.assign(fakeEmdash(), { fetch: (async () => new Response("<html>Sign in</html>")) as typeof fetch });
+		const { get } = await target({}, PROD_VARS, html);
+		const { status, body } = await get("/emdash-drafts");
+		expect(status).toBe(502);
+		expect(body.error).toMatch(/^Couldn't load drafts from https:\/\/adamslaker\.dev: .*JSON/);
 	});
 });
 
@@ -754,14 +912,25 @@ describe("hand-off", () => {
 		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 	};
 
-	/** A titled idea with two versions, v2 pinned, and a token in .dev.vars. */
+	/**
+	 * A titled idea with two versions, v2 pinned, and the target's token in
+	 * .dev.vars: EMDASH_LOCAL_TOKEN under `npm run dev:local` (the default
+	 * here), EMDASH_TOKEN for production, whose EMDASH_URL goes in `vars`.
+	 */
 	async function ready(
 		stub = stubQuery(),
-		{ token = true, emdash = fakeEmdash(), vars = "", git = fakeGit({ branch: `blog/${TITLED}` }) } = {},
+		{
+			token = true,
+			emdash = fakeEmdash(),
+			vars = "",
+			git = fakeGit({ branch: `blog/${TITLED}` }),
+			target = "local" as "local" | "production",
+		} = {},
 	) {
-		const env = await setup(stub.query, emdash, git);
+		const env = await setup(stub.query, emdash, git, target === "local" ? LOCAL : {});
 		const { call, root, start } = env;
-		if (token) await writeFile(path.join(root, ".dev.vars"), `SITE_URL=http://x\nEMDASH_TOKEN=${TOKEN}\n${vars}`);
+		const tokenVar = target === "local" ? "EMDASH_LOCAL_TOKEN" : "EMDASH_TOKEN";
+		if (token) await writeFile(path.join(root, ".dev.vars"), `SITE_URL=http://x\n${tokenVar}=${TOKEN}\n${vars}`);
 		await start(TITLED);
 		await turnAll(call, "Write the first draft.", { slug: TITLED, target: "drafter" });
 		await turnAll(call, "Again", { slug: TITLED, target: "drafter" });
@@ -816,7 +985,7 @@ describe("hand-off", () => {
 			} as never),
 		).toEqual({ behavior: "allow" });
 
-		// No EMDASH_URL: the lookup also goes to this dev server's EmDash, on posts only.
+		// Local: the lookup also goes to this dev server's EmDash, on posts only.
 		expect(emdash.calls.map((c) => [c.url, c.body.params])).toEqual([
 			[`http://${host}/_emdash/api/mcp`, { name: "content_get", arguments: { collection: "posts", id: TITLED } }],
 		]);
@@ -899,7 +1068,7 @@ describe("hand-off", () => {
 	it("names the first draft and the post for the title, not the garden slug", async () => {
 		const stub = stubQuery();
 		const { call, root, start, session } = await setup(stub.query);
-		await writeFile(path.join(root, ".dev.vars"), `EMDASH_TOKEN=${TOKEN}\n`);
+		await writeFile(path.join(root, ".dev.vars"), `EMDASH_LOCAL_TOKEN=${TOKEN}\n`);
 		const garden = "good-architects";
 		const postSlug = "good-architects-not-good-architecture";
 		await start(garden);
@@ -986,31 +1155,31 @@ describe("hand-off", () => {
 		expect(stub.of("handoff")).toHaveLength(1);
 	});
 
-	it("answers 412 without EMDASH_TOKEN in .dev.vars, before any agent runs or file is written (REQ-31)", async () => {
+	it("answers 412 without EMDASH_LOCAL_TOKEN in .dev.vars, before any agent runs or file is written (REQ-31, T-5)", async () => {
 		const { stub, handOff, root, draftPath, session } = await ready(stubQuery(), { token: false });
 		const check = async () => {
 			const res = await handOff();
 			expect(res.status).toBe(412);
 			const { error } = (await res.json()) as { error: string };
-			expect(error).toContain("EMDASH_TOKEN");
+			expect(error).toContain("EMDASH_LOCAL_TOKEN");
 			expect(error).toContain(".dev.vars");
 			expect(stub.of("handoff")).toEqual([]);
 			await expect(access(draftPath)).rejects.toThrow();
 			expect((await session(TITLED)).handoff).toBeUndefined();
 		};
 		await check();
-		await writeFile(path.join(root, ".dev.vars"), "# EMDASH_TOKEN=commented-out\nOTHER=1\n");
+		await writeFile(path.join(root, ".dev.vars"), "# EMDASH_LOCAL_TOKEN=commented-out\nEMDASH_TOKEN=a-production-token\nOTHER=1\n");
 		await check();
 
 		// Read fresh: adding the token makes the next hand-off run.
-		await writeFile(path.join(root, ".dev.vars"), `EMDASH_TOKEN=${TOKEN}\n`);
+		await writeFile(path.join(root, ".dev.vars"), `EMDASH_LOCAL_TOKEN=${TOKEN}\n`);
 		expect((await handOff()).status).toBe(200);
 	});
 
 	it("answers 409 without a pin or a title, 404 without a session", async () => {
 		const stub = stubQuery();
 		const { call, root, start } = await setup(stub.query);
-		await writeFile(path.join(root, ".dev.vars"), `EMDASH_TOKEN=${TOKEN}\n`);
+		await writeFile(path.join(root, ".dev.vars"), `EMDASH_LOCAL_TOKEN=${TOKEN}\n`);
 		const handOff = (slug: string) => call(`/sessions/${slug}/hand-off`, { method: "POST", json: {} });
 
 		expect((await handOff(TITLED)).status).toBe(404);
@@ -1233,6 +1402,7 @@ describe("hand-off", () => {
 				emdash,
 				git,
 				vars: "EMDASH_URL=https://adamslaker.dev\n",
+				target: "production",
 			});
 
 			expect((await handOff()).status).toBe(200);
@@ -1396,7 +1566,11 @@ describe("hand-off", () => {
 
 		it("talks to the EmDash EMDASH_URL names and records its origin (URL-1)", async () => {
 			const emdash = fakeEmdash();
-			const { stub, handOff, session } = await ready(stubQuery(), { emdash, vars: "EMDASH_URL=https://adamslaker.dev/\n" });
+			const { stub, handOff, session } = await ready(stubQuery(), {
+				emdash,
+				vars: "EMDASH_URL=https://adamslaker.dev/\n",
+				target: "production",
+			});
 
 			const res = await handOff();
 			expect(res.status).toBe(200);
@@ -1417,6 +1591,63 @@ describe("hand-off", () => {
 			expect(handoff).not.toHaveProperty("recovered");
 		});
 
+		it("hands off to the dev server's EmDash under dev:local, ignoring EMDASH_URL and EMDASH_TOKEN (T-4)", async () => {
+			const emdash = fakeEmdash();
+			const { stub, handOff, session, host } = await ready(stubQuery(), {
+				emdash,
+				vars: "EMDASH_URL=https://adamslaker.dev\nEMDASH_TOKEN=a-production-token\n",
+			});
+
+			const res = await handOff();
+			expect(res.status).toBe(200);
+			expect(await res.text()).not.toContain(TOKEN);
+			const [agent] = stub.of("handoff");
+			expect(agent!.options.mcpServers).toMatchObject({
+				emdash: { url: `http://${host}/_emdash/api/mcp`, headers: { Authorization: `Bearer ${TOKEN}` } },
+			});
+			// No request to the EMDASH_URL origin, and no emdashUrl: the editor link stays relative.
+			expect(emdash.calls.map((c) => c.url)).toEqual([`http://${host}/_emdash/api/mcp`]);
+			expect(JSON.stringify(agent!.options)).not.toContain("adamslaker.dev");
+			expect((await session(TITLED)).handoff).not.toHaveProperty("emdashUrl");
+		});
+
+		it.each([
+			["production without EMDASH_URL (T-2)", `EMDASH_TOKEN=${TOKEN}\n`, ["EMDASH_URL", "npm run dev:local"]],
+			["production without EMDASH_TOKEN (T-3)", "EMDASH_URL=https://adamslaker.dev\nEMDASH_LOCAL_TOKEN=x\n", ["EMDASH_TOKEN"]],
+		])("answers 412 for %s, before any lookup, agent or write", async (_, devVars, names) => {
+			const emdash = fakeEmdash();
+			const { stub, handOff, root, session, draftPath } = await ready(stubQuery(), { emdash, target: "production" });
+			await writeFile(path.join(root, ".dev.vars"), devVars);
+
+			const res = await handOff();
+			expect(res.status).toBe(412);
+			const { error } = (await res.json()) as { error: string };
+			for (const name of names) expect(error).toContain(name);
+			expect(error).not.toContain(TOKEN);
+			expect(stub.of("handoff")).toEqual([]);
+			expect(emdash.calls).toEqual([]);
+			await expect(access(draftPath)).rejects.toThrow();
+			expect((await session(TITLED)).handoff).toBeUndefined();
+		});
+
+		it("answers 412 naming WRITING_STUDIO_TARGET when it's set to something other than local (T-8)", async () => {
+			const emdash = fakeEmdash();
+			const stub = stubQuery();
+			const env = await setup(stub.query, emdash, fakeGit(), { WRITING_STUDIO_TARGET: "staging" });
+			await writeFile(path.join(env.root, ".dev.vars"), `EMDASH_URL=https://adamslaker.dev\nEMDASH_TOKEN=${TOKEN}\n`);
+			await env.start(TITLED);
+			await turnAll(env.call, "Write the first draft.", { slug: TITLED, target: "drafter" });
+			await env.call(`/sessions/${TITLED}/pin`, { method: "POST", json: { version: 1 } });
+
+			const res = await env.call(`/sessions/${TITLED}/hand-off`, { method: "POST", json: {} });
+			expect(res.status).toBe(412);
+			const { error } = (await res.json()) as { error: string };
+			expect(error).toContain("WRITING_STUDIO_TARGET");
+			expect(error).toContain('"local"');
+			expect(stub.of("handoff")).toEqual([]);
+			expect(emdash.calls).toEqual([]);
+		});
+
 		it.each(["ftp://x", "https://x/admin", "not a url"])(
 			"answers 412 naming EMDASH_URL for %j, before any lookup, agent or write (URL-3)",
 			async (value) => {
@@ -1424,6 +1655,7 @@ describe("hand-off", () => {
 				const { stub, handOff, session, draftPath, gardenPath, gardenBefore } = await ready(stubQuery(), {
 					emdash,
 					vars: `EMDASH_URL=${value}\n`,
+					target: "production",
 				});
 
 				const res = await handOff();
@@ -1512,6 +1744,7 @@ describe("hand-off", () => {
 			const { stub, handOff, session, draftPath } = await ready(stubQuery(), {
 				emdash,
 				vars: "EMDASH_URL=https://adamslaker.dev\n",
+				target: "production",
 			});
 
 			const res = await handOff();

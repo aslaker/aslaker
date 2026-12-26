@@ -46,6 +46,7 @@ import {
   type ShapingFields,
   type Status,
   type Target,
+  type TargetInfo,
 } from "../server/types.ts";
 import { splitChangeNote } from "../shared/draft.ts";
 import {
@@ -64,6 +65,7 @@ import {
   getGardenFile,
   getProgress,
   getSession,
+  getTarget,
   handOff,
   pinVersion,
   retryPr,
@@ -175,6 +177,11 @@ export function StudioPage() {
   );
   const [emdashDrafts, setEmdashDrafts] = React.useState<DraftItem[]>([]);
   const [emdashError, setEmdashError] = React.useState<string | null>(null);
+  /** The EmDash the studio targets (or why none is set up), or why that couldn't be read. */
+  const [emdashTarget, setEmdashTarget] = React.useState<TargetInfo | null>(
+    null,
+  );
+  const [targetError, setTargetError] = React.useState<string | null>(null);
   const [selectedSlug, setSelectedSlug] = React.useState<string | null>(
     readSelected,
   );
@@ -296,10 +303,45 @@ export function StudioPage() {
       },
       (err) => setFileDraftsError(errorText(err)),
     );
-    getEmDashDrafts().then(setEmdashDrafts, (err) =>
-      setEmdashError(errorText(err)),
-    );
   }, [loadGarden]);
+
+  /** The target and its drafts, read again whenever the page comes back into view: .dev.vars may have changed. */
+  React.useEffect(() => {
+    const loadTarget = () => {
+      getTarget().then(
+        (t) => {
+          setEmdashTarget(t);
+          setTargetError(null);
+        },
+        (err) => setTargetError(errorText(err)),
+      );
+      getEmDashDrafts().then(
+        (drafts) => {
+          setEmdashDrafts(drafts);
+          setEmdashError(null);
+        },
+        (err) => {
+          setEmdashDrafts([]);
+          setEmdashError(
+            // The studio's own reasons name the EmDash (or what to set up).
+            err instanceof StudioApiError && (err.status === 412 || err.status === 502)
+              ? err.message
+              : `Couldn't load EmDash drafts: ${errorText(err)}`,
+          );
+        },
+      );
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") loadTarget();
+    };
+    loadTarget();
+    window.addEventListener("focus", loadTarget);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", loadTarget);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   /**
    * Loads the idea's session from disk into the page. A shaping session
@@ -801,11 +843,7 @@ export function StudioPage() {
                 Couldn't load blog-drafts/: {fileDraftsError}
               </li>
             )}
-            {emdashError && (
-              <li style={css.problem}>
-                Couldn't load EmDash drafts: {emdashError}
-              </li>
-            )}
+            {emdashError && <li style={css.problem}>{emdashError}</li>}
             {draftRows.map((d) => (
               <li key={d.key}>
                 <div style={{ ...css.row(false), cursor: "default" }}>
@@ -861,7 +899,13 @@ export function StudioPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <h1 style={css.h1}>Writing Studio</h1>
               <Badge variant="beta">Local only</Badge>
+              <TargetLabel target={emdashTarget} error={targetError} />
             </div>
+            {emdashTarget?.problem && (
+              <p role="status" style={{ ...css.problem, margin: "6px 0 0" }}>
+                {emdashTarget.problem}
+              </p>
+            )}
             <p style={css.subtle}>
               Shape an idea, then draft it with the panel: the Drafter writes
               in your voice while Clio, the Editor and the Skeptic comment.
@@ -899,6 +943,8 @@ export function StudioPage() {
               phase={session.phase}
               listOpen={listOpen}
               onToggleList={() => setListOpen((o) => !o)}
+              target={emdashTarget}
+              targetError={targetError}
             />
             <div style={css.panes}>
               <section
@@ -1184,6 +1230,8 @@ function SessionBar(props: {
   phase: Phase;
   listOpen: boolean;
   onToggleList: () => void;
+  target: TargetInfo | null;
+  targetError: string | null;
 }) {
   const { item } = props;
   return (
@@ -1266,6 +1314,7 @@ function SessionBar(props: {
           </div>
         </details>
       </div>
+      <TargetLabel target={props.target} error={props.targetError} />
       <Steps phase={props.phase} shaping={props.phase === "shaping"} compact />
     </div>
   );
@@ -2198,6 +2247,61 @@ const previewText: React.CSSProperties = {
   whiteSpace: "pre-wrap",
   fontFamily: "ui-monospace, monospace",
 };
+
+/** What the target label says: production names its host. */
+function targetLabelText(target: TargetInfo | null, error: string | null) {
+  if (error) return "EmDash: unknown";
+  if (!target) return "EmDash: checking…";
+  const named =
+    target.kind === "local"
+      ? "EmDash: local"
+      : target.kind === "production" && target.origin
+        ? `EmDash: production (${hostOf(target.origin)})`
+        : undefined;
+  if (!target.problem) return named ?? "EmDash: not set up";
+  return named ? `${named}, not set up` : "EmDash: not set up";
+}
+
+const hostOf = (origin: string) => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+};
+
+/**
+ * Which EmDash the hand-off and the Drafts tab use, always on show:
+ * production as a warning, since that's the live site; local plainly;
+ * nothing set up as an error, with the reason on hover.
+ */
+function TargetLabel({
+  target,
+  error,
+}: {
+  target: TargetInfo | null;
+  error: string | null;
+}) {
+  const variant =
+    error || target?.problem
+      ? "error"
+      : target?.kind === "production"
+        ? "warning"
+        : "secondary";
+  const help = error
+    ? `Couldn't read the EmDash target: ${error}`
+    : (target?.problem ??
+      (target?.kind === "production"
+        ? `Hand-offs create drafts in ${target.origin}. Run npm run dev:local to use this dev server's EmDash.`
+        : target?.kind === "local"
+          ? "Hand-offs create drafts in this dev server's EmDash (npm run dev:local)."
+          : undefined));
+  return (
+    <span title={help} style={{ flex: "none" }} data-testid="emdash-target">
+      <Badge variant={variant}>{targetLabelText(target, error)}</Badge>
+    </span>
+  );
+}
 
 function StatusBadge({ status }: { status: Status }) {
   return (

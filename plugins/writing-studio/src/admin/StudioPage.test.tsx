@@ -29,6 +29,7 @@ const api = vi.hoisted(() => ({
   getGarden: vi.fn(),
   getDrafts: vi.fn(),
   getEmDashDrafts: vi.fn(),
+  getTarget: vi.fn(),
   getSession: vi.fn(),
   sendTurn: vi.fn(),
   startSession: vi.fn(),
@@ -41,12 +42,17 @@ const api = vi.hoisted(() => ({
   writeShape: vi.fn(),
   beginDrafting: vi.fn(),
 }));
-vi.mock("./api", () => ({
-  ...api,
-  StudioApiError: class extends Error {
-    status = 0;
-  },
-}));
+const StudioApiError = vi.hoisted(
+  () =>
+    class extends Error {
+      status: number;
+      constructor(status = 0, message = "") {
+        super(message);
+        this.status = status;
+      }
+    },
+);
+vi.mock("./api", () => ({ ...api, StudioApiError }));
 
 const SLUG = "teaching-an-agent-my-voice";
 const idea: GardenItem = {
@@ -100,6 +106,7 @@ beforeEach(() => {
   api.getGarden.mockResolvedValue([idea]);
   api.getDrafts.mockResolvedValue([]);
   api.getEmDashDrafts.mockResolvedValue([]);
+  api.getTarget.mockResolvedValue({ kind: "production", origin: "https://adamslaker.dev" });
   api.sendTurn.mockResolvedValue({ type: "done" });
   api.getProgress.mockResolvedValue({ steps: [] });
 });
@@ -920,5 +927,80 @@ describe("StudioPage shaping an idea", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Ideas" }));
     expect(screen.getByRole("button", { name: /Two way doors in practice/ })).toHaveTextContent("shaping…");
+  });
+});
+
+describe("StudioPage EmDash target", () => {
+  const label = async () => (await screen.findByTestId("emdash-target")).textContent;
+
+  it.each([
+    [{ kind: "production", origin: "https://adamslaker.dev" }, "EmDash: production (adamslaker.dev)"],
+    [{ kind: "local", origin: "http://localhost:4321" }, "EmDash: local"],
+    [{ kind: "production", problem: "No EmDash is set up. … npm run dev:local …" }, "EmDash: not set up"],
+    [
+      { kind: "production", origin: "https://adamslaker.dev", problem: "Add EMDASH_TOKEN to .dev.vars" },
+      "EmDash: production (adamslaker.dev), not set up",
+    ],
+    [{ problem: "WRITING_STUDIO_TARGET has to be \"local\"" }, "EmDash: not set up"],
+  ])("shows the target %j in the session bar", async (target, text) => {
+    api.getTarget.mockResolvedValue(target);
+    await open(view(firstRound));
+    await waitFor(async () => expect(await label()).toBe(text));
+  });
+
+  it("reads the target again when the window regains focus", async () => {
+    await open(view(firstRound));
+    await waitFor(async () => expect(await label()).toBe("EmDash: production (adamslaker.dev)"));
+    api.getTarget.mockResolvedValue({ kind: "local", origin: "http://localhost:4321" });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(async () => expect(await label()).toBe("EmDash: local"));
+    expect(api.getEmDashDrafts).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the target and why it isn't set up on the list page too", async () => {
+    api.getGarden.mockResolvedValue([]);
+    api.getTarget.mockResolvedValue({ kind: "production", problem: "No EmDash is set up. Run npm run dev:local." });
+    render(<StudioPage />);
+    await waitFor(async () => expect(await label()).toBe("EmDash: not set up"));
+    expect(screen.getByRole("status")).toHaveTextContent("No EmDash is set up. Run npm run dev:local.");
+  });
+
+  /** Opens the idea list's Drafts tab from a session. */
+  async function draftsTab() {
+    await open(view(firstRound));
+    fireEvent.click(screen.getByRole("button", { name: "Ideas" }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Drafts/ }));
+  }
+
+  it("lists the target's drafts, each linking to its editor", async () => {
+    api.getEmDashDrafts.mockResolvedValue([
+      {
+        key: "emdash:01DRAFT",
+        title: "Why I moved the blog to EmDash",
+        where: "emdash",
+        date: "2026-12-14",
+        href: "https://adamslaker.dev/_emdash/admin/content/posts/01DRAFT",
+      },
+    ]);
+    await draftsTab();
+    const row = (await screen.findByText("Why I moved the blog to EmDash")).closest("li")!;
+    expect(within(row).getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "https://adamslaker.dev/_emdash/admin/content/posts/01DRAFT",
+    );
+    expect(within(row).getByText("updated 2026-12-14")).toBeInTheDocument();
+  });
+
+  it("shows the studio's reason when the drafts don't load, and the rest of the page works", async () => {
+    api.getEmDashDrafts.mockRejectedValue(
+      new StudioApiError(502, "Couldn't load drafts from https://adamslaker.dev: EmDash answered 401"),
+    );
+    await draftsTab();
+    expect(
+      await screen.findByText("Couldn't load drafts from https://adamslaker.dev: EmDash answered 401"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
   });
 });

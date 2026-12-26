@@ -89,6 +89,36 @@ export interface DraftItem {
 	href?: string;
 }
 
+/** Which EmDash the studio talks to: production (EMDASH_URL) or this dev server's own (`npm run dev:local`). */
+export type TargetKind = "local" | "production";
+
+/**
+ * GET /__studio/target: the EmDash the studio targets, as the page shows it.
+ * `problem` says why it can't be used yet (the hand-off and Drafts tab
+ * refuse); `kind` and `origin` are there when they're known. Never a token.
+ */
+export interface TargetInfo {
+	kind?: TargetKind;
+	origin?: string;
+	problem?: string;
+}
+
+/** A draft post in the target EmDash, as GET /__studio/emdash-drafts lists it. */
+export interface EmDashDraft {
+	id: string;
+	slug?: string;
+	title: string;
+	updatedAt?: string;
+	/** The post in the EmDash editor: absolute for production, relative for local. */
+	href: string;
+}
+
+/** GET /__studio/emdash-drafts: the target and its draft posts. */
+export interface EmDashDrafts {
+	target: TargetInfo;
+	drafts: EmDashDraft[];
+}
+
 /** A line of turns.jsonl: Adam's message, written when it arrives. */
 export interface UserTurn {
 	role: "user";
@@ -136,8 +166,10 @@ export interface Handoff {
 	/** Whether the hand-off wrote blog-drafts/<slug>.md or found it there and kept it. */
 	firstDraft: "written" | "kept";
 	/**
-	 * The origin of the EmDash the post is in, from EMDASH_URL. Missing means
-	 * the dev server's own EmDash, so the editor link stays relative.
+	 * The origin of the production EmDash the post is in, from EMDASH_URL.
+	 * Missing means the dev server's own EmDash (`npm run dev:local`, or a
+	 * hand-off from before production was the default), so the editor link
+	 * stays relative.
 	 */
 	emdashUrl?: string;
 	/** Set when the post already existed and the hand-off was finished from it. */

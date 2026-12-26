@@ -1,0 +1,3 @@
+- source_plan: none
+  summary: The Writing Studio lists, opens, edits and saves existing posts in its target EmDash (production by default), live through the REST API.
+  evidence: Split from the studio production-target work on 2026-12-26 (part B; part A is `_bmad-output/plan-studio-production-target.md`). Adam's decisions, 2026-12-26 — save as a draft revision, never live (the studio still never publishes, INV-3); editing is a panel session seeded with the post's body as Markdown, pin a version, "Save to EmDash" writes it back with `_rev`; a post whose body doesn't round-trip Markdown ↔ Portable Text losslessly is refused rather than saved lossy; read live, never copy production content into the local database.
