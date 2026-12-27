@@ -1,75 +1,55 @@
 import { describe, expect, it } from 'vitest'
-import type { PortableTextBlock } from 'emdash'
-import { portableTextToMarkdown } from 'emdash/client'
-import { postDescription, summarize, extractText, imageUrl, postToMarkdown, readingTime, relatedWritings, tagsInUse, toWriting, type PostEntry } from './blog'
+import { countWords, postDescription, postToMarkdown, readingTime, relatedWritings, summarize, tagsInUse, toWriting, type PostEntry } from './blog'
 
-const block = (text: string): PortableTextBlock =>
-  ({ _type: 'block', _key: text, style: 'normal', markDefs: [], children: [{ _type: 'span', _key: 's', text, marks: [] }] }) as unknown as PortableTextBlock
-
-function post(overrides: Partial<PostEntry['data']> = {}): PostEntry {
+function post(overrides: Partial<PostEntry['data']> = {}, body = 'one two three'): PostEntry {
   return {
     id: 'hello-world',
+    body,
     data: {
-      id: '01ABC',
-      slug: 'hello-world',
       title: 'Hello world',
-      excerpt: 'First post',
-      content: [block('one two three')],
+      description: 'First post',
+      stage: 'published',
       publishedAt: new Date('2026-12-01T12:00:00Z'),
-      createdAt: new Date('2026-11-30T12:00:00Z'),
-      terms: { tag: [{ label: 'Claude' }, { label: 'TypeScript' }] },
+      tags: ['Claude', 'TypeScript'],
       ...overrides,
     },
   }
 }
 
 describe('blog helpers', () => {
-  it('extracts text from text blocks only', () => {
-    const code = { _type: 'code', _key: 'c', code: 'ignored' } as unknown as PortableTextBlock
-    expect(extractText([block('hello'), code, block('world')])).toBe('hello world')
-    expect(extractText(undefined)).toBe('')
+  it('counts words in Markdown, skipping bare syntax', () => {
+    expect(countWords('## Heading\n\n- **one** two\\\n\\\nthree')).toBe(4)
+    expect(countWords(undefined)).toBe(0)
   })
 
   it('rounds reading time up with a one minute floor', () => {
-    expect(readingTime([block('short')])).toBe(1)
-    expect(readingTime([block(Array(450).fill('word').join(' '))])).toBe(3)
-  })
-
-  it('builds image URLs for external and library images', () => {
-    expect(imageUrl({ src: 'https://example.com/a.jpg' })).toBe('https://example.com/a.jpg')
-    expect(imageUrl({ id: 'img1', meta: { storageKey: 'uploads/a.jpg' } })).toBe('/_emdash/api/media/file/uploads/a.jpg')
-    expect(imageUrl({ id: 'img1' })).toBe('/_emdash/api/media/file/img1')
-    expect(imageUrl(undefined)).toBeNull()
+    expect(readingTime('short')).toBe(1)
+    expect(readingTime(Array(450).fill('word').join(' '))).toBe(3)
   })
 
   it('maps a post entry to a Writing', () => {
     const writing = toWriting(post())
     expect(writing).toMatchObject({
-      id: '01ABC',
+      id: 'hello-world',
       slug: 'hello-world',
       title: 'Hello world',
       excerpt: 'First post',
       publishedAt: '2026-12-01T12:00:00.000Z',
+      updatedAt: undefined,
       readTime: 1,
       tags: ['Claude', 'TypeScript'],
       headerImage: null,
+      thumbnailImage: null,
       imageAlt: '',
     })
   })
 
-  it('carries the image alt text from EmDash', () => {
-    const writing = toWriting(
-      post({ featured_image: { id: 'img1', alt: 'Terminal on a desk', meta: { storageKey: 'a.jpg' } } }),
-    )
-    expect(writing.headerImage).toBe('/_emdash/api/media/file/a.jpg')
+  it('resolves the hero key and carries its alt text', () => {
+    const writing = toWriting(post({ hero: 'a.jpg', heroAlt: 'Terminal on a desk', updatedAt: new Date('2026-12-02T00:00:00Z') }))
+    expect(writing.headerImage).toBe('https://adamslaker.dev/_emdash/api/media/file/a.jpg')
+    expect(writing.thumbnailImage).toBe(writing.headerImage)
     expect(writing.imageAlt).toBe('Terminal on a desk')
-  })
-
-  it('falls back to the entry id and created date', () => {
-    const writing = toWriting(post({ slug: null, publishedAt: null, terms: undefined }))
-    expect(writing.slug).toBe('hello-world')
-    expect(writing.publishedAt).toBe('2026-11-30T12:00:00.000Z')
-    expect(writing.tags).toEqual([])
+    expect(writing.updatedAt).toBe('2026-12-02T00:00:00.000Z')
   })
 
   it('ranks related posts by shared tags', () => {
@@ -82,7 +62,7 @@ describe('blog helpers', () => {
   })
 
   it('renders a published post as Markdown with front matter', () => {
-    const markdown = postToMarkdown(post({ content: [block('First paragraph.'), block('Second one.')] }), portableTextToMarkdown)
+    const markdown = postToMarkdown(post({}, '\nFirst paragraph.\n\n\n\nSecond one.\\\nSame paragraph.\n'))
     expect(markdown).toBe(
       [
         '---',
@@ -96,7 +76,10 @@ describe('blog helpers', () => {
         '',
         'First paragraph.',
         '',
-        'Second one.',
+        '',
+        '',
+        'Second one.\\',
+        'Same paragraph.',
         '',
       ].join('\n'),
     )
@@ -104,9 +87,7 @@ describe('blog helpers', () => {
 })
 
 describe('post descriptions', () => {
-  const block = (text: string) => ({ _type: 'block', _key: text, children: [{ _type: 'span', text }] })
-
-  it('collapses a multi-line excerpt and cuts at a word', () => {
+  it('collapses a multi-line description and cuts at a word', () => {
     const result = summarize(`First line.\n${'word '.repeat(80)}`)
     expect(result).not.toContain('\n')
     expect(result.length).toBeLessThanOrEqual(160)
@@ -114,10 +95,10 @@ describe('post descriptions', () => {
   })
 
   it('leaves a short description alone', () => {
-    expect(postDescription('Short and clear.', [])).toBe('Short and clear.')
+    expect(postDescription('Short and clear.', '')).toBe('Short and clear.')
   })
 
-  it('falls back to the first paragraph when there is no excerpt', () => {
-    expect(postDescription('  ', [block(''), block('Opening line.'), block('Second.')])).toBe('Opening line.')
+  it('falls back to the first paragraph of the body when there is no description', () => {
+    expect(postDescription('  ', '## Heading\n\n\\\nOpening\nline.\\\n\nSecond.')).toBe('Opening line.')
   })
 })

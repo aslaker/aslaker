@@ -1,95 +1,42 @@
 /**
- * Helpers that turn EmDash `posts` entries into the `Writing` shape the
- * existing blog components already render.
+ * Helpers that turn `posts` collection entries (`posts/<slug>/post.md`) into
+ * the `Writing` shape the blog components render.
  */
 
-import type { PortableTextBlock } from 'emdash'
 import type { Writing } from '../types'
+import { heroUrl, type PostEntry } from './posts'
+
+export type { PostEntry } from './posts'
 
 const WORDS_PER_MINUTE = 200
 
-export type ImageValue = {
-  id?: string
-  src?: string
-  alt?: string
-  width?: number
-  height?: number
-  meta?: Record<string, unknown>
+/** Words in a Markdown body. Tokens with no letter or digit (`#`, `-`, `\`) don't count. */
+export function countWords(markdown: string | undefined): number {
+  if (!markdown) return 0
+  return markdown.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length
 }
 
-/** Minimal shape of an EmDash post entry that these helpers read. */
-export interface PostEntry {
-  id: string
-  data: {
-    id: string
-    slug: string | null
-    title: string
-    excerpt?: string
-    featured_image?: ImageValue
-    content?: PortableTextBlock[]
-    publishedAt: Date | null
-    createdAt: Date
-    updatedAt?: Date
-    terms?: Record<string, { label: string }[]>
-  }
-}
-
-type TextBlock = { _type: 'block'; children: { _type: string; text?: string }[] }
-
-function isTextBlock(block: unknown): block is TextBlock {
-  const candidate = block as Partial<TextBlock> | null
-  return candidate?._type === 'block' && Array.isArray(candidate.children)
-}
-
-/** Plain text of the Portable Text blocks, for reading time. */
-export function extractText(blocks: PortableTextBlock[] | undefined): string {
-  if (!Array.isArray(blocks)) return ''
-  return (blocks as unknown[])
-    .filter(isTextBlock)
-    .map((block) =>
-      block.children
-        .filter((child) => child._type === 'span' && typeof child.text === 'string')
-        .map((span) => span.text)
-        .join(''),
-    )
-    .join(' ')
-}
-
-export function readingTime(blocks: PortableTextBlock[] | undefined): number {
-  const words = extractText(blocks).split(/\s+/).filter(Boolean).length
-  return Math.max(1, Math.ceil(words / WORDS_PER_MINUTE))
-}
-
-/**
- * Public URL of an EmDash image field. External images keep their own `src`;
- * images in the media library are served from EmDash's media route.
- */
-export function imageUrl(image: ImageValue | undefined): string | null {
-  if (!image) return null
-  if (typeof image.src === 'string' && image.src) return image.src
-  const storageKey =
-    (typeof image.meta?.storageKey === 'string' ? image.meta.storageKey : undefined) ?? image.id
-  return storageKey ? `/_emdash/api/media/file/${storageKey}` : null
+export function readingTime(markdown: string | undefined): number {
+  return Math.max(1, Math.ceil(countWords(markdown) / WORDS_PER_MINUTE))
 }
 
 export function toWriting(post: PostEntry): Writing {
   const { data } = post
-  const image = imageUrl(data.featured_image)
-  const published = data.publishedAt ?? data.createdAt
+  const image = heroUrl(data.hero)
   return {
-    id: data.id,
-    slug: data.slug ?? post.id,
+    id: post.id,
+    slug: post.id,
     title: data.title,
-    excerpt: data.excerpt ?? '',
-    // The body is rendered by Astro from Portable Text, not parsed from this.
+    excerpt: data.description,
+    // The body is rendered by Astro from the Markdown file, not parsed from this.
     content: '',
     thumbnailImage: image,
     headerImage: image,
-    imageAlt: data.featured_image?.alt ?? '',
-    publishedAt: published.toISOString(),
+    imageAlt: data.heroAlt ?? '',
+    publishedAt: data.publishedAt.toISOString(),
     updatedAt: data.updatedAt?.toISOString(),
-    readTime: readingTime(data.content),
-    tags: (data.terms?.tag ?? []).map((term) => term.label),
+    readTime: readingTime(post.body),
+    tags: data.tags,
   }
 }
 
@@ -104,11 +51,22 @@ export function summarize(text: string, max = DESCRIPTION_LENGTH): string {
   return `${cut.slice(0, space > 0 ? space : max - 1).replace(/[\s,;:.]+$/, '')}…`
 }
 
-/** A post's meta description: the given text, or its first paragraph. */
-export function postDescription(text: string | null | undefined, blocks: PortableTextBlock[] | undefined): string {
+/** Plain text of a Markdown paragraph: hard-break backslashes and line breaks become spaces. */
+function paragraphText(paragraph: string): string {
+  return paragraph
+    .replace(/\\$/gm, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** A post's meta description: the given text, or the first paragraph of its Markdown body. */
+export function postDescription(text: string | null | undefined, markdown: string | undefined): string {
   if (text?.trim()) return summarize(text)
-  const first = blocks?.find((block) => extractText([block]).trim())
-  return summarize(first ? extractText([first]) : '')
+  const first = (markdown ?? '')
+    .split(/\n\s*\n/)
+    .map(paragraphText)
+    .find((paragraph) => paragraph && !paragraph.startsWith('#'))
+  return summarize(first ?? '')
 }
 
 /** Posts that share the most tags with `writing`, best match first. */
@@ -132,10 +90,10 @@ export function tagsInUse(writings: Writing[]): string[] {
 
 /**
  * The published post as a Markdown file: a small front matter block, the
- * title as a heading, then the body. The writing-style loop compares this
- * with the first draft in `blog-drafts/`.
+ * title as a heading, then the body as written in `post.md`. The
+ * writing-style loop compares this with the first draft in `blog-drafts/`.
  */
-export function postToMarkdown(post: PostEntry, toMarkdown: (blocks: PortableTextBlock[]) => string): string {
+export function postToMarkdown(post: PostEntry): string {
   const writing = toWriting(post)
   const frontMatter = [
     '---',
@@ -145,6 +103,6 @@ export function postToMarkdown(post: PostEntry, toMarkdown: (blocks: PortableTex
     `url: ${JSON.stringify(`https://adamslaker.dev/blog/${writing.slug}`)}`,
     '---',
   ].join('\n')
-  const body = toMarkdown(post.data.content ?? []).trim()
+  const body = (post.body ?? '').trim()
   return `${frontMatter}\n\n# ${writing.title}\n\n${body}\n`
 }

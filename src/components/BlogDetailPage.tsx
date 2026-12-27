@@ -5,9 +5,9 @@ import type { Writing } from '../types'
 interface BlogDetailPageProps {
   writing: Writing
   relatedWritings: Writing[]
-  /** Post body, rendered from Portable Text by the Astro page */
+  /** Post body, rendered from the post's Markdown by the Astro page */
   children?: ReactNode
-  /** Hero image, rendered by EmDash's Image component in the Astro page's `hero` slot */
+  /** Hero image, an `<img>` with a resized srcset in the Astro page's `hero` slot */
   hero?: ReactNode
 }
 

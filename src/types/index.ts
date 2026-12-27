@@ -73,7 +73,7 @@ export interface Writing {
   content: string
   thumbnailImage: string | null
   headerImage: string | null
-  /** Alt text for the post's image, from EmDash. Empty means decorative. */
+  /** Alt text for the post's hero (`heroAlt` in its post.md). Empty means decorative. */
   imageAlt?: string
   publishedAt: string
   updatedAt?: string

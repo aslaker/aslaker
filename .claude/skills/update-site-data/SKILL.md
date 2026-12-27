@@ -1,6 +1,6 @@
 ---
 name: update-site-data
-description: Add, change or remove content in src/data/site-data.ts for adamslaker.dev - projects, the hero, services, consulting copy, social links and interests - from a plain-language description. Use whenever Adam wants to add a project, change a project's phase or links, or update any site copy that lives in site-data.ts. Blog posts are not here; they live in EmDash.
+description: Add, change or remove content in src/data/site-data.ts for adamslaker.dev - projects, the hero, services, consulting copy, social links and interests - from a plain-language description. Use whenever Adam wants to add a project, change a project's phase or links, or update any site copy that lives in site-data.ts. Blog posts are not here; they live in posts/<slug>/post.md.
 argument-hint: "[projects | hero | services | interests | ...]"
 ---
 
@@ -20,4 +20,4 @@ Turn Adam's plain-language description into a typed edit to `src/data/site-data.
 
 ## Blog posts
 
-Blog posts live in EmDash (D1), not in `site-data.ts`; the `writings` export there is always empty. To add or change a post, use the admin at https://adamslaker.dev/_emdash/admin. Don't add posts to `writings`. `docs/plans/2026-12-07-emdash-blog.md` covers the setup.
+Blog posts live in `posts/<slug>/post.md` (Markdown with front matter, read by the `posts` content collection), not in `site-data.ts`; the `writings` export there is always empty. To add or change a post, edit its `post.md`; only `stage: published` posts appear on the site. Don't add posts to `writings`.

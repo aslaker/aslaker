@@ -39,6 +39,9 @@ export default defineConfig({
 	output: 'server',
 	adapter: cloudflare(),
 	server: { port: devPort },
+	// Blog posts (posts/<slug>/post.md) render their text as written: no
+	// curly quotes or dashes, so the page matches the /blog/<slug>.md copy.
+	markdown: { smartypants: false },
 	integrations: [
 		react(),
 		mdx(),

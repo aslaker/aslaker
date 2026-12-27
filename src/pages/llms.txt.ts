@@ -1,17 +1,17 @@
 import type { APIRoute } from 'astro'
-import { getEmDashCollection } from 'emdash'
+import { getCollection } from 'astro:content'
 import { aboutPage, consultingPage } from '../data/pages'
 import { postDescription, toWriting } from '../lib/blog'
+import { publishedPosts } from '../lib/posts'
 
-// Rendered on the Worker so new posts appear without a rebuild.
+// Lists every published post from posts/.
 export const GET: APIRoute = async () => {
-	const { entries, error } = await getEmDashCollection('posts', { orderBy: { published_at: 'desc' } })
-	if (error) throw error
+	const entries = publishedPosts(await getCollection('posts'))
 
 	const site = 'https://adamslaker.dev'
 	const posts = entries.map((entry) => {
 		const writing = toWriting(entry)
-		return `- [${writing.title}](${site}/blog/${writing.slug}.md): ${postDescription(writing.excerpt, entry.data.content)}`
+		return `- [${writing.title}](${site}/blog/${writing.slug}.md): ${postDescription(writing.excerpt, entry.body)}`
 	})
 	const body = [
 		'# Adam Slaker',
