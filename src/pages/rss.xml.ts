@@ -1,15 +1,12 @@
 import rss from '@astrojs/rss'
 import type { APIRoute } from 'astro'
-import { getEmDashCollection } from 'emdash'
+import { getCollection } from 'astro:content'
 import { toWriting } from '../lib/blog'
+import { publishedPosts } from '../lib/posts'
 
-// Served by the Worker so new posts show up without a rebuild.
+// The 20 newest published posts from posts/.
 export const GET: APIRoute = async (context) => {
-	const { entries, error } = await getEmDashCollection('posts', {
-		orderBy: { published_at: 'desc' },
-		limit: 20,
-	})
-	if (error) throw error
+	const entries = publishedPosts(await getCollection('posts')).slice(0, 20)
 
 	const response = await rss({
 		title: 'Adam Slaker',

@@ -1,24 +1,20 @@
 ---
 import Fonts from '../../components/common/Fonts.astro'
 import '../../styles/global.css'
-import { getImage } from 'astro:assets'
-import { getEmDashCollection } from 'emdash'
+import { getCollection } from 'astro:content'
 import { BlogListPage } from '../../components/BlogListPage'
 import { tagsInUse, toWriting } from '../../lib/blog'
 import { withThumbnails } from '../../lib/blog-images'
+import { publishedPosts } from '../../lib/posts'
 import { blogIndexGraph, toJsonLd } from '../../lib/schema'
 
 const title = 'Blog | Adam Slaker'
 const description = 'Technical writing on AI/agentic engineering, cloud infrastructure, and building things that work.'
 
-// Published posts from EmDash, newest first. Drafts never show here.
-const { entries, error, cacheHint } = await getEmDashCollection('posts', {
-	orderBy: { published_at: 'desc' },
-})
-if (error) throw error
-if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
+// Published posts from posts/, newest first. Other stages never show here.
+const entries = publishedPosts(await getCollection('posts'))
 
-const writings = await withThumbnails(getImage, entries.map(toWriting), Astro.url.origin)
+const writings = withThumbnails(entries.map(toWriting))
 const tags = tagsInUse(writings)
 ---
 

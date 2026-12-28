@@ -1,59 +1,55 @@
 ---
 import Fonts from '../../components/common/Fonts.astro'
 import '../../styles/global.css'
-import { getImage } from 'astro:assets'
-import { decodeSlug, getEmDashCollection, getEmDashEntry, getSeoMeta } from 'emdash'
-import { Image, PortableText } from 'emdash/ui'
+import { getCollection, getEntry, render } from 'astro:content'
 import { BlogDetailPage } from '../../components/BlogDetailPage'
 import { postDescription, relatedWritings, toWriting } from '../../lib/blog'
 import { blogPostGraph, toJsonLd } from '../../lib/schema'
-import { HERO_HEIGHT, HERO_WIDTH, resizedImageUrl, withThumbnails } from '../../lib/blog-images'
+import {
+	HERO_HEIGHT,
+	HERO_SIZES,
+	HERO_WIDTH,
+	heroSrcset,
+	resizedImageUrl,
+	withThumbnails,
+} from '../../lib/blog-images'
+import { publishedPosts } from '../../lib/posts'
 
-const slug = decodeSlug(Astro.params.slug)
+const slug = Astro.params.slug
 if (!slug) return Astro.rewrite('/404')
 
-const { entry: post, error, cacheHint } = await getEmDashEntry('posts', slug)
-if (error) throw error
-if (!post) return Astro.rewrite('/404')
-if (Astro.cache?.enabled) Astro.cache.set(cacheHint)
+// Only published posts have a page; any other stage is a 404.
+const post = await getEntry('posts', slug)
+if (!post || post.data.stage !== 'published') return Astro.rewrite('/404')
 
 const writing = toWriting(post)
+const { Content } = await render(post)
 
-// A handful of recent posts to pick related ones from (shared tags).
-const { entries: recent } = await getEmDashCollection('posts', {
-	orderBy: { published_at: 'desc' },
-	limit: 20,
-})
-const related = await withThumbnails(
-	getImage,
-	relatedWritings(writing, recent.map(toWriting)),
-	Astro.url.origin,
-)
+// Recent posts to pick related ones from (shared tags).
+const recent = publishedPosts(await getCollection('posts')).slice(0, 20)
+const related = withThumbnails(relatedWritings(writing, recent.map(toWriting)))
 
-// Whatever is typed into the entry's SEO panel wins over the post's own fields.
-const seo = getSeoMeta(post, {
-	siteTitle: 'Adam Slaker',
-	siteUrl: 'https://adamslaker.dev',
-	path: `/blog/${writing.slug}`,
-})
-const title = seo.title
-const description = postDescription(seo.description, post.data.content)
-const url = seo.canonical ?? `https://adamslaker.dev/blog/${writing.slug}`
+const title = `${writing.title} | Adam Slaker`
+const description = postDescription(writing.excerpt, post.body)
+const url = `https://adamslaker.dev/blog/${writing.slug}`
 // A 1200x630 JPEG of the post's hero image, or the site's share image when it has none.
-const shareImage = await resizedImageUrl(getImage, writing.headerImage, Astro.url.origin, {
+const shareImage = resizedImageUrl(writing.headerImage, {
 	width: HERO_WIDTH,
 	height: HERO_HEIGHT,
-	format: 'jpg',
+	format: 'jpeg',
 })
-const ogImage = seo.ogImage ?? new URL(shareImage || '/og-image.png', 'https://adamslaker.dev').href
+const ogImage = new URL(shareImage || '/og-image.png', 'https://adamslaker.dev').href
 // Both the resized hero and the site image are 1200x630; an unresized outside image isn't.
-const ogImageIs1200x630 = !seo.ogImage && (!shareImage || shareImage !== writing.headerImage)
-const ogImageAlt = seo.ogImage
-	? writing.title
-	: shareImage
-		? writing.imageAlt
-		: 'Adam Slaker, AI Consultant and Agentic Engineer'
+const ogImageIs1200x630 = !shareImage || shareImage !== writing.headerImage
+const ogImageAlt = shareImage ? writing.imageAlt : 'Adam Slaker, AI Consultant and Agentic Engineer'
 const jsonLd = toJsonLd(blogPostGraph({ writing, url, description, image: ogImage }))
+
+const hero = writing.headerImage
+	? {
+			src: resizedImageUrl(writing.headerImage, { width: HERO_WIDTH, height: HERO_HEIGHT }) ?? writing.headerImage,
+			srcset: heroSrcset(writing.headerImage) ?? undefined,
+		}
+	: null
 ---
 
 <!doctype html>
@@ -65,7 +61,6 @@ const jsonLd = toJsonLd(blogPostGraph({ writing, url, description, image: ogImag
 		<meta name="generator" content={Astro.generator} />
 		<link rel="canonical" href={url} />
 		<link rel="alternate" type="text/markdown" href={`/blog/${writing.slug}.md`} />
-		{seo.robots && <meta name="robots" content={seo.robots} />}
 		<script type="application/ld+json" is:inline set:html={jsonLd} />
 
 		<!-- Open Graph -->
@@ -101,17 +96,21 @@ const jsonLd = toJsonLd(blogPostGraph({ writing, url, description, image: ogImag
 	</head>
 	<body class="bg-zinc-950 text-zinc-100 font-sans antialiased">
 		<BlogDetailPage writing={writing} relatedWritings={related} client:load>
-			{post.data.featured_image && (
-				<Image
+			{hero && (
+				<img
 					slot="hero"
-					image={post.data.featured_image}
+					src={hero.src}
+					srcset={hero.srcset}
+					sizes={hero.srcset ? HERO_SIZES : undefined}
+					alt={writing.imageAlt ?? ''}
 					width={HERO_WIDTH}
 					height={HERO_HEIGHT}
-					formats={['avif', 'webp']}
-					priority
+					loading="eager"
+					decoding="async"
+					fetchpriority="high"
 				/>
 			)}
-			<PortableText value={post.data.content ?? []} />
+			<Content />
 		</BlogDetailPage>
 	</body>
 </html>

@@ -1,54 +1,54 @@
-import { describe, expect, it, vi } from 'vitest'
-import { resizedImageUrl, withThumbnails, type GetImage } from './blog-images'
+import { describe, expect, it } from 'vitest'
+import { HERO_WIDTHS, heroSrcset, resizedImageUrl, withThumbnails } from './blog-images'
 
-const origin = 'https://adamslaker.dev'
-
-/** Stands in for Astro's image service: returns an /_image URL for anything it's given. */
-const resizing: GetImage = vi.fn(async ({ src, width, height, format }) => ({
-  src: `/_image?href=${encodeURIComponent(src)}&w=${width}&h=${height}&f=${format}`,
-}))
+const hero = 'https://adamslaker.dev/_emdash/api/media/file/a.jpg'
 
 describe('resizedImageUrl', () => {
-  it('resizes this site\'s media from an absolute URL', async () => {
-    const url = await resizedImageUrl(resizing, '/_emdash/api/media/file/a.jpg', origin, {
-      width: 1200,
-      height: 630,
-      format: 'jpg',
-    })
-    expect(url).toBe(
-      `/_image?href=${encodeURIComponent('https://adamslaker.dev/_emdash/api/media/file/a.jpg')}&w=1200&h=630&f=jpg`,
+  it('builds a Cloudflare resizing URL for this site\'s media', () => {
+    expect(resizedImageUrl(hero, { width: 1200, height: 630, format: 'jpeg' })).toBe(
+      'https://adamslaker.dev/cdn-cgi/image/width=1200,height=630,fit=cover,format=jpeg/_emdash/api/media/file/a.jpg',
     )
-    expect(resizing).toHaveBeenCalledWith(expect.objectContaining({ fit: 'cover' }))
   })
 
-  it('leaves images on other sites alone', async () => {
+  it('defaults to format=auto and takes root-relative paths as this site\'s', () => {
+    expect(resizedImageUrl('/_emdash/api/media/file/a.jpg', { width: 640, height: 336 })).toBe(
+      'https://adamslaker.dev/cdn-cgi/image/width=640,height=336,fit=cover,format=auto/_emdash/api/media/file/a.jpg',
+    )
+  })
+
+  it('leaves images on other sites alone', () => {
     const src = 'https://images.example.com/a.jpg'
-    expect(await resizedImageUrl(resizing, src, origin, { width: 640, height: 336 })).toBe(src)
+    expect(resizedImageUrl(src, { width: 640, height: 336 })).toBe(src)
   })
 
-  it('falls back to the original when the service passes it through or fails', async () => {
-    const passthrough: GetImage = async ({ src }) => ({ src })
-    const failing: GetImage = async () => {
-      throw new Error('no image service')
-    }
-    const src = '/_emdash/api/media/file/a.jpg'
-    expect(await resizedImageUrl(passthrough, src, origin, { width: 640, height: 336 })).toBe(src)
-    expect(await resizedImageUrl(failing, src, origin, { width: 640, height: 336 })).toBe(src)
+  it('returns null for a post with no image', () => {
+    expect(resizedImageUrl(null, { width: 640, height: 336 })).toBeNull()
+  })
+})
+
+describe('heroSrcset', () => {
+  it('lists every width at 1.91:1', () => {
+    const entries = heroSrcset(hero)!.split(', ')
+    expect(entries).toHaveLength(HERO_WIDTHS.length)
+    expect(entries[0]).toBe(
+      'https://adamslaker.dev/cdn-cgi/image/width=640,height=336,fit=cover,format=auto/_emdash/api/media/file/a.jpg 640w',
+    )
+    expect(entries).toContain(
+      'https://adamslaker.dev/cdn-cgi/image/width=1668,height=876,fit=cover,format=auto/_emdash/api/media/file/a.jpg 1668w',
+    )
+    expect(entries.at(-1)).toContain('width=2400,height=1260,')
   })
 
-  it('returns null for a post with no image', async () => {
-    expect(await resizedImageUrl(resizing, null, origin, { width: 640, height: 336 })).toBeNull()
+  it('has no srcset for an image it can\'t resize', () => {
+    expect(heroSrcset('https://images.example.com/a.jpg')).toBeNull()
+    expect(heroSrcset(null)).toBeNull()
   })
 })
 
 describe('withThumbnails', () => {
-  it('swaps each image for a 640x336 WebP copy', async () => {
-    const [withImage, without] = await withThumbnails(
-      resizing,
-      [{ thumbnailImage: '/_emdash/api/media/file/a.jpg' }, { thumbnailImage: null }],
-      origin,
-    )
-    expect(withImage.thumbnailImage).toContain('&w=640&h=336&f=webp')
+  it('swaps each image for a 640x336 copy', () => {
+    const [withImage, without] = withThumbnails([{ thumbnailImage: hero }, { thumbnailImage: null }])
+    expect(withImage.thumbnailImage).toContain('/cdn-cgi/image/width=640,height=336,fit=cover,format=auto/')
     expect(without.thumbnailImage).toBeNull()
   })
 })
