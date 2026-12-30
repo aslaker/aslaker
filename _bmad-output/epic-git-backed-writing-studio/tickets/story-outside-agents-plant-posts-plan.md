@@ -1,9 +1,9 @@
 ---
 title: 'ST-1: outside agents plant posts, and the site accepts them'
 type: feature
-ticket: ''
+ticket: '1'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: 'e02234f2a70aea99e21db112460eec1a81a44ffc'
 route: full
 route_source: auto

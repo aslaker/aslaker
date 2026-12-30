@@ -1,0 +1,108 @@
+# Writing Studio, git-backed: stories ST-1 to ST-7 from the PRD's Chunky story slice map.
+# Table order is build order. `id` is permanent, never reused. ST-n is entry n.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Outside agents plant posts"
+description = "Duet seeds and drafts land in post folders with trailers, /start-writing locks the slug, and the site accepts draft and shows the excerpt. Built and merged in PR #92."
+verify = "blog-router writes posts/<slug>/seed.md with trailers, the build accepts a draft post without publishing it, and npm run trailer-report runs."
+covers = ["REQ-77", "REQ-78", "REQ-80", "REQ-82", "REQ-83", "REQ-84", "REQ-89", "REQ-94", "REQ-100"]
+invariants = ["INV-10"]
+context = ["_bmad-output/epic-git-backed-writing-studio/prd-epic-git-backed-writing-studio/prd-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Post list and read-only posts"
+description = "The dev-only studio at /studio lists every post folder, pins this worktree's post, and opens every other post read-only with History still available."
+verify = "Under npm run dev on blog/<slug>, /studio pins that post, another post opens read-only with the /start-writing copy button, and npm run build still passes check-no-studio."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-29", "REQ-79", "REQ-87", "REQ-101"]
+invariants = ["INV-4", "INV-6", "INV-7"]
+context = ["_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/DESIGN.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Main.dc.html", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/BadgeStates.dc.html", "plugins/writing-studio/src/server/integration.mjs", "plugins/writing-studio/src/server/middleware.ts", "plugins/writing-studio/src/server/files.ts", "src/lib/posts.ts", "posts/README.md"]
+references = ["design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#information-architecture", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#flow-c-adam-opens-a-post-that-isnt-this-worktrees", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#state-patterns", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/DESIGN.md", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Main.dc.html", "architecture — _bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md (Post files, HTTP API, AD-2, AD-3)"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Seed saved as commits on a draft PR"
+description = "Adam edits the seed, saves human commits with trailers through the guarded git port, gets a draft PR on the first save, and moves steps with pushes; every git, gh and disk failure shows on the save badge."
+verify = "In a throwaway blog/<slug> worktree Adam edits seed.md, presses ⌘S, sees draft PR #n open with the badge up to date, moves Seed → Shape with a push, and git log shows only trailered commits inside posts/<slug>/."
+covers = ["REQ-09", "REQ-10", "REQ-12", "REQ-14", "REQ-15", "REQ-16", "REQ-17", "REQ-18", "REQ-19", "REQ-20", "REQ-21", "REQ-22", "REQ-23", "REQ-24", "REQ-25", "REQ-26", "REQ-27", "REQ-28", "REQ-30", "REQ-31", "REQ-32", "REQ-33", "REQ-34", "REQ-35", "REQ-81", "REQ-85", "REQ-95", "REQ-96", "REQ-97"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2", "INV-4", "INV-5", "INV-6", "INV-7"]
+context = ["_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/DESIGN.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/BadgeStates.dc.html", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Main.dc.html", "plugins/writing-studio/src/server/pr.ts", "plugins/writing-studio/src/server/middleware.ts", "plugins/writing-studio/src/shared/garden.ts", "src/lib/posts.ts", ".github/workflows/auto-merge.yml"]
+references = ["design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#save-badge-states", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#step-flow", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#flow-d-the-pr-merged-before-the-post-was-final", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#accessibility", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/BadgeStates.dc.html", "architecture — _bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md (Git port, Badge, Commit message and trailers, AD-4 to AD-11)"]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Shape and Draft with agents"
+description = "Clio and the Skeptic propose the title, point and audience in Shape, the Drafter writes each round as one agent commit while the panel comments, and every reply shows its agent setting and the send notice; Codex is a refusing stub."
+verify = "Adam shapes a seed, moves to Draft, steers two Drafter rounds and sees v1 and v2 on the version strip as agent commits; a Skeptic set to codex shows the proof:codex error and sends nothing."
+covers = ["REQ-13", "REQ-36", "REQ-37", "REQ-38", "REQ-39", "REQ-40", "REQ-41", "REQ-42", "REQ-43", "REQ-49", "REQ-50", "REQ-51", "REQ-52", "REQ-53", "REQ-54", "REQ-75", "REQ-86"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-8", "INV-9"]
+context = ["_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/DESIGN.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Draft.dc.html", "plugins/writing-studio/src/server/agent.ts", "plugins/writing-studio/src/server/adr-agent-lockdown.md", "plugins/writing-studio/src/server/adr-parallel-panel.md", "plugins/writing-studio/src/shared/draft.ts", "plugins/writing-studio/src/admin/agents.ts"]
+references = ["design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#agent-settings", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#send-notice", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#state-patterns", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Draft.dc.html", "architecture — _bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md (Agent runner, Agent turn with the human-first gate, AD-16)"]
+after = [3]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Revise and History"
+description = "In Revise, agents run only on selected text and reply as suggestion cards Adam accepts, edits or dismisses; History lists, diffs, compares and restores versions with the your-edit marker."
+verify = "Adam edits the intro, asks the Skeptic about a paragraph, saves the card with his own edit and sees two commits; in History he filters to Agent, compares two versions and restores one as a Restore <sha> commit."
+covers = ["REQ-44", "REQ-45", "REQ-46", "REQ-47", "REQ-48", "REQ-55", "REQ-56", "REQ-57", "REQ-58", "REQ-59", "REQ-60"]
+okrs = ["OKR-3"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-5"]
+context = ["_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/DESIGN.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Revise.dc.html", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/ReviseNarrow.dc.html", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/History.dc.html"]
+references = ["design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#history", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#keyframes-an-agent-run-in-revise", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Revise.dc.html", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/History.dc.html", "architecture — _bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md (HTTP API, Commit message and trailers)"]
+after = [4]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Finish and Publish"
+description = "Finish edits the title, description, excerpt, tags and hero with Clio suggestions, an R2 upload and the preflight; Publish commits stage published, pushes and marks the PR ready, and the old EmDash studio page is removed."
+verify = "Adam fills Finish, uploads a hero, passes the preflight and confirms Publish; the PR turns ready, auto-merge merges it, and the publish commit on main carries Studio-Step: publish."
+covers = ["REQ-11", "REQ-61", "REQ-62", "REQ-63", "REQ-64", "REQ-65", "REQ-66", "REQ-67", "REQ-68", "REQ-69", "REQ-70", "REQ-71", "REQ-72", "REQ-73", "REQ-74", "REQ-88", "REQ-90", "REQ-91", "REQ-92", "REQ-93", "REQ-102"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-5", "INV-6", "INV-7", "INV-10"]
+context = ["_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/DESIGN.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Finish.dc.html", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Publish.dc.html", "plugins/writing-studio/src/index.mjs", "plugins/writing-studio/src/server/handoff.ts", "astro.config.mjs", "src/lib/blog-images.ts", "wrangler.jsonc", ".claude/skills/finish-writing/SKILL.md", ".github/workflows/auto-merge.yml"]
+references = ["design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#preflight-rows", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#excerpt", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#tags", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#image-upload", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Finish.dc.html", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/mockups/Publish.dc.html", "architecture — _bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md (Publish, AD-3, AD-9, AD-13)"]
+after = [5]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Codex behind the secrets proof"
+description = "The secrets proof harness, launch config and stamp are built, and an agent set to Codex runs toolless on the Codex login once a matching stamp exists. Operator step: Adam runs npm run proof:codex on his laptop, then one real Codex turn in the studio."
+verify = "Unit tests cover codexLaunch, the env allowlist and stamp matching; then Adam runs npm run proof:codex to a pass and the Skeptic set to codex replies in the studio."
+covers = ["REQ-76", "REQ-98", "REQ-99"]
+invariants = ["INV-7", "INV-8", "INV-9"]
+context = ["_bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md", "_bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md", "plugins/writing-studio/src/server/agent.ts", "plugins/writing-studio/src/server/adr-agent-lockdown.md"]
+references = ["architecture — _bmad-output/epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio/arch-epic-git-backed-writing-studio.md (The Codex secrets proof, AD-14, AD-15)", "design — _bmad-output/epic-git-backed-writing-studio/ux-epic-writing-studio/EXPERIENCE.md#risk-codex-and-local-secrets"]
+after = [4]
+hitl = false
+risk = "high"
+refine = true
