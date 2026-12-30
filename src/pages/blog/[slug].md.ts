@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro'
 import { getEntry } from 'astro:content'
 import { postToMarkdown } from '../../lib/blog'
+import { isPublished } from '../../lib/posts'
 
 // A published post as plain Markdown, at /blog/<slug>.md. The "Capture Blog
 // Finals" workflow reads it to compare the published post with its first
@@ -10,7 +11,7 @@ export const GET: APIRoute = async ({ params }) => {
 	if (!slug) return new Response('Not found', { status: 404 })
 
 	const post = await getEntry('posts', slug)
-	if (!post || post.data.stage !== 'published') return new Response('Not found', { status: 404 })
+	if (!isPublished(post)) return new Response('Not found', { status: 404 })
 
 	return new Response(postToMarkdown(post), {
 		headers: {

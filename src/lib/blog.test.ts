@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { countWords, postDescription, postToMarkdown, readingTime, relatedWritings, summarize, tagsInUse, toWriting, type PostEntry } from './blog'
+import { countWords, postDescription, postToMarkdown, readingTime, relatedWritings, summarize, tagsInUse, toWriting, type PublishedPostEntry } from './blog'
 
-function post(overrides: Partial<PostEntry['data']> = {}, body = 'one two three'): PostEntry {
+function post(overrides: Partial<PublishedPostEntry['data']> = {}, body = 'one two three'): PublishedPostEntry {
   return {
     id: 'hello-world',
     body,
@@ -42,6 +42,13 @@ describe('blog helpers', () => {
       thumbnailImage: null,
       imageAlt: '',
     })
+  })
+
+  it('uses the excerpt when set, and the description when it is missing or blank', () => {
+    expect(toWriting(post({ excerpt: 'The short version' })).excerpt).toBe('The short version')
+    expect(toWriting(post({ excerpt: '' })).excerpt).toBe('First post')
+    expect(toWriting(post({ excerpt: '   ' })).excerpt).toBe('First post')
+    expect(toWriting(post()).excerpt).toBe('First post')
   })
 
   it('resolves the hero key and carries its alt text', () => {

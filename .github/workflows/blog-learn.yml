@@ -63,7 +63,11 @@ jobs:
           github_token: ${{ secrets.PAT_TOKEN }}
           prompt: "/learn-blog-finals"
           claude_args: |
-            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(ls:*),Bash(mkdir:*),Bash(cp:*),Bash(diff:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)"
+            --allowedTools "Read,Write,Edit,Glob,Grep,Bash(ls:*),Bash(mkdir:*),Bash(cp:*),Bash(diff:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(node scripts/trailer-report.mjs:*)"
+
+      # KR-2: report trailer coverage on every run, even when no voice rule changed.
+      - name: Trailer report
+        run: node scripts/trailer-report.mjs >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Open or update the learning PR
         env:

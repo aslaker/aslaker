@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { heroUrl, postIdFromPath, postSchema, publishedPosts } from './posts'
+import { heroUrl, isPublished, postIdFromPath, postSchema, publishedOnlyStore, publishedPosts } from './posts'
 
 const valid = {
   title: 'Hello world',
@@ -11,7 +11,10 @@ const valid = {
   publishedAt: '2026-12-01T12:00:00.000Z',
 }
 
-const entry = (id: string, stage: string, publishedAt: string) => ({ id, data: { stage, publishedAt: new Date(publishedAt) } })
+const entry = (id: string, stage: string, publishedAt?: string) => ({
+  id,
+  data: { stage, publishedAt: publishedAt ? new Date(publishedAt) : undefined },
+})
 
 describe('postSchema', () => {
   it('accepts the minimum front matter and fills defaults', () => {
@@ -23,12 +26,39 @@ describe('postSchema', () => {
   })
 
   it('accepts every optional field', () => {
-    const data = postSchema.parse({ ...valid, updatedAt: '2026-12-02', tags: ['AI'], hero: 'a.png', heroAlt: '' })
-    expect(data).toMatchObject({ tags: ['AI'], hero: 'a.png', heroAlt: '' })
+    const data = postSchema.parse({
+      ...valid,
+      updatedAt: '2026-12-02',
+      tags: ['AI'],
+      hero: 'a.png',
+      heroAlt: '',
+      excerpt: 'Short',
+      point: 'The point',
+      audience: 'Engineers',
+    })
+    expect(data).toMatchObject({ tags: ['AI'], hero: 'a.png', heroAlt: '', excerpt: 'Short', point: 'The point', audience: 'Engineers' })
+  })
+
+  it('accepts a draft with no publishedAt or description, and defaults the description to empty', () => {
+    const data = postSchema.parse({ title: 'Work in progress', stage: 'draft' })
+    expect(data.description).toBe('')
+    expect(data.publishedAt).toBeUndefined()
+    expect(data.excerpt).toBeUndefined()
+  })
+
+  it.each(['seed', 'growing', 'ready', 'draft'])('accepts %s without publishedAt', (stage) => {
+    expect(postSchema.safeParse({ title: 'T', stage }).success).toBe(true)
+  })
+
+  it('rejects a published post with no publishedAt, naming the field', () => {
+    const { publishedAt: _publishedAt, ...undated } = valid
+    const result = postSchema.safeParse(undated)
+    expect(result.success).toBe(false)
+    expect(result.error?.issues.map((issue) => issue.path.join('.'))).toContain('publishedAt')
   })
 
   it('rejects an unknown stage and a missing title', () => {
-    expect(postSchema.safeParse({ ...valid, stage: 'draft' }).success).toBe(false)
+    expect(postSchema.safeParse({ ...valid, stage: 'final' }).success).toBe(false)
     const { title: _title, ...noTitle } = valid
     expect(postSchema.safeParse(noTitle).success).toBe(false)
     expect(postSchema.safeParse({ ...valid, publishedAt: 'not a date' }).success).toBe(false)
@@ -48,9 +78,50 @@ describe('publishedPosts', () => {
       entry('ready', 'ready', '2026-12-30'),
       entry('seed', 'seed', '2026-12-30'),
       entry('growing', 'growing', '2026-12-30'),
+      entry('draft', 'draft'),
       entry('new', 'published', '2026-12-01'),
     ]
     expect(publishedPosts(posts).map((post) => post.id)).toEqual(['new', 'old'])
+  })
+})
+
+describe('isPublished', () => {
+  it('is true only for a dated published post', () => {
+    expect(isPublished(entry('a', 'published', '2026-12-01'))).toBe(true)
+    expect(isPublished(entry('b', 'published'))).toBe(false)
+    for (const stage of ['seed', 'growing', 'ready', 'draft']) expect(isPublished(entry(stage, stage, '2026-12-01'))).toBe(false)
+    expect(isPublished(undefined)).toBe(false)
+  })
+})
+
+describe('publishedOnlyStore', () => {
+  class Store {
+    entries = new Map<string, unknown>()
+    set(entry: { id: string; data: Record<string, unknown> }) {
+      this.entries.set(entry.id, entry)
+      return true
+    }
+    delete(id: string) {
+      this.entries.delete(id)
+    }
+    keys() {
+      return [...this.entries.keys()]
+    }
+  }
+
+  it('stores published posts and drops every other stage', () => {
+    const inner = new Store()
+    const store = publishedOnlyStore(inner)
+    expect(store.set(entry('live', 'published', '2026-12-01'))).toBe(true)
+    for (const stage of ['seed', 'growing', 'ready', 'draft']) expect(store.set(entry(stage, stage))).toBe(false)
+    expect(store.keys()).toEqual(['live'])
+  })
+
+  it('removes a post that goes back from published', () => {
+    const store = publishedOnlyStore(new Store())
+    store.set(entry('post', 'published', '2026-12-01'))
+    store.set(entry('post', 'draft'))
+    expect(store.keys()).toEqual([])
   })
 })
 

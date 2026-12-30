@@ -1,11 +1,11 @@
 ---
 name: learn-blog-finals
-description: Learn from every published blog post saved in blog-finals/ that hasn't been processed yet, comparing each with its first draft in blog-drafts/, then refresh the learned writing preferences. Use when the "Learn Blog Style" workflow runs, when new files land in blog-finals/, or when Adam asks Claude to learn from the blog posts he published. Runs unattended, so it never stops to ask.
+description: Learn from every published blog post saved in blog-finals/ that hasn't been processed yet, comparing each with its first draft (in blog-drafts/, or the first agent commit of posts/<slug>/post.md in git), then refresh the learned writing preferences and report trailer coverage. Use when the "Learn Blog Style" workflow runs, when new files land in blog-finals/, or when Adam asks Claude to learn from the blog posts he published. Runs unattended, so it never stops to ask.
 ---
 
 # Learn From Published Blog Posts
 
-Compare each published blog post in `blog-finals/` with its first draft in `blog-drafts/`, then refresh `LEARNED.md`. This is the blog version of `/learn-linkedin-finals` and runs unattended in CI, so never stop to ask questions.
+Compare each published blog post in `blog-finals/` with its first draft, from `blog-drafts/` or from the git history of `posts/<slug>/post.md`, then refresh `LEARNED.md`. This is the blog version of `/learn-linkedin-finals` and runs unattended in CI, so never stop to ask questions.
 
 ## Process
 
@@ -16,6 +16,7 @@ Compare each published blog post in `blog-finals/` with its first draft in `blog
 3. **Find the matching draft** - In this order:
    - `blog-drafts/{slug}.md`
    - a file in `blog-drafts/` whose front matter `title` or first `# ` heading matches the final's title, ignoring case and punctuation (the slug may have changed in EmDash)
+   - the first draft in git, for posts written in `posts/`: the oldest commit of `posts/{slug}/post.md` that carries `Studio-Author: agent`. Find it with `git log --no-merges --reverse --format='%H %(trailers:key=Studio-Author,valueonly,separator=%x2C)' -- posts/{slug}/post.md` and take the first line whose value is `agent`; the draft is `git show <sha>:posts/{slug}/post.md`. Its post text is everything after the front matter. If the post's folder was renamed, `git log --follow` on the file finds the commits under the old path
    - an existing `feedback/blog-{slug}/draft.md`
 
 4. **Finals with a matching draft**:
@@ -44,6 +45,8 @@ Compare each published blog post in `blog-finals/` with its first draft in `blog
    ```
 
    Leave out any bullet with nothing in it. If no rule moved, write "No rule changes yet; this adds <N> draft/final comparisons toward the next one." under the heading instead of bullets.
+
+   Then append the trailer report: run `node scripts/trailer-report.mjs` (not `npm run`, whose banner lines would end up in the summary) and add its output, as printed, after a blank line. It counts, for each post in `posts/`, the non-merge commits, how many carry a `Studio-Author` trailer, and how many are a human commit straight after an agent commit. It doesn't count toward the 120 words. If it fails, add "Trailer report unavailable: <the error's first line>." instead.
 
 8. **Leave the finals and drafts in place** - Don't delete or rename anything in `blog-finals/` or `blog-drafts/`. Together they are Adam's record of what was drafted and what he published.
 

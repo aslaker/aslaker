@@ -1,5 +1,7 @@
 # Blog post first drafts
 
+> New drafts now go to `posts/<slug>/post.md` with `stage: draft`; see [`posts/README.md`](../posts/README.md). The files here stay as they are.
+
 Every blog post Claude drafts for adamslaker.dev is saved here first, untouched, before any edits. The "Learn Blog Style" workflow later compares it with the version you actually published and teaches the writing-style skill what you changed.
 
 - **Name:** the slug you plan to publish it under, like `the-patterns-didnt-change-the-speed-did.md`. If the slug changes in EmDash, the learner still matches the draft by its title.

@@ -4,9 +4,9 @@
  */
 
 import type { Writing } from '../types'
-import { heroUrl, type PostEntry } from './posts'
+import { heroUrl, type PublishedPostEntry } from './posts'
 
-export type { PostEntry } from './posts'
+export type { PostEntry, PublishedPostEntry } from './posts'
 
 const WORDS_PER_MINUTE = 200
 
@@ -20,14 +20,16 @@ export function readingTime(markdown: string | undefined): number {
   return Math.max(1, Math.ceil(countWords(markdown) / WORDS_PER_MINUTE))
 }
 
-export function toWriting(post: PostEntry): Writing {
+/** A published post as a `Writing`. Hidden posts never reach the site, so this takes only published ones. */
+export function toWriting(post: PublishedPostEntry): Writing {
   const { data } = post
   const image = heroUrl(data.hero)
   return {
     id: post.id,
     slug: post.id,
     title: data.title,
-    excerpt: data.description,
+    // The list, RSS and llms.txt text: the excerpt, or the description when it's empty.
+    excerpt: data.excerpt?.trim() || data.description,
     // The body is rendered by Astro from the Markdown file, not parsed from this.
     content: '',
     thumbnailImage: image,
@@ -93,7 +95,7 @@ export function tagsInUse(writings: Writing[]): string[] {
  * title as a heading, then the body as written in `post.md`. The
  * writing-style loop compares this with the first draft in `blog-drafts/`.
  */
-export function postToMarkdown(post: PostEntry): string {
+export function postToMarkdown(post: PublishedPostEntry): string {
   const writing = toWriting(post)
   const frontMatter = [
     '---',
