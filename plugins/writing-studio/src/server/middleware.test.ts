@@ -81,6 +81,8 @@ it("takes a drafted post through Finish and Publish (REQ-73)", async () => {
 
 	// Not before every row passes.
 	expect((await studio.call("POST", "/posts/a/step", { ...(await edits({ ...fields, heroAlt: null })), to: "publish" })).body).toMatchObject({ code: "preflight" });
+	// The step change's own push goes on after its answer.
+	await studio.settle();
 	const pushes = repo.pushes();
 	await call("POST", "/step", { ...(await edits(fields)), to: "publish" });
 	const { rows } = await call<Preflight>("GET", "/preflight");

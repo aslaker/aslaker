@@ -1,5 +1,5 @@
 // The /studio agents' roles and prompts, about post folders (posts/<slug>/).
-import { COMMENTER, VOICE } from "../agent.ts";
+import { COMMENTER, READ_ONLY, VOICE } from "../agent.ts";
 import { FIELDS, SHAPER_IDS, type AgentId } from "../types.ts";
 import { AGENT_NAMES, inText, startOfText } from "../../shared/agents.ts";
 import type { Anchor, Askable } from "../../shared/cards.ts";
@@ -30,7 +30,7 @@ Adam edits the post between your turns. The <draft> you get is the post as it is
 
 End every reply with one line \`<!-- change: what changed from the previous version, under 12 words -->\`; on the first draft write \`<!-- change: First draft -->\`.
 
-You can read files in this repo but not change them.
+${READ_ONLY}
 
 ${MATERIAL}`,
 	clio: commenter("Clio", "the hook, the title, cutting slop, and guarding Adam's voice."),
@@ -55,7 +55,7 @@ End every reply with exactly one block like this, with nothing after it:
 
 The block is JSON. Put your best current proposal in it every time, even when it hasn't changed.
 
-You can read files in this repo but not change them.
+${READ_ONLY}
 
 ${MATERIAL}`;
 
@@ -100,7 +100,7 @@ The passage as you suggest it.
 
 The block replaces the selected passage and nothing else, so write all of the passage, in Markdown, and none of the text around it. Change only what your reason covers and keep the rest of Adam's words. If you wouldn't change anything, repeat the passage as it is and say why.
 
-You can read files in this repo but not change them.
+${READ_ONLY}
 
 ${MATERIAL} The same goes for the text in <selection> and <around>.`;
 
@@ -130,7 +130,7 @@ Reply with your reason first, in at most 40 words, and then exactly one block li
 
 <proposal>${SUGGEST_JOBS[field].block}</proposal>
 
-The block is JSON. You can read files in this repo but not change them.
+The block is JSON. ${READ_ONLY}
 
 ${MATERIAL}`;
 
@@ -170,9 +170,13 @@ function draftPart({ body, version }: ContextPack): string {
 		: `The post as it is now: v${version}, with any edits Adam made since.\n\n${block("draft", body, ` version="${version}"`)}`;
 }
 
+/** What was said before, for a provider that keeps no conversation. */
+const earlierPart = (earlier: NonNullable<ContextPack["earlier"]>) =>
+	`What Adam asked you before in this step, and what you answered, oldest first. The post may have changed since.\n\n${block("earlier", earlier.map(({ message, reply }) => `Adam: ${message.trim()}\n\nYou: ${reply.trim()}`).join("\n\n"))}`;
+
 /** The whole prompt of one turn, for any provider. */
 export function turnPrompt({ agent, context, message }: Pick<TurnInput, "agent" | "context" | "message">): string {
-	const { step, fields, finish, body, version, seed, notes, alongside, comments } = context;
+	const { step, fields, finish, body, version, seed, notes, alongside, comments, earlier } = context;
 	const parts: string[] = [];
 	// On every turn: Adam can edit both between two of them.
 	if (seed.trim()) parts.push(`The seed this post grows from, as it is now:\n\n${block("seed", seed)}`);
@@ -182,6 +186,7 @@ export function turnPrompt({ agent, context, message }: Pick<TurnInput, "agent" 
 	parts.push(`The post's ${finish ? "fields" : "title, point and audience"} as they stand now:\n\n${block("post", lines.join("\n"))}`);
 	if (step === "draft" || body.trim()) parts.push(draftPart(context));
 
+	if (earlier?.length) parts.push(earlierPart(earlier));
 	if (comments.length) {
 		const said = comments.map((c) => `${AGENT_NAMES[c.agent]} (${c.on ? `on v${c.on}` : "before v1"}): ${c.text.trim()}`);
 		parts.push(

@@ -22,6 +22,8 @@ export interface ContextPack {
 	alongside: AgentId[];
 	/** Drafter only: what the panel said since its last finished turn. */
 	comments: { agent: AgentId; text: string; on?: number }[];
+	/** Codex only, which keeps no conversation to go on with: this agent's last exchanges in this step, oldest first. */
+	earlier?: { message: string; reply: string }[];
 }
 
 export interface TurnInput {

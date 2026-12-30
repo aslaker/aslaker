@@ -1,12 +1,11 @@
 // @vitest-environment node
-// The Claude runner's options, the refusing Codex stub, and the prompts.
+// The Claude runner's options and the prompts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { lockedOptions } from "../agent.ts";
 import { AGENT_IDS, type AgentId } from "../types.ts";
 import { fakeClaude } from "./agent-fixtures.ts";
 import { createClaudeCheck, createClaudeRunner, LEFT_OUT } from "./claude.ts";
-import { codexRunner } from "./codex.ts";
 import { roleOf, turnPrompt } from "./roles.ts";
 import type { ContextPack, TurnInput } from "./runner.ts";
 
@@ -56,14 +55,6 @@ describe("the Claude runner", () => {
 		const runner = createClaudeRunner({ root: "/repo", query: claude.query, info: createClaudeCheck("/repo", claude.query) });
 		expect(await runner.run(input("clio", { abort: AbortSignal.abort() }))).toMatchObject({ outcome: "stopped" });
 		expect(claude.calls).toEqual([]);
-	});
-});
-
-it("the Codex stub refuses and names the proof (REQ-75)", async () => {
-	expect(await codexRunner.run(input("skeptic"))).toEqual({
-		text: "",
-		outcome: "error",
-		error: "Codex isn't connected: the secrets proof hasn't passed. Run `npm run proof:codex`",
 	});
 });
 

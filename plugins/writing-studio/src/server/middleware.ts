@@ -8,7 +8,7 @@ import type { Preflight } from "../shared/preflight.ts";
 import type { QueryFn } from "./agent.ts";
 import { createClaudeCheck, createClaudeRunner } from "./agents/claude.ts";
 import { askFrom, createCards } from "./agents/cards.ts";
-import { codexRunner } from "./agents/codex.ts";
+import { createCodexRunner, type CodexOptions } from "./agents/codex.ts";
 import { createRunAgent, type Limits } from "./agents/run.ts";
 import { createSlots } from "./agents/slots.ts";
 import { createSuggest, fieldFrom } from "./agents/suggest.ts";
@@ -151,6 +151,7 @@ export function createStudioMiddleware({
 	watcher,
 	idleMs,
 	limits,
+	codex,
 }: {
 	root: string;
 	query: QueryFn;
@@ -166,12 +167,14 @@ export function createStudioMiddleware({
 	idleMs?: number;
 	/** How long a /studio agent's reply may take; tests shorten it. */
 	limits?: Limits;
+	/** What the Codex runner stands on; tests stub it. */
+	codex?: Omit<CodexOptions, "root">;
 }): StudioHandler {
 	const git = createGitPort(root, run);
 	const saver = createSaver({ root, git, watcher, idleMs });
 	const claude = createClaudeCheck(root, query as unknown as Parameters<typeof createClaudeCheck>[1]);
 	const slots = createSlots();
-	const runAgent = createRunAgent({ root, claude, runners: { claude: createClaudeRunner({ root, query, info: claude }), codex: codexRunner }, limits });
+	const runAgent = createRunAgent({ root, claude, runners: { claude: createClaudeRunner({ root, query, info: claude }), codex: createCodexRunner({ root, ...codex }) }, limits });
 	const turns = createTurns({ root, git, saver, slots, runAgent });
 	const cards = createCards({ root, git, saver, slots, runAgent });
 	const suggest = createSuggest({ root, git, saver, slots, runAgent });

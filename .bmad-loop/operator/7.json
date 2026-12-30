@@ -1,0 +1,13 @@
+{
+  "actions": [
+    "Set one agent, such as the Skeptic, to `codex/<model> \u00b7 high` in `.studio/agents.json`, then run `npm run proof:codex` on your laptop with your Codex login, from the same kind of terminal you start the dev server in, and confirm that every check P1 to P7 passes and a stamp is added.",
+    "In the studio, ask that agent about a draft, and confirm that it replies, that its setting line reads `codex/<model> \u00b7 high`, and that the send notice names Anthropic and OpenAI."
+  ],
+  "followup_review_recommended": true,
+  "parked_at": "2026-12-30",
+  "ref": "7",
+  "run_id": "20261229-213857-3e17",
+  "source": "tickets",
+  "spec_file": "_bmad-output/epic-git-backed-writing-studio/tickets/story-codex-behind-the-secrets-proof-plan.md",
+  "story_key": "7"
+}

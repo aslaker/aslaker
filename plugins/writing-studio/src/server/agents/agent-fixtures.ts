@@ -15,6 +15,7 @@ import { createStudioMiddleware } from "../middleware.ts";
 import type { StudioState } from "../saver.ts";
 import { result, textDelta, untilAborted } from "../test-fixtures.ts";
 import type { AgentId } from "../types.ts";
+import type { CodexOptions } from "./codex.ts";
 
 export const MODELS = [
 	{ value: "opus", resolvedModel: "claude-opus-9", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
@@ -90,9 +91,18 @@ export function fakeClaude() {
 }
 export type FakeClaude = ReturnType<typeof fakeClaude>;
 
+/** A Codex that no proof covers, on every OS. Nothing starts, and no real stamp is read. */
+const UNPROVEN_CODEX: Omit<CodexOptions, "root"> = {
+	platform: "darwin",
+	home: "/nonexistent",
+	check: { version: async () => "codex-cli 0.0.1", models: async () => [] },
+	voice: async () => "The voice.",
+	macos: async () => "0.0",
+};
+
 export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options: Partial<Omit<Parameters<typeof createStudioMiddleware>[0], "root" | "query">> = {}) {
 	await repo.write("plugins/writing-studio/agents.config.json", await readFile(DEFAULTS_PATH, "utf8"));
-	const handle = createStudioMiddleware({ root: repo.root, query: claude.query, run: repo.run, ...options });
+	const handle = createStudioMiddleware({ root: repo.root, query: claude.query, run: repo.run, codex: UNPROVEN_CODEX, ...options });
 	const server = createServer((req, res) => handle(req, res, () => res.end()));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/__studio`;

@@ -12,6 +12,7 @@
     "astro": "astro",
     "test": "vitest",
     "test:run": "vitest run",
+    "proof:codex": "node plugins/writing-studio/proof/run.ts",
     "trailer-report": "node scripts/trailer-report.mjs",
     "optimize": "./scripts/run-optimize.sh",
     "optimize:auto": "./scripts/run-optimize-auto.sh"

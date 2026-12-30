@@ -17,6 +17,7 @@ import {
 	splitProposals,
 	startOfText,
 	type AgentLine,
+	type Provider,
 	type ThreadFile,
 	type ThreadView,
 	type TurnEvent,
@@ -75,6 +76,32 @@ function unseenComments(threads: Record<AgentId, ThreadFile>): ContextPack["comm
 		})
 		.sort((a, b) => a.at.localeCompare(b.at))
 		.map(({ at: _at, ...comment }) => comment);
+}
+
+/** How many exchanges a provider without conversations gets again. */
+const REPLAYED = 10;
+
+/** What an agent's thread kept of a finished reply. A draft that became a commit is only its version there. */
+function replayed({ text, proposals, version, same }: AgentLine): string {
+	if (version) return `(You wrote v${version.n} of the post: ${version.note})`;
+	if (same) return "(You sent the post back unchanged.)";
+	if (!proposals) return text;
+	const { title, ...others } = proposals;
+	const fields = { ...(title ? { titles: title } : {}), ...Object.fromEntries(Object.entries(others).map(([field, texts]) => [field, texts[0]])) };
+	return `${text}\n\n<proposal>${JSON.stringify(fields)}</proposal>`;
+}
+
+/** An agent's last finished exchanges in this step, back to where another provider answered (REQ-52). */
+function earlierExchanges(agent: AgentId, { turns }: ThreadFile, step: Step, provider: Provider): NonNullable<ContextPack["earlier"]> {
+	const since = turns.findLastIndex((t) => t.role === "agent" && t.setting !== undefined && t.setting.provider !== provider);
+	return turns
+		.slice(since + 1)
+		.flatMap((t) => {
+			if (t.role !== "agent" || t.outcome !== "done") return [];
+			const asked = turns.find((u): u is UserLine => u.role === "user" && u.round === t.round);
+			return asked?.step === step ? [{ message: asked.opening ? openingMessage(agent) : asked.text, reply: replayed(t) }] : [];
+		})
+		.slice(-REPLAYED);
 }
 
 export function createTurns({
@@ -168,7 +195,7 @@ export function createTurns({
 					conversation = old?.provider === setting.provider && old.step === step ? old : null;
 					return {
 						role: roleOf(agent, step),
-						context,
+						context: setting.provider === "codex" ? { ...context, earlier: earlierExchanges(agent, thread, step, "codex") } : context,
 						message: line.opening ? openingMessage(agent) : line.text,
 						...(conversation ? { conversation: { provider: conversation.provider, id: conversation.id } } : {}),
 					};

@@ -20,9 +20,12 @@ export const READ_DENY_RULES = ["Read(./.dev.vars*)", "Read(./.env*)", "Read(./.
 
 export const VOICE = `Before you do anything else, load the writing-style skill and follow it: VOICE.md for how Adam writes, LEARNED.md for what his edits have taught, and SAMPLES.md for examples. Where they disagree with the skill's SKILL.md, VOICE.md wins.`;
 
+/** Said to every agent. A Codex agent can't read files either, so its prompt swaps this and VOICE. */
+export const READ_ONLY = "You can read files in this repo but not change them.";
+
 export const COMMENTER = `Reply to Adam with comments only, in at most 150 words. Never rewrite the post or hand back a new version: the Drafter is the only one who writes it. Quote a phrase when you point at it.
 
-You can read files in this repo but not change them.`;
+${READ_ONLY}`;
 
 const deny = (message: string): PermissionResult => ({ behavior: "deny", message });
 const allow: PermissionResult = { behavior: "allow" };
