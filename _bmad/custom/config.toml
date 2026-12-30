@@ -1,0 +1,5 @@
+# Team-shared overrides of _bmad/config.toml (committed). Personal ones go in config.user.toml.
+
+[core]
+# The ticket container tickets.py and bmad-loop work from.
+active_initiative = "epic-git-backed-writing-studio"
