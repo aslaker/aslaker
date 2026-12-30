@@ -77,7 +77,8 @@ describe("stages and gates", () => {
 		expect(unmetGate("shape", { "post.md": "broken" })).toBe("Needs a title, point and audience");
 		expect(unmetGate("draft", { "post.md": shaped })).toBe("Needs a draft in post.md");
 		expect(unmetGate("revise", { "post.md": `${shaped}Text` })).toBeNull();
-		expect(unmetGate("finish", { "post.md": `${shaped}Text` })).toBe("Publishing arrives with ST-6");
+		expect(unmetGate("finish", { "post.md": `${shaped}Text` })).toBe("Preflight has 2 fails: Description length, Tags");
+		expect(unmetGate("finish", { "post.md": `${shaped.replace("title", "description: D\ntags: [ai]\ntitle")}Text` })).toBeNull();
 	});
 
 	it("edits seed.md and notes.md in Seed, and post.md after", () => {

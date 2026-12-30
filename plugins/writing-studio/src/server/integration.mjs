@@ -1,11 +1,11 @@
 // @ts-check
 // Dev-only Astro integration for the Writing Studio: adds the /studio page and
-// serves its API at /__studio/* from the Vite dev server, which is Node, so it can read and write repo files and
-// run the Claude Agent SDK. The site itself runs in workerd.
+// serves its API at /__studio/* from the Vite dev server, which is Node, so it
+// can read and write repo files and run the Claude Agent SDK. The site itself runs in workerd.
 //
 // Imports nothing at module scope beyond node: built-ins, so `astro build`
 // never loads the server code or the SDK. The first /__studio request loads
-// them. See docs/plans/2026-12-15-writing-studio.md.
+// them. See ../../adr-dev-only-registration.md.
 import { fileURLToPath } from "node:url";
 
 const PREFIX = "/__studio";
@@ -19,6 +19,8 @@ const PAGE_PACKAGES = [
 	"@codemirror/state",
 	"@codemirror/view",
 	"@lezer/highlight",
+	// Through src/lib/posts.ts, for heroUrl().
+	"astro/zod",
 	"diff",
 	"yaml",
 ];

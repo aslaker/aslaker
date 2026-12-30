@@ -3,7 +3,9 @@
 // Browser-safe: no Node imports, and only types from the site.
 import type { PostData, PostStage } from "../../../../src/lib/posts.ts";
 import type { PostVersion } from "./draft.ts";
-import { field, parseFrontMatter, splitFile } from "./garden.ts";
+import { postFields } from "./finish.ts";
+import { field, parseFrontMatter, splitFile } from "./front-matter.ts";
+import { failedText, preflightRows } from "./preflight.ts";
 
 export const STEPS = ["seed", "shape", "draft", "revise", "finish", "publish"] as const;
 export type Step = (typeof STEPS)[number];
@@ -163,11 +165,12 @@ export const GATES: Record<Exclude<Step, "publish">, string> = {
 	shape: "Needs a title, point and audience",
 	draft: "Needs a draft in post.md",
 	revise: "Needs text in post.md",
-	finish: "Publishing arrives with ST-6",
+	finish: "Needs a preflight with no fails",
 };
 
-/** The gate that keeps a post from moving on from `step`, or null when it's met (REQ-12). */
+/** The gate that keeps a post from moving on from `step`, or null when it's met (REQ-12). Finish's covers what the files show: the links are the server's to check. */
 export function unmetGate(step: Step, files: PostFiles): string | null {
+	if (step === "finish") return failedText(preflightRows({ fields: postFields(files), post: files["post.md"] ?? "", tagList: null }));
 	const met = () => {
 		if (step === "seed") return !seedIsEmpty(files);
 		if (step === "draft" || step === "revise") return bodyHasText(files["post.md"]);
@@ -186,10 +189,13 @@ export function unmetGate(step: Step, files: PostFiles): string | null {
 /** Words in Markdown, counted as the site counts them (`src/lib/blog.ts`). */
 export const countWords = (text: string) => text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 
-/** "412 words · 3 min read", with the site's reading speed. */
+/** Minutes it takes to read, with the site's reading speed. */
+export const readMinutes = (text: string) => Math.max(1, Math.ceil(countWords(text) / 200));
+
+/** "412 words · 3 min read" */
 export function lengthText(text: string): string {
 	const words = countWords(text);
-	return `${words} word${words === 1 ? "" : "s"} · ${Math.max(1, Math.ceil(words / 200))} min read`;
+	return `${words} word${words === 1 ? "" : "s"} · ${readMinutes(text)} min read`;
 }
 
 /** The save badge's text for a read-only post, also the tooltip on what it turns off. */

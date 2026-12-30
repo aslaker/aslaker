@@ -3,6 +3,7 @@ import { COMMENTER, VOICE } from "../agent.ts";
 import { FIELDS, SHAPER_IDS, type AgentId } from "../types.ts";
 import { AGENT_NAMES, inText, startOfText } from "../../shared/agents.ts";
 import type { Anchor, Askable } from "../../shared/cards.ts";
+import type { Suggestable } from "../../shared/finish.ts";
 import type { Step } from "../../shared/post.ts";
 import type { ContextPack, TurnInput } from "./runner.ts";
 
@@ -103,6 +104,39 @@ You can read files in this repo but not change them.
 
 ${MATERIAL} The same goes for the text in <selection> and <around>.`;
 
+const SUGGEST_JOBS: Record<Suggestable, { task: string; block: string }> = {
+	title: {
+		task: "Suggest three titles that differ in angle, not only in wording, the best one first. Plain text, no quotes around them.",
+		block: '{"titles": ["…", "…", "…"]}',
+	},
+	description: {
+		task: "Suggest one description: one or two sentences for search results and the share card, at most 160 characters. It says what the reader gets, and doesn't repeat the title.",
+		block: '{"description": "…"}',
+	},
+	excerpt: {
+		task: "Suggest one excerpt: the text under the title in the blog list, at most 160 characters. It makes a reader of the list open the post, and says something else than the description.",
+		block: '{"excerpt": "…"}',
+	},
+};
+
+/** The system prompt Clio works under when Adam asks for one of Finish's fields (REQ-62). */
+export const suggestRole = (field: Suggestable) => `You are Clio ${STUDIO}. The post is written, and Adam is filling in the last fields before he publishes it. He accepts or dismisses what you suggest himself.
+
+${SUGGEST_JOBS[field].task}
+
+${VOICE}
+
+Reply with your reason first, in at most 40 words, and then exactly one block like this, with nothing after it:
+
+<proposal>${SUGGEST_JOBS[field].block}</proposal>
+
+The block is JSON. You can read files in this repo but not change them.
+
+${MATERIAL}`;
+
+/** What a click on "Suggest with Clio" stands for. */
+export const suggestMessage = (field: Suggestable) => (field === "title" ? "Suggest titles for this post." : `Suggest ${field === "excerpt" ? "an excerpt" : "a description"} for this post.`);
+
 /** What marks the passage's place in the text around it. */
 const HERE = "[the passage]";
 
@@ -138,13 +172,14 @@ function draftPart({ body, version }: ContextPack): string {
 
 /** The whole prompt of one turn, for any provider. */
 export function turnPrompt({ agent, context, message }: Pick<TurnInput, "agent" | "context" | "message">): string {
-	const { step, fields, body, version, seed, notes, alongside, comments } = context;
+	const { step, fields, finish, body, version, seed, notes, alongside, comments } = context;
 	const parts: string[] = [];
 	// On every turn: Adam can edit both between two of them.
 	if (seed.trim()) parts.push(`The seed this post grows from, as it is now:\n\n${block("seed", seed)}`);
 	if (notes.trim()) parts.push(`Notes for it, as they are now:\n\n${block("notes", notes)}`);
 	const lines = FIELDS.map((f) => `${f}: ${fields[f].trim() || "(empty)"}`);
-	parts.push(`The post's title, point and audience as they stand now:\n\n${block("post", lines.join("\n"))}`);
+	if (finish) lines.push(`description: ${finish.description.trim() || "(empty)"}`, `excerpt: ${finish.excerpt.trim() || "(empty)"}`, `tags: ${finish.tags.join(", ") || "(none)"}`);
+	parts.push(`The post's ${finish ? "fields" : "title, point and audience"} as they stand now:\n\n${block("post", lines.join("\n"))}`);
 	if (step === "draft" || body.trim()) parts.push(draftPart(context));
 
 	if (comments.length) {

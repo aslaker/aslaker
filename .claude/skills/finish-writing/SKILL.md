@@ -1,43 +1,41 @@
 ---
 name: finish-writing
-description: Ship a blog post's writing worktree after the Writing Studio hand-off - push any code fixes to the first-draft PR the studio opened (or, when it couldn't, commit the untouched first draft from blog-drafts/, the garden file's post link and the fixes on the post's blog/<slug> branch and open the PR), and stop the dev server. Use when Adam says he's done drafting, has created the EmDash draft, or runs /finish-writing in a worktree that /start-writing made.
+description: Finish a blog post's writing worktree around its publish - add the post's new tags to src/data/tags.json in a commit of its own, ship any code fixes on the PR the Writing Studio opened, and stop the dev server. Use when Adam says he's done writing, has published from the studio, asks to add a post's tags to the list, or runs /finish-writing in a worktree that /start-writing made.
 ---
 
 # Finish Writing
 
-Get this post's first draft onto `main` before Adam publishes, so the voice-learning loop can compare the published post with it. Run in the worktree `/start-writing` created, on its `blog/<slug>` branch.
+The Writing Studio at `/studio` commits the post, pushes the `blog/<slug>` branch, opens the draft PR and, on Publish, marks it ready. This skill does what the studio never does: it changes files outside `posts/<slug>/`. Run it in the worktree `/start-writing` created, before Adam publishes when the preflight says a tag isn't on the list, or after.
 
 ## Steps
 
-1. **Check where you are.** The current branch must start with `blog/`. If it doesn't, stop: this skill only ships a writing worktree.
+1. **Check where you are.** `git symbolic-ref --short HEAD` must be `blog/<slug>`, and `posts/<slug>/post.md` must exist. If not, stop: this skill only finishes a writing worktree. When a merge or a rebase is in progress (`git status`), stop and say so.
 
-2. **Check the hand-off happened.** Look for:
-   - a new `blog-drafts/<post-slug>.md` with `source: writing-studio` and a `garden:` field in its front matter
-   - that garden file in `digital-garden/` with `post:` filled in
+2. **Look at the state.** Run `git status --short`, `git fetch origin main` and `gh pr list --head blog/<slug> --state all --json number,url,state,isDraft`.
+   - Uncommitted changes in `posts/<slug>/` are Adam's unsaved work. Leave them alone: he saves them in the studio with ⌘S. Say so in the summary.
+   - The studio opens the PR on the first save. An open one is the PR for step 5. With none, see step 5.
+   - Never stage `.dev.vars`, `.studio/`, `.wrangler/`, `.env*` or anything that looks like a secret; if one shows up as untracked, stop and say so.
 
-   If neither exists, the studio hasn't run "Create EmDash draft" yet. Tell Adam and stop, unless he says to ship code changes alone. If `.studio/sessions/<slug>/session.json` has a `handoff` with an EmDash post id, note it for step 5, along with its `emdashUrl` (the EmDash the post went to; missing means the local one) and whether it says `recovered: true` (an earlier attempt had already created the post, and the studio finished from it).
+3. **Add new tags to the list.** Read `tags` from the front matter of `posts/<slug>/post.md`, and the list in `src/data/tags.json`, a JSON list of texts. A missing file is an empty list. A file that isn't a list of texts: stop and say so.
+   - New tags are the post's tags that aren't on the list, compared without case. With none, go on to step 4.
+   - Show Adam the new tags with the closest ones on the list, in case one is a typo or a second name for the same thing. If he wants another tag, he changes it in Finish; never edit the post here.
+   - Add the new ones as the post has them, each in its alphabetical place, change no other entry, and write the file with two-space indentation and a newline at the end.
+   - Commit only that file: `git add src/data/tags.json`, then `git commit --only -m "Add tags: <tag>, <tag>" -- src/data/tags.json`. No `Studio-` trailers: this isn't a studio commit. Check with `git show --stat --format=%s HEAD` that it touches nothing in `posts/`.
 
-   Also note `handoff.pr`. The studio commits the first draft and garden link, pushes and opens the PR itself after the hand-off:
-   - `pr.url`: the PR is open already (`existing: true` means it found one open for the branch). Don't open another PR and don't commit the first draft or garden file again; in steps 4 and 5 only commit and push the remaining code fixes, if any, to the same branch.
-   - `pr.error`: the studio couldn't open it (the reason says why). Fix the cause if it's yours to fix (for example, tell Adam to run `gh auth login`), then either click Retry in the studio or carry on with steps 4 and 5. If the push or gh step failed, the studio already committed the first draft and garden file: when `git log origin/main..HEAD -- <first-draft file> <garden file>` shows a commit, skip the first-draft commit in step 4, commit any code fixes as `fix: <what changed>`, then `git push -u origin HEAD` and continue to step 5. Before opening a PR, check `gh pr list --head <branch> --state open` so you never open a second one.
-   - no `pr`: the hand-off predates this, so follow steps 4 and 5 as written.
+4. **Commit code fixes**, if Adam made any while writing (changed files outside `posts/` and `src/data/tags.json`). List them for him, stage exactly those files, and commit them as `fix: <what changed>` with `git commit --only`. Run `npm run test:run` first when they change code.
 
-3. **Check what will ship.** Run `git status --short` and `git diff --stat origin/main`. Never stage `.dev.vars`, `.studio/`, `.wrangler/`, `.env*` or anything that looks like a secret; if one shows up as untracked, stop and say so. Never change an existing file in `blog-drafts/`: those are write-once first drafts. List any other changed files (code fixes) for Adam in the summary.
+5. **Push**, when steps 3 or 4 made a commit: `git push -u origin HEAD`. Never force.
+   - **An open PR**, draft or ready: it has the commits now. If it's ready, auto-merge waits for the new checks.
+   - **The PR merged already:** the commits need their own PR. Open one with `gh pr create --base main --head blog/<slug>`, titled `Add tags from <slug>` or `Blog fixes: <title>`, and say in the body what's in it. A normal PR gets auto-merge.
+   - **No PR yet:** leave it to the studio. The next save there, or Publish, opens it. Without a commit of the post there's nothing to review.
 
-4. **Commit and push.** With `handoff.pr.url` set, stage only the code changes from step 3 (skip this step when there are none), commit them as `fix: <what changed>` and `git push`; the PR picks them up. Auto-merge may have merged it already (`gh pr view <url> --json state`); then open a new PR for the fixes alone, titled `Blog fixes: <title>`. When the first draft and garden file are already committed on the branch (`git log origin/main..HEAD -- <both paths>` shows a commit), skip that commit: commit any code fixes as `fix: <what changed>`, then `git push -u origin HEAD`. Otherwise stage the first-draft file, the garden file and the code changes from step 3, commit as `blog: first draft of "<title>"` (add a second line naming any code fixes), and `git push -u origin HEAD`.
+6. **Stop the dev server** running in this worktree (the `npm run dev` process or Orca terminal started by `/start-writing`), but only once the post is published (`stage: published` in `post.md`, in a `Publish <slug>` commit) or Adam says he's done for now. The studio needs it. Auto-merge doesn't: the merge happens on GitHub.
 
-5. **Open the PR** into `main` with `gh pr create`, unless `handoff.pr.url` is set (then the PR is that URL; if code fixes went in, add a line about them to its body with `gh pr edit`):
-   - title: `Blog draft: <title>`
-   - body: the first-draft file's path, the garden idea, the post's editor link (`<emdashUrl>/_emdash/admin/content/posts/<id>` when the hand-off record has `emdashUrl`, such as `https://adamslaker.dev/_emdash/admin/content/posts/<id>` for production; without `emdashUrl`, say the draft is only in the local EmDash), and the code changes, if any
-   - end: "Merging puts the first draft on main, so Voice Learner can compare it with the published post."
-
-   The repo's auto-merge workflow merges it once checks pass.
-
-6. **Stop the dev server** running in this worktree (the `npm run dev` process or Orca terminal started by `/start-writing`).
-
-7. **Tell Adam:** the PR link (the studio's or yours), the editor link, and next steps: polish and publish in the EmDash editor; Voice Learner picks the post up after it goes live. Offer to remove the worktree once the PR has merged (`orca worktree rm --worktree <id>`); removing it deletes the local drafting session in `.studio/`.
+7. **Tell Adam:** the PR link and its state, the tags added, the code fixes shipped, and anything left unsaved in the studio. If the post isn't published yet, the next step is Publish in the studio. After the merge, Cloudflare deploys it to `https://adamslaker.dev/blog/<slug>`, and Voice Learner compares it with the first draft. Offer to remove the worktree once the PR has merged (`orca worktree rm --worktree <id>`); removing it deletes the agent threads and unsaved edits in `.studio/`.
 
 ## Rules
 
-- Don't merge, approve or mark anything ready; auto-merge handles it.
+- Never change a file in `posts/`: the studio's commits there are the record of who wrote what.
+- Never merge, approve or mark a PR ready, and never set `stage: published`. Publishing is Adam's click in the studio, and auto-merge merges.
+- Never amend, rebase or force-push the branch: its commits reach `main` as they are.
 - The repo is public: nothing private, no secrets, no client names in what you commit or write in the PR.

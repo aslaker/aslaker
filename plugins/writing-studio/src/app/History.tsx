@@ -2,7 +2,7 @@
 // compared, and restoring one.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { field, parseFrontMatter } from "../shared/garden.ts";
+import { field, parseFrontMatter } from "../shared/front-matter.ts";
 import { authorText, filesDiff, filterRows, HISTORY_FILTERS, rawDiff, type FileDiff, type HistoryFilter, type HistoryRow, type VersionPair } from "../shared/history.ts";
 import { POST_FILES, STEP_NAMES, type PostView } from "../shared/post.ts";
 import { getDiff, getHistory } from "./api.ts";

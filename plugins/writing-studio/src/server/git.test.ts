@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeStudioRepo, SEED, type StudioRepo } from "./git-fixtures.ts";
-import { createGitPort, guardedRun, redact, refusal, type PostCommit } from "./git.ts";
+import { createGitPort, guardedRun, readChecks, redact, refusal, type PostCommit } from "./git.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -36,6 +36,8 @@ describe("the guard (INV-5, REQ-97)", () => {
 	const ref = "refs/heads/blog/a:refs/heads/blog/a";
 	const create = ["pr", "create", "--draft", "--base", "main", "--head", "blog/a", "--title", "T", "--body", "B"];
 
+	const put = ({ bucket = "adamslaker-dev-media", key = "blog/a/0123456789ab-hero.png", type = "image/png" } = {}) => ["r2", "object", "put", `${bucket}/${key}`, "--file", "/tmp/x", "--content-type", type, "--remote"];
+
 	it.each([
 		["git", [...commit, "--", "posts/a"]],
 		["git", [...push, ref]],
@@ -45,6 +47,11 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", ["show", "--no-textconv", `${"a".repeat(40)}:posts/a/notes.md`]],
 		["git", ["rev-list", "HEAD", "--not", "--remotes=origin"]],
 		["gh", create],
+		["gh", ["pr", "ready", "97"]],
+		["gh", ["pr", "view", "97", "--json", "state,mergedAt,mergeable,statusCheckRollup"]],
+		["wrangler", ["whoami", "--json"]],
+		["wrangler", put()],
+		["wrangler", put({ key: "blog/a-1/0123456789ab-x.webp", type: "image/webp" })],
 		// A title is a value, whatever it says.
 		["gh", [...create.slice(0, -3), "--force", "--body", "B"]],
 	])("runs %s %j", (file, args) => {
@@ -84,10 +91,24 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", ["show", "--no-textconv", "--output=x", `${"a".repeat(40)}:posts/a/post.md`]],
 		["git", []],
 		["gh", ["pr", "merge", "97"]],
-		["gh", ["pr", "ready", "97"]],
+		["gh", ["pr", "merge", "--auto", "--merge", "97"]],
+		["gh", ["pr", "ready"]],
+		["gh", ["pr", "ready", "97", "--undo"]],
+		["gh", ["pr", "ready", "97", "98"]],
+		["gh", ["pr", "ready", "blog/b"]],
+		["gh", ["pr", "view", "97"]],
+		["gh", ["pr", "view", "97", "--json", "state", "--web"]],
 		["gh", ["api", "repos"]],
 		["gh", create.filter((a) => a !== "--draft")],
 		["wrangler", ["whoami"]],
+		["wrangler", ["login"]],
+		["wrangler", ["deploy"]],
+		["wrangler", ["r2", "object", "delete", "adamslaker-dev-media/blog/a/0123456789ab-hero.png", "--remote"]],
+		["wrangler", put().filter((a) => a !== "--remote")],
+		["wrangler", [...put(), "--jurisdiction", "eu"]],
+		["wrangler", put({ bucket: "other" })],
+		["wrangler", put({ type: "text/html" })],
+		...["blog/a/hero.png", "blog/a/0123456789ab-hero.gif", "blog/../0123456789ab-x.png", "transfers/0123456789ab-x.png", "blog/a/0123456789ab-hero.png/x"].map((key) => ["wrangler", put({ key })] as [string, string[]]),
 		["constructor", ["name"]],
 	])("refuses %s %j before it runs", async (file, args) => {
 		const run = vi.fn();
@@ -311,6 +332,30 @@ describe("push and PR", () => {
 		expect(await lookup(pr(3, "MERGED"), pr(1, "OPEN"), pr(2, "MERGED"))).toEqual([1, "ready"]);
 		expect(await lookup(pr(2, "MERGED"), pr(3, "MERGED"), pr(4, "CLOSED"))).toEqual([3, "merged"]);
 		expect(await lookup(pr(5, "OPEN", { isCrossRepository: true }), pr(4, "CLOSED"))).toBeNull();
+	});
+
+	it("marks the PR ready, and remembers it (REQ-73.3)", async () => {
+		const { repo, port } = await setup();
+		await port.commit(save({ "seed.md": "changed" }));
+		await port.push();
+		const opened = await port.ensureDraftPr(PR_TEXT);
+		if (!("pr" in opened)) throw new Error("no PR");
+		await repo.gh.update({ readyError: "GraphQL: something broke" });
+		expect(await port.markReady(opened.pr)).toEqual({ error: { reason: "GraphQL: something broke" } });
+		await repo.gh.update({ readyError: undefined });
+		expect(await port.markReady(opened.pr)).toEqual({ pr: { ...opened.pr, state: "ready" } });
+		expect((await port.state()).pr?.state).toBe("ready");
+		expect((await repo.gh.calls("pr ready")).at(-1)).toEqual(["pr", "ready", "97"]);
+	});
+
+	it("reads a PR's checks: the last run of each, and none failed while one runs", () => {
+		const run = (name: string, conclusion: string | null, startedAt = "1", workflowName = "CI") => ({ name, workflowName, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion: conclusion ?? "", startedAt });
+		const read = (checks: object[] | null, extra: object = {}) => readChecks(JSON.stringify({ state: "OPEN", mergedAt: null, statusCheckRollup: checks, ...extra }));
+		expect(read([run("test", "SUCCESS"), run("lint", null), run("merge", "SKIPPED"), { context: "deploy", state: "PENDING" }])).toEqual({ merged: false, running: 2, total: 4, failed: [], conflicting: false });
+		expect(read([run("test", "FAILURE", "1"), run("test", "SUCCESS", "2"), run("lint", "SUCCESS", "2"), run("lint", "TIMED_OUT", "3"), { context: "deploy", state: "ERROR" }])).toEqual({ merged: false, running: 0, total: 3, failed: ["lint", "deploy"], conflicting: false });
+		expect(read([], { mergeable: "CONFLICTING" }).conflicting).toBe(true);
+		expect(read([], { mergeable: "UNKNOWN" }).conflicting).toBe(false);
+		expect(read(null, { state: "MERGED" })).toMatchObject({ merged: true, total: 0 });
 	});
 
 	it("tells a missing login from another failure (REQ-22)", async () => {

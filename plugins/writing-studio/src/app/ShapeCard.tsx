@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { FIELDS, type Field } from "../server/types.ts";
 import { AGENT_NAMES, latestProposals, type FieldProposal } from "../shared/agents.ts";
-import { cleanField, splitFile } from "../shared/garden.ts";
+import { cleanField, splitFile } from "../shared/front-matter.ts";
 import { editedFiles, fieldOf } from "./editing.ts";
 import { Chip, Setting } from "./parts.tsx";
 import type { Agents } from "./useAgents.ts";

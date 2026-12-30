@@ -2,11 +2,11 @@
 // files an edit to them changes. Pure: the page builds its unsaved edits with
 // it, and the server makes a seed's post.md with it.
 import { FIELDS, type Field, type ShapingFields } from "../server/types.ts";
-import { cleanField, field, parseFrontMatter, setFrontMatterField } from "./garden.ts";
+import { cleanField, field, parseFrontMatter, setFrontMatterField } from "./front-matter.ts";
 import type { PostFiles } from "./post.ts";
 
 /** Front matter as fields. Empty when it doesn't parse. */
-function dataOf(file: string | undefined): Record<string, unknown> {
+export function dataOf(file: string | undefined): Record<string, unknown> {
 	try {
 		return parseFrontMatter(file ?? "").data;
 	} catch {
@@ -14,7 +14,7 @@ function dataOf(file: string | undefined): Record<string, unknown> {
 	}
 }
 
-function valueOf(data: Record<string, unknown>, key: string): string {
+export function valueOf(data: Record<string, unknown>, key: string): string {
 	try {
 		return field(data, key) ?? "";
 	} catch {
@@ -47,9 +47,10 @@ export function newPost(files: PostFiles, fields = fieldsOf(files)): string | nu
  * The files that change when `typed` is set, whole. The fields go to post.md;
  * without one, a title makes it, and until there's a title they wait in
  * seed.md. An emptied title leaves post.md's title alone: the file is invalid
- * without one, and the Shape gate already asks for it.
+ * without one, and the Shape gate already asks for it. A field the front
+ * matter can't take stays out, and goes into `refused`.
  */
-export function withFields(files: PostFiles, typed: Partial<ShapingFields>): PostFiles {
+export function withFields(files: PostFiles, typed: Partial<ShapingFields>, refused: string[] = []): PostFiles {
 	const old = fieldsOf(files);
 	const next = { ...old };
 	for (const f of FIELDS) if (typed[f] !== undefined) next[f] = cleanField(typed[f]);
@@ -60,14 +61,14 @@ export function withFields(files: PostFiles, typed: Partial<ShapingFields>): Pos
 	const name = files["post.md"] === undefined ? "seed.md" : "post.md";
 	let file = files[name];
 	if (file === undefined) return {};
-	try {
-		for (const f of changed) {
-			if (name === "post.md" && f === "title" && !next.title) continue;
+	for (const f of changed) {
+		if (name === "post.md" && f === "title" && !next.title) continue;
+		try {
 			file = setFrontMatterField(file, f, next[f], name === "post.md" ? '""' : "");
+		} catch {
+			// Also front matter that broke on disk: the page then shows the raw file and its error.
+			refused.push(f);
 		}
-	} catch {
-		// Front matter that broke on disk: the page shows the raw file and its error.
-		return {};
 	}
 	return file === files[name] ? {} : { [name]: file };
 }

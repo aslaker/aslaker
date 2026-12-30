@@ -15,7 +15,6 @@ import { createStudioMiddleware } from "../middleware.ts";
 import type { StudioState } from "../saver.ts";
 import { result, textDelta, untilAborted } from "../test-fixtures.ts";
 import type { AgentId } from "../types.ts";
-import type { Limits } from "./run.ts";
 
 export const MODELS = [
 	{ value: "opus", resolvedModel: "claude-opus-9", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
@@ -91,7 +90,7 @@ export function fakeClaude() {
 }
 export type FakeClaude = ReturnType<typeof fakeClaude>;
 
-export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options: { limits?: Limits; idleMs?: number } = {}) {
+export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options: Partial<Omit<Parameters<typeof createStudioMiddleware>[0], "root" | "query">> = {}) {
 	await repo.write("plugins/writing-studio/agents.config.json", await readFile(DEFAULTS_PATH, "utf8"));
 	const handle = createStudioMiddleware({ root: repo.root, query: claude.query, run: repo.run, ...options });
 	const server = createServer((req, res) => handle(req, res, () => res.end()));
@@ -106,7 +105,7 @@ export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options:
 	const view = async (slug = "a") => (await call<PostView>("GET", `/posts/${slug}`)).body;
 
 	/** Starts a turn, or a question about a selection, and collects its events as they come. */
-	async function begin<E = TurnEvent>(request: object, files: PostFiles = {}, { slug = "a", base: from, route = "turn" }: { slug?: string; base?: string; route?: "turn" | "ask" } = {}) {
+	async function begin<E = TurnEvent>(request: object, files: PostFiles = {}, { slug = "a", base: from, route = "turn" }: { slug?: string; base?: string; route?: "turn" | "ask" | "suggest" } = {}) {
 		const abort = new AbortController();
 		const res = await fetch(`${base}/posts/${slug}/${route}`, {
 			method: "POST",
@@ -131,6 +130,7 @@ export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options:
 	}
 
 	return {
+		base,
 		call,
 		view,
 		begin,

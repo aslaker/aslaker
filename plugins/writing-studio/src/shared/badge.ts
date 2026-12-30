@@ -13,6 +13,8 @@ export interface Pr {
 	state: "draft" | "ready" | "merged";
 	/** The PR's last commit on GitHub. */
 	head: string;
+	/** ISO date, for a merged one. */
+	mergedAt?: string;
 }
 
 /** What the git port reads. */

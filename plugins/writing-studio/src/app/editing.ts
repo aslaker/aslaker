@@ -1,13 +1,12 @@
 // The page's editing state, as pure functions: the server's view of the post
-// by file, the text the editors show, and Shape's fields as typed. A whole file is only ever built
+// by file, the text the editors show, and the front matter fields as typed. A whole file is only ever built
 // from the current view's front part plus the edited text, so a stage the
 // server moved is never undone.
-import { FIELDS, type Field, type ShapingFields } from "../server/types.ts";
-import { cleanField, joinFile, splitFile, type FileParts } from "../shared/garden.ts";
+import { fieldText, fieldTexts, POST_FIELDS, postFields, withPostFields, type PostField, type PostFields } from "../shared/finish.ts";
+import { joinFile, splitFile, type FileParts } from "../shared/front-matter.ts";
 import { POST_FILES, type PostFile, type PostFiles, type PostView } from "../shared/post.ts";
-import { fieldsOf, withFields } from "../shared/shape.ts";
 
-export { lineEnding } from "../shared/garden.ts";
+export { lineEnding } from "../shared/front-matter.ts";
 
 type ByFile<T> = Partial<Record<PostFile, T>>;
 
@@ -19,9 +18,10 @@ export interface Editing {
 	texts: ByFile<string>;
 	/** Texts already sent to the server, which may commit them at any time. */
 	sent: ByFile<string[]>;
-	/** Shape's fields as Adam typed or accepted them. */
-	fields: Partial<ShapingFields>;
-	sentFields: Partial<Record<Field, string[]>>;
+	/** Shape's and Finish's fields as Adam typed or accepted them. */
+	fields: Partial<PostFields>;
+	/** The values already sent, each as its `fieldText`. */
+	sentFields: Partial<Record<PostField, string[]>>;
 }
 
 const NO_FRONT = /^\uFEFF?$/;
@@ -57,13 +57,16 @@ export const textOf = ({ parts, texts }: Editing, name: PostFile) => texts[name]
 
 export const setText = (editing: Editing, name: PostFile, text: string): Editing => ({ ...editing, texts: { ...editing.texts, [name]: text } });
 
-/** A Shape field as its input shows it. */
-export const fieldOf = ({ view, fields }: Editing, f: Field) => fields[f] ?? fieldsOf(view.files)[f];
+/** Every field as its input shows it. */
+export const fieldsNow = ({ view, fields }: Editing): PostFields => ({ ...postFields(view.files), ...fields });
 
-export const setField = (editing: Editing, f: Field, text: string): Editing => ({ ...editing, fields: { ...editing.fields, [f]: text } });
+/** One field as its input shows it. */
+export const fieldOf = <F extends PostField>(editing: Editing, f: F): PostFields[F] => fieldsNow(editing)[f];
 
-/** The whole text of every file that has unsaved edits, typed in an editor or in Shape's fields. */
-export function pendingFiles(editing: Editing): PostFiles {
+export const setField = <F extends PostField>(editing: Editing, f: F, value: PostFields[F]): Editing => ({ ...editing, fields: { ...editing.fields, [f]: value } });
+
+/** The whole text of every file that has unsaved edits, typed in an editor or in a field. `refused` gets the fields the file can't take. */
+export function pendingFiles(editing: Editing, refused: string[] = []): PostFiles {
 	const { view, parts, texts } = editing;
 	const files: PostFiles = {};
 	const all: PostFiles = {};
@@ -73,7 +76,14 @@ export function pendingFiles(editing: Editing): PostFiles {
 		const file = files[name] ?? parts[name].front + parts[name].text;
 		if (file || view.files[name] !== undefined) all[name] = file;
 	}
-	return { ...files, ...withFields(all, editing.fields) };
+	return { ...files, ...withPostFields(all, editing.fields, refused) };
+}
+
+/** The fields whose typed value can't be written into the front matter, so a save would leave it out. */
+export function refusedFields(editing: Editing): string[] {
+	const refused: string[] = [];
+	pendingFiles(editing, refused);
+	return refused;
 }
 
 export const isDirty = (editing: Editing) => Object.keys(pendingFiles(editing)).length > 0;
@@ -89,7 +99,10 @@ export function markSent(editing: Editing): Editing {
 		if (text !== undefined) sent[name] = [...(sent[name] ?? []), text];
 	}
 	const sentFields = { ...editing.sentFields };
-	for (const f of FIELDS) if (editing.fields[f] !== undefined) sentFields[f] = [...(sentFields[f] ?? []), cleanField(editing.fields[f])];
+	for (const f of POST_FIELDS) {
+		const value = editing.fields[f];
+		if (value !== undefined) sentFields[f] = [...(sentFields[f] ?? []), fieldText(f, value)];
+	}
 	return { ...editing, sent, sentFields };
 }
 
@@ -101,8 +114,9 @@ export function restoreBuffer(view: PostView): { editing: Editing; stale: boolea
 		const file = view.buffer.files[name];
 		if (file !== undefined) editing.texts[name] = splitFile(file).text;
 	}
-	const [disk, kept] = [fieldsOf(view.files), fieldsOf({ ...view.files, ...view.buffer.files })];
-	for (const f of FIELDS) if (kept[f] !== disk[f]) editing.fields[f] = kept[f];
+	const kept = { ...view.files, ...view.buffer.files };
+	const [disk, mine, values] = [fieldTexts(view.files), fieldTexts(kept), postFields(kept)];
+	editing.fields = Object.fromEntries(POST_FIELDS.filter((f) => mine[f] !== disk[f]).map((f) => [f, values[f]]));
 	if (!isDirty(editing)) return null;
 	return { editing: markSent(editing), stale: view.buffer.base !== view.contentHash };
 }
@@ -140,9 +154,10 @@ export function receiveView(editing: Editing, view: PostView, own: boolean): Edi
 		const text = next.parts[name].text;
 		return text === editing.parts[name].text || text === editing.texts[name] || editing.sent[name]?.includes(text);
 	});
-	const [before, disk] = [fieldsOf(editing.view.files), fieldsOf(view.files)];
-	const myFields = FIELDS.every(
-		(f) => editing.fields[f] === undefined || [before[f], cleanField(editing.fields[f]), ...(editing.sentFields[f] ?? [])].includes(disk[f]),
-	);
+	const [before, disk] = [fieldTexts(editing.view.files), fieldTexts(view.files)];
+	const myFields = POST_FIELDS.every((f) => {
+		const value = editing.fields[f];
+		return value === undefined || [before[f], fieldText(f, value), ...(editing.sentFields[f] ?? [])].includes(disk[f]);
+	});
 	return mine && myFields ? next : null;
 }

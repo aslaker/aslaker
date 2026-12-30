@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 
 import { AGENT_NAMES, inText, sendNotice, settingText, type ThreadView } from "../shared/agents.ts";
 import { anchorOf, ASKABLE, canAskAgain, isStale, locate, streamedReason, suggestsChange, type Anchor, type Card } from "../shared/cards.ts";
-import { splitFile } from "../shared/garden.ts";
+import { splitFile } from "../shared/front-matter.ts";
 import { wordDiff } from "../shared/history.ts";
 import { GateLine } from "./AgentRail.tsx";
 import { Words } from "./Diff.tsx";

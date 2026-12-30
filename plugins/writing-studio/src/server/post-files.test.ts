@@ -16,7 +16,7 @@ import { StudioError } from "./files.ts";
 import { createGitPort } from "./git.ts";
 import { createStudioMiddleware } from "./middleware.ts";
 import { assertWritable, listPosts, readPost, worktreePostOf } from "./post-files.ts";
-import { defaultRun, type Runner } from "./pr.ts";
+import { defaultRun, type Runner } from "./exec.ts";
 
 const exec = promisify(execFile);
 const cleanups: (() => Promise<unknown>)[] = [];

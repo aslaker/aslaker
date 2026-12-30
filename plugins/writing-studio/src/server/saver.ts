@@ -4,10 +4,11 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
 
-import { badgeState, type BadgeState, type GitState, type PublishError } from "../shared/badge.ts";
+import { badgeState, type BadgeState, type GitState, type Pr, type PublishError } from "../shared/badge.ts";
 import { locate, replaceAt, type Anchor } from "../shared/cards.ts";
 import { fallbackSummary, nextVersion, versionSubject } from "../shared/draft.ts";
-import { field, joinFile, lineEnding, parseFrontMatter, setFrontMatterField, splitFile } from "../shared/garden.ts";
+import { fieldTexts } from "../shared/finish.ts";
+import { deleteFrontMatterField, field, joinFile, lineEnding, parseFrontMatter, setFrontMatterField, splitFile } from "../shared/front-matter.ts";
 import {
 	POST_FILES,
 	readOnlyText,
@@ -23,7 +24,7 @@ import {
 	type PostView,
 	type Step,
 } from "../shared/post.ts";
-import { fieldsOf, newPost } from "../shared/shape.ts";
+import { newPost } from "../shared/shape.ts";
 import { StudioError } from "./files.ts";
 import { assertCanWrite, type CommitAuthor, type CommitResult, type GitPort, type PostCommit } from "./git.ts";
 import { writeLocal } from "./local-files.ts";
@@ -86,6 +87,10 @@ export const TEXT_CHANGED = "The text under this card changed, so it can only be
 /** The code of the error when the agent's text was committed and Adam's edit of it wasn't. */
 export const HALF_SAVED = "half-saved";
 
+/** The code of the refusal when the preflight fails. */
+export const PREFLIGHT = "preflight";
+export const publishSubject = (slug: string) => `Publish ${slug}`;
+
 export const NO_TITLE = "Give the post a title in Shape first";
 
 /** The part of Vite's file watcher this needs. */
@@ -105,6 +110,13 @@ export interface Saver {
 	accept(slug: string, edits: PendingEdits, card: Accepted): Promise<{ sha: string }>;
 	/** Writes the files of one of the post's commits as a new human commit, after any unsaved edits (REQ-59). No `sha`: the post already is that version. */
 	restore(slug: string, edits: PendingEdits, sha: string): Promise<{ sha?: string }>;
+	/** Commits the publish (REQ-73), with any unsaved edits in it. It pushes nothing. */
+	publish(slug: string, edits: PendingEdits): Promise<{ sha?: string }>;
+	/** Pushes, as Sync does, and says why it failed. */
+	push(): Promise<PublishError | null>;
+	/** Finds the branch's open PR or opens a draft one. */
+	openPr(): Promise<PublishError | null>;
+	markReady(pr: Pr): Promise<PublishError | null>;
 	/** After a turn that committed: pushes and opens the PR when there's no open one, as a save does. */
 	pushAfter(): Promise<void>;
 	/** Keeps unsaved edits and restarts the idle timer when they changed. No files, or none that differ, drops the buffer. */
@@ -255,6 +267,17 @@ export function createSaver({
 		}
 	}
 
+	async function pushNow(): Promise<PublishError | null> {
+		await publish(async () => {
+			// Settles the branch first: on a new one, state() clears `wanted`.
+			await state();
+			wanted.push = true;
+			await run();
+			if (!pushError) await lookUp();
+		});
+		return pushError;
+	}
+
 	/**
 	 * After a save or a step change: push and open a PR when there's no open one
 	 * (AD-8), or push the step (REQ-10.1). It ends once the badge can say so; the
@@ -398,6 +421,24 @@ export function createSaver({
 		return { ...("sha" in result ? { sha: result.sha } : {}), view: await readPost(root, slug, git) };
 	}
 
+	const publishCommit = (slug: string, edits: PendingEdits) =>
+		git.exclusive(async (commit): Promise<{ sha?: string }> => {
+			const { view: readView } = await open(slug);
+			checkNames(slug, edits.files);
+			const view = await readView();
+			assertBase(edits.base, view.contentHash);
+			if (view.frontMatterError) throw new StudioError(409, `Fix the post first: ${view.frontMatterError.field}: ${view.frontMatterError.message}`);
+			const files: PostFiles = { ...view.files, ...edits.files };
+			// Not the recorded step: a move to Publish with nothing to save counts only until the next commit (AD-5),
+			// and /finish-writing makes one for new tags. What the post needs is checked here instead.
+			const gate = unmetGate("revise", files) ?? unmetGate("finish", files);
+			if (gate) throw new StudioError(409, gate, PREFLIGHT);
+			files["post.md"] = publishedFile(files["post.md"]!, new Date().toISOString());
+			const result = await record(commit, { view, files, step: "publish", author: { kind: "human" }, subject: publishSubject(slug) });
+			await dropBuffer(slug, files);
+			return "sha" in result ? { sha: result.sha } : {};
+		});
+
 	const bodyOf = (files: PostFiles) => splitFile(files["post.md"] ?? "").text;
 
 	/** One hold of the queue: nothing lands between the edits, the agent's text and Adam's. */
@@ -500,8 +541,9 @@ export function createSaver({
 		if (next !== stage) files[name] = setFrontMatterField(text, "stage", next);
 	}
 
-	async function saved(kind: "save" | "step", result: { sha?: string; view: PostView }): Promise<SaveResult> {
-		await pushAfter(kind);
+	async function saved(kind: "save" | "step" | "no push", result: { sha?: string; view: PostView }): Promise<SaveResult> {
+		if (kind === "no push") await emitState();
+		else await pushAfter(kind);
 		return { ...result, state: await state() };
 	}
 
@@ -604,7 +646,8 @@ export function createSaver({
 		},
 		async step(slug, edits, to) {
 			await start();
-			return saved("step", (await change({ slug, to, edits: async () => edits }))!);
+			// The push of Finish's fields waits for the publish (REQ-11).
+			return saved(to === "publish" ? "no push" : "step", (await change({ slug, to, edits: async () => edits }))!);
 		},
 		async gate(slug, edits, agent) {
 			await start();
@@ -624,6 +667,24 @@ export function createSaver({
 		async restore(slug, edits, sha) {
 			await start();
 			return restore(slug, edits, sha).finally(emitState);
+		},
+		async publish(slug, edits) {
+			await start();
+			return publishCommit(slug, edits).finally(emitState);
+		},
+		push: pushNow,
+		async openPr() {
+			await publish(async () => {
+				await state();
+				wanted.pr = true;
+				await run();
+			});
+			return pushError ?? prError;
+		},
+		async markReady(pr) {
+			const result = await git.markReady(pr);
+			await emitState();
+			return "error" in result ? result.error : null;
 		},
 		pushAfter: () => pushAfter(),
 		async buffer(slug, { base, files }) {
@@ -664,13 +725,7 @@ export function createSaver({
 			const facts = await git.state();
 			assertCanWrite(facts);
 			if (!facts.worktreePost) throw new StudioError(403, readOnlyText({ reason: "not-blog-branch", branch: facts.branch }));
-			await publish(async () => {
-				// Settles the branch first: on a new one, state() clears `wanted`.
-				await state();
-				wanted.push = true;
-				await run();
-				if (!pushError) await lookUp();
-			});
+			await pushNow();
 			return state();
 		},
 		retry() {
@@ -695,12 +750,21 @@ export function createSaver({
 	};
 }
 
-/** True when `files` hold every buffered file's text and Shape fields. The rest of the front matter may differ: a commit can move the stage. */
+/** post.md as its publish has it: dated now the first time, and only updated after that (REQ-73.1). */
+function publishedFile(file: string, now: string): string {
+	const { data } = parseFrontMatter(file);
+	if (field(data, "stage") === "published" && field(data, "publishedAt") !== undefined) return setFrontMatterField(file, "updatedAt", now);
+	// An `updatedAt` left from before would be older than `publishedAt`.
+	const staged = deleteFrontMatterField(setFrontMatterField(file, "stage", "published"), "updatedAt");
+	return setFrontMatterField(staged, "publishedAt", now);
+}
+
+/** True when `files` hold every buffered file's text and the fields the page edits. The rest of the front matter may differ: a commit can move the stage. */
 function sameText(buffered: PostFiles, files: PostFiles): boolean {
 	return Object.entries(buffered).every(([name, text]) => {
 		const other = files[name as PostFile];
 		if (other === undefined || splitFile(text).text !== splitFile(other).text) return false;
-		// Each file on its own: fieldsOf reads the seed when there's no post.md.
-		return JSON.stringify(fieldsOf({ "seed.md": text })) === JSON.stringify(fieldsOf({ "seed.md": other }));
+		// Each file on its own: postFields reads the seed when there's no post.md.
+		return JSON.stringify(fieldTexts({ "post.md": text })) === JSON.stringify(fieldTexts({ "post.md": other }));
 	});
 }

@@ -3,12 +3,15 @@
 import type { TurnResult } from "../agent.ts";
 import type { AgentId, ShapingFields } from "../types.ts";
 import type { AgentSetting, Provider } from "../../shared/agents.ts";
+import type { FinishFields } from "../../shared/finish.ts";
 import type { Step } from "../../shared/post.ts";
 
 /** The post as one turn sees it, read after the human-first gate. */
 export interface ContextPack {
 	step: Step;
 	fields: ShapingFields;
+	/** Finish only. */
+	finish?: Pick<FinishFields, "description" | "excerpt" | "tags">;
 	/** post.md's text, "" when there's no draft. */
 	body: string;
 	/** The newest Drafter version, which `body` started from. */

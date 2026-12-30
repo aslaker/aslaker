@@ -22,7 +22,7 @@ import {
 	type CardEvent,
 	type CardsView,
 } from "../../shared/cards.ts";
-import { lineEnding, splitFile } from "../../shared/garden.ts";
+import { lineEnding, splitFile } from "../../shared/front-matter.ts";
 import { STEP_NAMES, type PendingEdits, type PostFiles, type PostView } from "../../shared/post.ts";
 import { fieldsOf } from "../../shared/shape.ts";
 import { SLUG_RE, StudioError } from "../files.ts";

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { startOfText, type AgentSetting } from "../shared/agents.ts";
 import { cardSentence, locate, type Anchor, type Askable, type AskRequest, type Card, type CardEvent } from "../shared/cards.ts";
-import { splitFile } from "../shared/garden.ts";
+import { splitFile } from "../shared/front-matter.ts";
 import type { PendingEdits } from "../shared/post.ts";
 import { acceptCard, ApiError, dismissCard, getCards, startAsk, stopTurn } from "./api.ts";
 import { useGit } from "./git.tsx";

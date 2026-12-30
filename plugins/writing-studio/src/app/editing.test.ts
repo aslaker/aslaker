@@ -8,7 +8,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 
-import { joinFile, setFrontMatterField, splitFile } from "../shared/garden.ts";
+import { joinFile, setFrontMatterField, splitFile } from "../shared/front-matter.ts";
 import { POST_FILES, type PostFiles, type PostView } from "../shared/post.ts";
 import {
 	editedFiles,

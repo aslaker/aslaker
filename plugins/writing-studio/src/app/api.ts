@@ -4,11 +4,16 @@ import type { AskRequest, CardEvent, CardsView } from "../shared/cards.ts";
 import type { HistoryRow, VersionPair } from "../shared/history.ts";
 import type { ThreadView, TurnEvent, TurnRequest } from "../shared/agents.ts";
 import type { PendingEdits, PostRow, PostView, Step } from "../shared/post.ts";
+import type { Suggestable, SuggestEvent } from "../shared/finish.ts";
+import type { Preflight } from "../shared/preflight.ts";
+import type { PublishProgress } from "../shared/publish.ts";
+import type { PublishResult } from "../server/publish.ts";
 import type { SaveResult, StudioState } from "../server/saver.ts";
+import type { TagList } from "../server/tags.ts";
 
 export class ApiError extends Error {
 	status: number;
-	/** "blocked", "disk-changed", "moved" or "busy" on a 409 from a write; "half-saved" when only an accepted card's first commit was made. */
+	/** "blocked", "disk-changed", "moved" or "busy" on a 409 from a write; "preflight" when a row fails; "half-saved" when only an accepted card's first commit was made. */
 	code?: string;
 	constructor(status: number, message: string, code?: string) {
 		super(message);
@@ -83,7 +88,21 @@ export const getHistory = (slug: string) => call<HistoryRow[]>(`${post(slug)}/hi
 export const getDiff = (slug: string, b: string, a?: string) => call<VersionPair>(`${post(slug)}/diff?${new URLSearchParams({ ...(a ? { a } : {}), b })}`);
 export const restoreVersion = (slug: string, edits: PendingEdits, sha: string) => call<SaveResult>(`${post(slug)}/restore`, send("POST", { ...edits, sha }));
 
-async function* readEvents<T extends TurnEvent | CardEvent>(body: ReadableStream<Uint8Array>): AsyncGenerator<T> {
+export const getTags = () => call<TagList>("/tags");
+/** `fresh` asks every link again. */
+export const getPreflight = (slug: string, fresh = false) => call<Preflight>(`${post(slug)}/preflight${fresh ? "?fresh=1" : ""}`);
+/** Asks Clio for one field. As `startTurn`: when it throws, nothing was sent. */
+export async function startSuggest(slug: string, edits: PendingEdits, field: Suggestable): Promise<AsyncGenerator<SuggestEvent>> {
+	const res = await request(`${post(slug)}/suggest`, send("POST", { ...edits, field }));
+	return readEvents(res.body!);
+}
+/** Aborting `signal` stops the upload on the server too. */
+export const uploadImage = (slug: string, file: File, signal: AbortSignal) =>
+	call<{ key: string }>(`/upload?${new URLSearchParams({ slug, name: file.name })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file, signal });
+export const publishPost = (slug: string, edits: PendingEdits) => call<PublishResult>(`${post(slug)}/publish`, send("POST", edits));
+export const getPublishProgress = (slug: string) => call<PublishProgress>(`${post(slug)}/publish/progress`);
+
+async function* readEvents<T extends TurnEvent | CardEvent | SuggestEvent>(body: ReadableStream<Uint8Array>): AsyncGenerator<T> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
 	let text = "";

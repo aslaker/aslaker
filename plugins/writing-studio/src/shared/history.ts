@@ -2,7 +2,7 @@
 // "your edit" marker, the filters, and the diffs of two versions.
 import { diffArrays, diffWordsWithSpace, structuredPatch } from "diff";
 
-import { parseFrontMatter, splitFile } from "./garden.ts";
+import { parseFrontMatter, splitFile } from "./front-matter.ts";
 import { agentName, POST_FILES, type PostFile, type PostFiles, type Provenance, type Step } from "./post.ts";
 
 export interface HistoryRow {

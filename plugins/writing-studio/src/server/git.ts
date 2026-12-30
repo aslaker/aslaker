@@ -1,14 +1,16 @@
-// The studio's git port (AD-4): the only /studio module that runs git and gh.
-// Every call goes through one guard, so nothing here can rewrite history
-// (INV-5), and every commit is limited to one post folder (INV-1).
+// The studio's git port (AD-4): the only module that runs git and gh, and the
+// guard that every command goes through, wrangler's too (upload.ts). Nothing
+// here can rewrite history (INV-5), and every commit is limited to one post
+// folder (INV-1).
 import { access, lstat, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { Blocked, GitFacts, Pr, PublishError } from "../shared/badge.ts";
 import { BLOCKED_TEXT, NOT_A_WORKTREE } from "../shared/badge.ts";
+import { BUCKET } from "../shared/image.ts";
 import { POST_FILES, type Step } from "../shared/post.ts";
 import { SLUG_RE, StudioError } from "./files.ts";
-import type { RunResult, Runner } from "./pr.ts";
+import type { RunOptions, RunResult, Runner } from "./exec.ts";
 import type { AgentId } from "./types.ts";
 
 /** The one post this worktree may write: `<slug>` on the branch `blog/<slug>` (AD-2), else null. */
@@ -25,6 +27,8 @@ interface Rule {
 	values?: readonly string[];
 	/** `--option=` with any value. */
 	prefix?: string;
+	/** What an option's value has to look like. Any, when it isn't here. */
+	checks?: Readonly<Record<string, RegExp>>;
 	/** Options that have to be there. */
 	needs?: readonly string[];
 	/** Checks what's left: the arguments before and after `--`. */
@@ -36,6 +40,12 @@ const onePost = (before: readonly string[], paths: readonly string[] | null) =>
 	!before.length && paths?.length === 1 && paths[0]!.startsWith("posts/") && SLUG_RE.test(paths[0]!.slice("posts/".length));
 /** Revisions and refs, none of which can be taken for an option. */
 const revisions = (before: readonly string[], paths: readonly string[] | null) => !paths && before.every((a) => /^[\w./@{}-]+$/.test(a));
+
+/** One PR, by its number. */
+const onePr = (before: readonly string[], paths: readonly string[] | null) => !paths && before.length === 1 && /^[1-9]\d*$/.test(before[0]!);
+/** One new image of one post in the media bucket. */
+const oneImage = (before: readonly string[], paths: readonly string[] | null) =>
+	!paths && before.length === 1 && before[0]!.startsWith(`${BUCKET}/`) && /^blog\/[a-z0-9][a-z0-9-]*\/[0-9a-f]{12}-[a-z0-9][a-z0-9-]*\.(?:jpg|png|webp)$/.test(before[0]!.slice(BUCKET.length + 1));
 
 /** One of a post's files in one commit, and nothing else of the repo. */
 const postInCommit = (before: readonly string[], paths: readonly string[] | null) =>
@@ -81,15 +91,31 @@ const RULES: Record<string, Record<string, Rule>> = {
 			needs: ["--draft"],
 			operands: none,
 		},
+		// Never `pr merge`: auto-merge.yml is the only merger (AD-9).
+		"pr ready": { flags: [], operands: onePr },
+		"pr view": { flags: [], values: ["--json"], needs: ["--json"], operands: onePr },
+	},
+	wrangler: {
+		whoami: { flags: ["--json"], needs: ["--json"], operands: none },
+		"r2 object put": {
+			flags: ["--remote"],
+			values: ["--file", "--content-type"],
+			checks: { "--content-type": /^image\/(?:jpeg|png|webp)$/ },
+			needs: ["--file", "--content-type", "--remote"],
+			operands: oneImage,
+		},
 	},
 };
+
+/** How many words name a command. */
+const wordsOf = (file: string, args: readonly string[]) => (file === "gh" ? 2 : file === "wrangler" && args[0] !== "whoami" ? 3 : 1);
 
 /** Never run, whatever RULES says: these rewrite history (INV-5). */
 const REWRITES = /^(?:--amend|--force|--force-with-lease|--force-if-includes|-f|--mirror|--delete|--prune)(?:=|$)/;
 
 /** Why the guard refuses a call, or null when it may run. */
 export function refusal(file: string, args: readonly string[]): string | null {
-	const words = file === "gh" ? 2 : 1;
+	const words = wordsOf(file, args);
 	const command = args.slice(0, words).join(" ");
 	const rules = Object.hasOwn(RULES, file) ? RULES[file]! : {};
 	const rule = Object.hasOwn(rules, command) ? rules[command] : undefined;
@@ -109,6 +135,7 @@ export function refusal(file: string, args: readonly string[]): string | null {
 		if (rule.values?.includes(arg)) {
 			if (i + 1 >= args.length) return refused(`no value for ${arg}`);
 			i++;
+			if (rule.checks?.[arg]?.test(args[i]!) === false) return refused(`${arg} ${args[i]}`);
 		} else if (arg.startsWith("-") && !rule.flags.includes(arg) && !(rule.prefix && arg.startsWith(rule.prefix))) {
 			return refused(arg);
 		} else if (!arg.startsWith("-")) {
@@ -126,14 +153,14 @@ export function refusal(file: string, args: readonly string[]): string | null {
 export const redact = (text: string) =>
 	text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1").replace(/\b(?:gh[a-z]_|github_pat_)\w+/g, "[token removed]");
 
-/** Runs one git or gh command the guard allows. A refused one throws and never starts. */
-export async function guardedRun(root: string, run: Runner, file: "git" | "gh", args: readonly string[]): Promise<RunResult> {
+/** Runs one command the guard allows. A refused one throws and never starts. */
+export async function guardedRun(root: string, run: Runner, file: "git" | "gh" | "wrangler", args: readonly string[], options: Omit<RunOptions, "cwd"> = {}): Promise<RunResult> {
 	const why = refusal(file, args);
 	if (why) throw new Error(why);
 	// Set here, so Adam's own git config can't change what the parsers read. Reads take no lock.
 	const own = file === "git" ? ["--no-optional-locks", "-c", "core.quotePath=false", "-c", "log.showSignature=false"] : [];
 	try {
-		const out = await run(file, [...own, ...args], { cwd: root });
+		const out = await run(file, [...own, ...args], { ...options, cwd: root });
 		return { ...out, stderr: redact(out.stderr) };
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`${file} isn't installed or isn't on PATH`);
@@ -175,6 +202,19 @@ export interface PostCommit {
 export type CommitResult = { sha: string } | { noop: true };
 export type PushResult = { ok: true } | { error: PublishError };
 export type PrResult = { pr: Pr } | { error: PublishError };
+/** The branch's PR as GitHub has it. `closed` is the newest one that was closed without a merge. */
+export type PrLookup = { pr: Pr | null; closed: Pick<Pr, "number" | "head"> | null } | { error: PublishError };
+
+/** What GitHub says about a PR's checks: one that failed counts only once none is still running. */
+export interface PrChecks {
+	merged: boolean;
+	running: number;
+	total: number;
+	/** The failed ones' names. */
+	failed: string[];
+	/** The PR conflicts with main, so GitHub starts no checks. */
+	conflicting: boolean;
+}
 
 /** What a reader of posts needs from git. */
 export interface GitReader {
@@ -206,11 +246,17 @@ export interface GitPort extends GitReader {
 	/** Pushes the blog branch. Never forces. */
 	push(): Promise<PushResult>;
 	/** Looks up the branch's PR on GitHub. On failure, `state().pr` stays as it was. */
-	lookupPr(): Promise<{ pr: Pr | null } | { error: PublishError }>;
+	lookupPr(): Promise<PrLookup>;
 	/** True when HEAD has commits that aren't on main or in `pr`, which has merged. */
 	hasNewCommits(pr: Pr | null): Promise<boolean>;
+	/** True when `tip` has the commit `sha`. Null when this repo doesn't know one of them. */
+	contains(tip: string, sha: string): Promise<boolean | null>;
 	/** Finds the branch's open PR, or opens a draft one. */
 	ensureDraftPr(text: { title: string; body: string }): Promise<PrResult>;
+	/** Marks the branch's draft PR ready, which turns auto-merge on. */
+	markReady(pr: Pr): Promise<PrResult>;
+	/** Reads a PR's checks, and whether it merged. */
+	prChecks(number: number): Promise<{ checks: PrChecks } | { error: PublishError }>;
 }
 
 const RECORD = "\x1e";
@@ -298,7 +344,7 @@ export function assertCanWrite(at: Pick<GitFacts, "unavailable" | "blocked">) {
 }
 
 /** gh's PR list as one PR: an open one wins, else the newest merged one. */
-function pickPr(json: string): Pr | null {
+function pickPr(json: string): { pr: Pr | null; closed: Pick<Pr, "number" | "head"> | null } {
 	const rows = JSON.parse(json) as {
 		number: number;
 		url: string;
@@ -306,13 +352,52 @@ function pickPr(json: string): Pr | null {
 		isDraft: boolean;
 		isCrossRepository: boolean;
 		headRefOid: string;
+		mergedAt?: string | null;
 	}[];
 	// Anyone can open a PR from a fork's branch of the same name: the repo is public.
 	const own = rows.filter((r) => !r.isCrossRepository).sort((a, b) => b.number - a.number);
 	const row = own.find((r) => r.state === "OPEN") ?? own.find((r) => r.state === "MERGED");
-	if (!row) return null;
+	const gone = own.find((r) => r.state === "CLOSED");
+	const closed = gone ? { number: gone.number, head: gone.headRefOid } : null;
+	if (!row) return { pr: null, closed };
 	const state = row.state === "MERGED" ? "merged" : row.isDraft ? "draft" : "ready";
-	return { number: row.number, url: row.url, state, head: row.headRefOid };
+	return { pr: { number: row.number, url: row.url, state, head: row.headRefOid, ...(state === "merged" && row.mergedAt ? { mergedAt: row.mergedAt } : {}) }, closed };
+}
+
+/** gh's own words for a failed command, or that it needs a login: it exits with 4 then. */
+function ghError(out: RunResult): PublishError {
+	const login = out.code === 4 || /gh auth login/.test(out.stderr);
+	return { reason: login ? "gh isn't logged in" : why(out), ...(login ? { login } : {}) };
+}
+
+const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];
+
+/** `gh pr view --json state,mergedAt,mergeable,statusCheckRollup`. A check that ran again counts as its last run. */
+export function readChecks(json: string): PrChecks {
+	const { state, mergedAt, mergeable, statusCheckRollup } = JSON.parse(json) as {
+		state: string;
+		mergedAt: string | null;
+		mergeable?: string;
+		/** Check runs have a name, a status and a conclusion; commit statuses a context and a state. */
+		statusCheckRollup: { name?: string; workflowName?: string; status?: string; conclusion?: string; startedAt?: string; context?: string; state?: string }[] | null;
+	};
+	const latest = new Map<string, { name: string; startedAt: string; result: "running" | "passed" | "failed" }>();
+	for (const c of statusCheckRollup ?? []) {
+		const name = c.name ?? c.context ?? "a check";
+		const key = `${c.workflowName ?? ""}/${name}`;
+		const startedAt = c.startedAt ?? "";
+		if ((latest.get(key)?.startedAt ?? "") > startedAt) continue;
+		const running = c.state === undefined ? c.status !== "COMPLETED" : c.state === "PENDING" || c.state === "EXPECTED";
+		latest.set(key, { name, startedAt, result: running ? "running" : PASSED.includes((c.state ?? c.conclusion ?? "").toUpperCase()) ? "passed" : "failed" });
+	}
+	const all = [...latest.values()];
+	return {
+		merged: state === "MERGED" || Boolean(mergedAt),
+		running: all.filter((c) => c.result === "running").length,
+		total: all.length,
+		failed: all.filter((c) => c.result === "failed").map((c) => c.name),
+		conflicting: mergeable === "CONFLICTING",
+	};
 }
 
 export function createGitPort(root: string, run: Runner): GitPort {
@@ -463,19 +548,15 @@ export function createGitPort(root: string, run: Runner): GitPort {
 		return { sha: (await head())! };
 	}
 
-	async function lookup(branch: string): ReturnType<GitPort["lookupPr"]> {
+	async function lookup(branch: string): Promise<PrLookup> {
 		const before = changes;
 		try {
-			const fields = "number,url,state,isDraft,isCrossRepository,headRefOid";
+			const fields = "number,url,state,isDraft,isCrossRepository,headRefOid,mergedAt";
 			const out = await gh("pr", "list", "--head", branch, "--state", "all", "--limit", "100", "--json", fields);
-			if (out.code !== 0) {
-				// gh exits 4 when it needs a login.
-				const login = out.code === 4 || /gh auth login/.test(out.stderr);
-				return { error: { reason: login ? "gh isn't logged in" : why(out), ...(login ? { login } : {}) } };
-			}
-			const pr = pickPr(out.stdout.trim() || "[]");
+			if (out.code !== 0) return { error: ghError(out) };
+			const { pr, closed } = pickPr(out.stdout.trim() || "[]");
 			if (changes === before) remember(branch, pr);
-			return { pr: known!.pr };
+			return { pr: known!.pr, closed };
 		} catch (err) {
 			return { error: { reason: messageOf(err) } };
 		}
@@ -488,7 +569,7 @@ export function createGitPort(root: string, run: Runner): GitPort {
 		} catch (err) {
 			return { error: { reason: messageOf(err) } };
 		}
-		if (!worktreePostOf(branch)) return { pr: null };
+		if (!worktreePostOf(branch)) return { pr: null, closed: null };
 		if (looking?.branch !== branch) {
 			const mine = { branch: branch!, result: lookup(branch!) };
 			looking = mine;
@@ -553,6 +634,10 @@ export function createGitPort(root: string, run: Runner): GitPort {
 			const since = pr?.state === "merged" && pr.head ? await count(`${pr.head}..HEAD`) : null;
 			return (since ?? (await sinceMain())) > 0;
 		},
+		async contains(tip, sha) {
+			const missing = await count(`${tip}..${sha}`);
+			return missing === null ? null : missing === 0;
+		},
 		ensureDraftPr: ({ title, body }) =>
 			queue(async () => {
 				try {
@@ -573,6 +658,27 @@ export function createGitPort(root: string, run: Runner): GitPort {
 					return { error: { reason: messageOf(err) } };
 				}
 			}),
+		markReady: (pr) =>
+			queue(async () => {
+				try {
+					const branch = await blogBranch();
+					const out = await gh("pr", "ready", String(pr.number));
+					if (out.code !== 0) return { error: ghError(out) };
+					const ready: Pr = { ...pr, state: "ready" };
+					remember(branch, ready);
+					return { pr: ready };
+				} catch (err) {
+					return { error: { reason: messageOf(err) } };
+				}
+			}),
+		async prChecks(number) {
+			try {
+				const out = await gh("pr", "view", String(number), "--json", "state,mergedAt,mergeable,statusCheckRollup");
+				return out.code === 0 ? { checks: readChecks(out.stdout) } : { error: ghError(out) };
+			} catch (err) {
+				return { error: { reason: messageOf(err) } };
+			}
+		},
 	};
 }
 

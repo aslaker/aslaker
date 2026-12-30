@@ -4,7 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { FIELDS } from "../server/types.ts";
 import { agentsOf, sendNotice } from "../shared/agents.ts";
 import { cantSave, commitCount, type GitState } from "../shared/badge.ts";
-import { cleanField } from "../shared/garden.ts";
+import { cleanField } from "../shared/front-matter.ts";
 import {
 	filesOfStep,
 	GATES,
@@ -22,15 +22,19 @@ import { AgentRail } from "./AgentRail.tsx";
 import { getPost, restoreVersion } from "./api.ts";
 import { editedFiles, fieldOf, lineEnding, textOf, type Editing } from "./editing.ts";
 import { MarkdownEditor, Toolbar } from "./Editor.tsx";
+import { FinishForm, PreflightPanel } from "./Finish.tsx";
 import { useGit } from "./git.tsx";
 import { History, type Restoring } from "./History.tsx";
 import { useLeaveGuard, useLoad } from "./hooks.ts";
 import { CopyCommand, CopyStart, FrontMatterError, LoadError, ProvenanceLine, TopBar, useBadge } from "./parts.tsx";
+import { PublishPane } from "./Publish.tsx";
 import { ReviseLayer } from "./Revise.tsx";
 import { ShapeCard } from "./ShapeCard.tsx";
 import { useAgents, type Agents } from "./useAgents.ts";
 import { useCards, type Cards } from "./useCards.ts";
 import { useEditing, type PostEditing } from "./useEditing.ts";
+import { useFinish, type Finish } from "./useFinish.ts";
+import { usePublish, type Publishing } from "./usePublish.ts";
 import { VersionPreview, VersionStrip } from "./VersionStrip.tsx";
 
 /** Where to fix the post's error: the file it names, the file with the bad field, or null for the folder itself. */
@@ -176,14 +180,26 @@ const gateOf = (step: Step, editing: Editing) =>
 /** Who entering Shape sends the post to (REQ-54). "" until the settings are known. */
 const shapeNotice = ({ thread }: Agents) => (thread ? sendNotice(agentsOf("shape"), thread.settings) : "");
 
-function StepFooter({ post, step, blocked, agents, replying }: { post: PostEditing; step: Step; blocked: boolean; agents: Agents; replying: boolean }) {
+interface FooterProps {
+	post: PostEditing;
+	step: Step;
+	blocked: boolean;
+	agents: Agents;
+	replying: boolean;
+	/** Finish's own gate: what the page and the server both check. */
+	finish?: Finish;
+}
+
+function StepFooter({ post, step, blocked, agents, replying, finish }: FooterProps) {
 	const { git } = useGit();
 	const next = STEPS[STEPS.indexOf(step) + 1];
 	if (!next) return null;
 	const { view } = post.editing;
-	const gate = gateOf(step, post.editing);
+	const gate = finish ? finish.gate : gateOf(step, post.editing);
 	const commits = post.dirty || Boolean(git?.dirty) || (view.stage !== null && stageAfter(view.stage, next) !== view.stage);
-	const note = replying ? "You can move on once the agents are done, or stop them" : gate ?? (blocked ? "Can't save yet" : git ? [moveNote(git, commits), next === "shape" && shapeNotice(agents)].filter(Boolean).join(" · ") : "");
+	// The push of Finish's fields waits for the publish (REQ-11).
+	const move = () => (finish ? (commits ? "Saves these fields as 1 commit" : "The step is kept until your next save") : git ? [moveNote(git, commits), next === "shape" && shapeNotice(agents)].filter(Boolean).join(" · ") : "");
+	const note = replying ? "You can move on once the agents are done, or stop them" : gate ?? (blocked ? "Can't save yet" : move());
 	return (
 		<footer className="ws-footer">
 			<p id="ws-gate">{note}</p>
@@ -197,6 +213,64 @@ function StepFooter({ post, step, blocked, agents, replying }: { post: PostEditi
 				Move to {STEP_NAMES[next]} →
 			</button>
 		</footer>
+	);
+}
+
+/** The length, what just happened, and Save. */
+const StatusBar = ({ post, text }: { post: PostEditing; text: string }) => (
+	<div className="ws-status">
+		<span>{lengthText(text)}</span>
+		<span role="status" className="ws-note">
+			{post.note}
+		</span>
+		<button type="button" className="ws-button" aria-keyshortcuts="Meta+S" disabled={post.busy || post.theirs !== null} onClick={() => void post.save()}>
+			Save <span className="ws-mono">⌘S</span>
+		</button>
+	</div>
+);
+
+/** Finish: fields in the pane, and the preflight where the agents were. */
+function FinishPost({ post, agents, finish, onRetry }: { post: PostEditing; agents: Agents; finish: Finish; onRetry(): void }) {
+	const { view } = post.editing;
+	const badge = useBadge({ slug: view.slug, unsaved: post.dirty });
+	const blocked = badge !== null && cantSave(badge);
+	return (
+		<main className="ws-pane">
+			<SaveProblem post={post} unsaved={post.dirty} onRetry={onRetry} />
+			<Conflict post={post} />
+			<div className="ws-scroll">
+				<div className="ws-finish">
+					<div className="ws-finish-form">
+						<LiveBanner post={view} />
+						<PostError post={view} />
+						<PostHeading post={view} />
+						<FinishForm post={post} finish={finish} thread={agents.thread} blocked={blocked || post.busy || post.theirs !== null} />
+					</div>
+					<PreflightPanel preflight={finish.preflight} />
+				</div>
+			</div>
+			<StatusBar post={post} text={textOf(post.editing, "post.md")} />
+			<StepFooter post={post} step="finish" blocked={blocked} agents={agents} replying={finish.suggestions.asking} finish={finish} />
+		</main>
+	);
+}
+
+function PublishPost({ post, finish, publishing, onRetry }: { post: PostEditing; finish: Finish; publishing: Publishing; onRetry(): void }) {
+	const { git } = useGit();
+	const { view } = post.editing;
+	const badge = useBadge({ slug: view.slug, unsaved: post.dirty });
+	const off = badge && cantSave(badge) ? badge.text : post.theirs ? "Choose between your edits and the files on disk first" : post.busy ? "The post is being saved" : null;
+	return (
+		<main className="ws-pane">
+			<SaveProblem post={post} unsaved={post.dirty} onRetry={onRetry} />
+			<Conflict post={post} />
+			<div className="ws-scroll">
+				<PublishPane view={view} git={git} finish={finish} publishing={publishing} off={off} onBack={() => void post.step("finish")} />
+				<p role="status" className="ws-note ws-publish-note">
+					{post.note}
+				</p>
+			</div>
+		</main>
 	);
 }
 
@@ -276,21 +350,7 @@ function EditPost({ post, step, agents, cards, locked, onRetry }: EditProps) {
 					))}
 				</div>
 			</div>
-			<div className="ws-status">
-				<span>{lengthText(textOf(editing, main))}</span>
-				<span role="status" className="ws-note">
-					{post.note}
-				</span>
-				<button
-					type="button"
-					className="ws-button"
-					aria-keyshortcuts="Meta+S"
-					disabled={post.busy || post.theirs !== null}
-					onClick={() => void post.save()}
-				>
-					Save <span className="ws-mono">⌘S</span>
-				</button>
-			</div>
+			<StatusBar post={post} text={textOf(editing, main)} />
 			<StepFooter post={post} step={step} blocked={blocked} agents={agents} replying={agents.replying || cards.asking} />
 		</main>
 	);
@@ -323,7 +383,10 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 	const step = view.step ?? "seed";
 	const agents = useAgents(view.slug, editable ? step : null, post);
 	const cards = useCards(view.slug, editable && step === "revise", post);
-	const replying = agents.replying || cards.asking;
+	const last = step === "finish" || step === "publish";
+	const finish = useFinish(view.slug, editable && last, post);
+	const publishing = usePublish(view.slug, editable && step === "publish", post, finish.preflight.recheck);
+	const replying = agents.replying || cards.asking || finish.suggestions.asking;
 	const { ask } = agents;
 	// Asked once each time this page enters Shape, so a reload never asks again (REQ-36).
 	const { enteredShape } = post;
@@ -375,7 +438,8 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 				slug={view.slug}
 				unsaved={unsaved}
 				onRetry={editable ? onRetry : undefined}
-				onSave={editable ? () => void post.save() : undefined}
+				// Publish has nothing to type in, and a save there could push before the publish does.
+				onSave={editable && (step !== "publish" || post.dirty) ? () => void post.save() : undefined}
 				moves={
 					editable
 						? { back: (to) => void post.step(to), busy: post.busy || post.theirs !== null || replying, pushes: pushesOf(git, post.dirty), shapeNotice: shapeNotice(agents) }
@@ -385,13 +449,24 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 				<History post={view} restoring={restoring} />
 			</TopBar>
 			<div className="ws-workspace">
-				{editable ? <EditPost key={step} post={post} step={step} agents={agents} cards={cards} locked={agents.locked || cards.saving !== null || restoringNow} onRetry={onRetry} /> : <ReadOnlyPost post={view} note={post.note} />}
-				<AgentRail
-					agents={agents}
-					step={editable ? step : null}
-					readOnly={editable ? undefined : view.readOnly ? readOnlyText(view.readOnly) : "Fix the post first"}
-					blocked={post.busy || post.theirs !== null}
-				/>
+				{editable && step === "finish" ? (
+					<FinishPost post={post} agents={agents} finish={finish} onRetry={onRetry} />
+				) : editable && step === "publish" ? (
+					<PublishPost post={post} finish={finish} publishing={publishing} onRetry={onRetry} />
+				) : editable ? (
+					<EditPost key={step} post={post} step={step} agents={agents} cards={cards} locked={agents.locked || cards.saving !== null || restoringNow} onRetry={onRetry} />
+				) : (
+					<ReadOnlyPost post={view} note={post.note} />
+				)}
+				{/* No agent talks in the last two steps: the preflight and the publish have the room. */}
+				{!(editable && last) && (
+					<AgentRail
+						agents={agents}
+						step={editable ? step : null}
+						readOnly={editable ? undefined : view.readOnly ? readOnlyText(view.readOnly) : "Fix the post first"}
+						blocked={post.busy || post.theirs !== null}
+					/>
+				)}
 			</div>
 		</>
 	);

@@ -2,7 +2,7 @@
 // The Claude runner's options, the refusing Codex stub, and the prompts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentOptions } from "../agent.ts";
+import { lockedOptions } from "../agent.ts";
 import { AGENT_IDS, type AgentId } from "../types.ts";
 import { fakeClaude } from "./agent-fixtures.ts";
 import { createClaudeCheck, createClaudeRunner, LEFT_OUT } from "./claude.ts";
@@ -35,14 +35,14 @@ const input = (agent: AgentId, extra: Partial<TurnInput> = {}): TurnInput => ({
 });
 
 describe("the Claude runner", () => {
-	it("runs under the old page's lockdown, with the setting's model and effort (INV-8)", async () => {
+	it("runs under the lockdown, with the setting's model and effort (INV-8)", async () => {
 		for (const name of LEFT_OUT) vi.stubEnv(name, "x");
 		const claude = fakeClaude();
 		const runner = createClaudeRunner({ root: "/repo", query: claude.query, info: createClaudeCheck("/repo", claude.query) });
 		expect(await runner.run(input("clio", { conversation: { provider: "claude", id: "c-1" } }))).toMatchObject({ outcome: "done", conversationId: "c-1" });
 
 		const { options } = claude.calls[0]!;
-		const { model: _m, systemPrompt: _s, abortController: _a, canUseTool, ...lockdown } = agentOptions({ agentId: "clio", root: "/repo", abortController: new AbortController() });
+		const { model: _m, systemPrompt: _s, abortController: _a, canUseTool, ...lockdown } = lockedOptions({ root: "/repo", model: "", role: "", abortController: new AbortController() });
 		expect(options).toMatchObject({ ...lockdown, model: "opus", effort: "xhigh", maxTurns: 8, resume: "c-1" });
 		expect(await options.canUseTool!("Read", { file_path: ".dev.vars" }, {} as never)).toMatchObject({ behavior: "deny" });
 		expect(typeof canUseTool).toBe("function");

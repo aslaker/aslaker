@@ -1,10 +1,10 @@
-// What a post is busy with: a turn, a card, a step change. At most one thing
+// What a post is busy with: a turn, a card, a step change, a publish. At most one thing
 // at a time, so nothing an agent reads or writes moves underneath it.
 import { StudioError } from "../files.ts";
 import type { AgentId } from "../types.ts";
 
 /** `agents` holds the ones that are replying, to stop them with. */
-export type Slot = { kind: "turn" | "keep" | "step" | "ask" | "accept" | "restore"; agents: Map<AgentId, AbortController> };
+export type Slot = { kind: "turn" | "keep" | "step" | "ask" | "accept" | "restore" | "suggest" | "publish"; agents: Map<AgentId, AbortController> };
 
 const REPLYING = "An agent is still replying. Stop it, or wait until it's done";
 const BUSY: Record<Slot["kind"], string> = {
@@ -14,6 +14,8 @@ const BUSY: Record<Slot["kind"], string> = {
 	step: "The step is changing",
 	accept: "A suggestion is being saved",
 	restore: "A version is being restored",
+	suggest: REPLYING,
+	publish: "The post is being published",
 };
 
 export interface Slots {

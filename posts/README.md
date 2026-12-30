@@ -73,7 +73,7 @@ tags: []
 The post in Markdown. No `# ` heading: the site shows the title above the body.
 ```
 
-- `title` and `stage: draft` are required. `point`, `audience`, `description`, `excerpt` and `tags` are optional; leave out what you don't know. Never set `publishedAt`, `hero` or `heroAlt`; Adam sets those in Finish.
+- `title` and `stage: draft` are required. `point`, `audience`, `description`, `excerpt` and `tags` are optional; leave out what you don't know. Never set `publishedAt`, `hero` or `heroAlt`; Adam sets those in Finish and Publish. With a hero, `heroAlt: ""` means the image is decorative, and no `heroAlt` line means nobody wrote the alt text yet, which keeps the post from being published. Tags come from `src/data/tags.json` when it has a fitting one; a tag that isn't on the list is allowed, and `/finish-writing` adds it later.
 - **`post.md` already exists?** Stop and say so. Never overwrite it, and never pick a near-identical slug for the same post. Its history is the record of what Adam changed.
 - If the draft grew from a seed in the same folder, keep `seed.md` as it is. The draft is committed as written, untouched: the learning loop reads that first commit as the first draft.
 

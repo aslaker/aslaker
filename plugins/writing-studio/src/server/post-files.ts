@@ -8,7 +8,7 @@ import path from "node:path";
 import { POST_STAGES, postSchema, type PostStage } from "../../../../src/lib/posts.ts";
 import { versionsInGit, type PostVersion } from "../shared/draft.ts";
 import { markYourEdits, type HistoryRow, type Version, type VersionPair } from "../shared/history.ts";
-import { cleanField, field, parseFrontMatter, splitFile } from "../shared/garden.ts";
+import { cleanField, field, parseFrontMatter, splitFile } from "../shared/front-matter.ts";
 import {
 	isStep,
 	POST_FILES,
@@ -301,6 +301,19 @@ export async function readVersion(root: string, slug: string, n: number, git: Gi
 	const text = version && file ? await git.show(version.sha, file.path) : null;
 	if (!version || text === null) throw new StudioError(404, `${slug} has no draft v${n}`);
 	return { version, text: splitFile(text).text };
+}
+
+/** The post's newest commit, or null. */
+export async function newestCommit(root: string, slug: string, git: GitReader): Promise<Commit | null> {
+	const folders = await postFolders(root);
+	return postHistory(slug, (await readRepo(folders, git)).commits, folders)[0] ?? null;
+}
+
+/** The posts the site would show from this worktree. */
+export async function publishedSlugs(root: string): Promise<Set<string>> {
+	const folders = await postFolders(root);
+	const published = await Promise.all(folders.map(async (slug) => parseFolder(slug, await readFolder(root, slug)).frontMatter?.stage === "published"));
+	return new Set(folders.filter((_, i) => published[i]));
 }
 
 /** The commits that touch the post, newest first, each with the folder's name at that time. */

@@ -1,7 +1,7 @@
 // The /studio agents as the page and its server both see them: settings, the
 // thread, and the pure rules about who works where and what a reply proposes.
 import { AGENT_IDS, FIELDS, SHAPER_FIELDS, SHAPER_IDS, type AgentId, type Field, type Target } from "../server/types.ts";
-import { cleanField, takeProposal } from "./garden.ts";
+import { cleanField, takeProposal } from "./front-matter.ts";
 import type { Step } from "./post.ts";
 
 export const PROVIDERS = ["claude", "codex"] as const;

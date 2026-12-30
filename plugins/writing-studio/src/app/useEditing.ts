@@ -2,7 +2,7 @@
 // and what to do when the files change underneath.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { Field } from "../server/types.ts";
+import type { PostField, PostFields } from "../shared/finish.ts";
 import { POST_FILES, type PendingEdits, type PostFile, type PostView, type Step } from "../shared/post.ts";
 import { ApiError, bufferPost, getPost, moveStep, savePost } from "./api.ts";
 import { committed, isDirty, keepEdits, markSent, openView, pendingFiles, receiveView, restoreBuffer, setField, setText, textOf, type Editing } from "./editing.ts";
@@ -31,8 +31,8 @@ export interface PostEditing {
 	/** Goes up each time this page moves the post to Shape, which is when the agents are asked for proposals. */
 	enteredShape: number;
 	type(name: PostFile, text: string): void;
-	/** Sets one of Shape's fields, typed or accepted. */
-	setField(field: Field, text: string): void;
+	/** Sets one front matter field, typed or accepted. */
+	setField<F extends PostField>(field: F, value: PostFields[F]): void;
 	/**
 	 * Sends the unsaved edits with a request that commits them first, as an
 	 * agent's turn does. Null: the files changed, or something else is being
@@ -185,8 +185,8 @@ export function useEditing(view: PostView): PostEditing {
 	const tell = useCallback((note: string) => update({ note }), [update]);
 
 	const typeField = useCallback(
-		(field: Field, text: string) => {
-			update({ editing: setField(now.current.editing, field, text), note: "" });
+		<F extends PostField>(field: F, value: PostFields[F]) => {
+			update({ editing: setField(now.current.editing, field, value), note: "" });
 			schedule.current();
 		},
 		[update],

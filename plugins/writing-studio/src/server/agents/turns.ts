@@ -24,7 +24,7 @@ import {
 	type UserLine,
 } from "../../shared/agents.ts";
 import { draftBody, splitChangeNote } from "../../shared/draft.ts";
-import { splitFile } from "../../shared/garden.ts";
+import { splitFile } from "../../shared/front-matter.ts";
 import { STEP_NAMES, type PendingEdits, type PostView, type Step } from "../../shared/post.ts";
 import { fieldsOf } from "../../shared/shape.ts";
 import { StudioError } from "../files.ts";
@@ -305,7 +305,7 @@ export function createTurns({
 
 		async stop(slug, agent) {
 			const slot = slots.of(slug);
-			if (slot?.kind !== "turn" && slot?.kind !== "ask") {
+			if (slot?.kind !== "turn" && slot?.kind !== "ask" && slot?.kind !== "suggest") {
 				const facts = await git.state();
 				assertCanWrite(facts);
 				assertWritable(slug, facts.branch);

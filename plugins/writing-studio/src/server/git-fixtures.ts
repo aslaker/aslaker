@@ -1,13 +1,13 @@
-// Test helpers: a real git repo on blog/<slug> with a local bare remote, and a
-// `gh` stub that keeps its PRs in a file and records its arguments. Nothing
-// here reaches GitHub.
+// Test helpers: a real git repo on blog/<slug> with a local bare remote, a
+// `gh` stub that keeps its PRs in a file and records its arguments, and a
+// wrangler that only answers. Nothing here reaches GitHub or Cloudflare.
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { defaultRun, type Runner } from "./pr.ts";
+import { defaultRun, type RunOptions, type RunResult, type Runner } from "./exec.ts";
 
 const exec = promisify(execFile);
 
@@ -18,6 +18,7 @@ export interface StubPr {
 	isDraft: boolean;
 	isCrossRepository: boolean;
 	headRefOid: string;
+	mergedAt?: string;
 }
 
 export interface GhState {
@@ -26,6 +27,12 @@ export interface GhState {
 	badAccount?: boolean;
 	/** `gh pr list` fails with this. */
 	listError?: string;
+	/** `gh pr ready` fails with this. */
+	readyError?: string;
+	/** `statusCheckRollup` of every PR. */
+	checks?: object[];
+	/** `mergeable` of every PR. */
+	mergeable?: string;
 	prs: StubPr[];
 }
 
@@ -55,6 +62,16 @@ else if (command === "pr list") {
 	state.prs.push({ number, url, state: "OPEN", isDraft: args.includes("--draft"), isCrossRepository: false, headRefOid });
 	fs.writeFileSync(file, JSON.stringify(state));
 	console.log(url);
+} else if (command === "pr ready") {
+	if (state.readyError) fail(state.readyError, 1);
+	const pr = state.prs.find((p) => String(p.number) === args[2]);
+	if (!pr) fail("no pull requests found", 1);
+	pr.isDraft = false;
+	fs.writeFileSync(file, JSON.stringify(state));
+} else if (command === "pr view") {
+	const pr = state.prs.find((p) => String(p.number) === args[2]);
+	if (!pr) fail("no pull requests found", 1);
+	console.log(JSON.stringify({ state: pr.state, mergedAt: pr.state === "MERGED" ? "2026-12-30T10:00:00Z" : null, mergeable: state.mergeable || "MERGEABLE", statusCheckRollup: state.checks || [] }));
 } else fail("the stub has no " + command, 1);
 `;
 
@@ -115,7 +132,19 @@ export async function makeStudioRepo({ slug = "a", files = { "posts/a/seed.md": 
 
 	const gh = await makeGhStub(path.join(dir, "bin"));
 	const commands: string[][] = [];
+	/** What wrangler answers. Logged in, and every upload works, until a test says otherwise. */
+	const wrangler = {
+		answer: async (args: readonly string[], _options: RunOptions): Promise<RunResult> => ({
+			code: 0,
+			stdout: args[0] === "whoami" ? JSON.stringify({ loggedIn: true, email: "adam@example.com" }) : "Upload complete.",
+			stderr: "",
+		}),
+	};
 	const run: Runner = (file, args, options) => {
+		if (file === "wrangler") {
+			commands.push([file, ...args]);
+			return wrangler.answer(args, options);
+		}
 		// Without the options the port puts before every git command.
 		const at = file === "git" ? args.findIndex((a, i) => !a.startsWith("-") && args[i - 1] !== "-c") : 0;
 		commands.push([file, ...args.slice(at)]);
@@ -130,6 +159,7 @@ export async function makeStudioRepo({ slug = "a", files = { "posts/a/seed.md": 
 		run,
 		write,
 		commands,
+		wrangler,
 		pushes: () => commands.filter(([file, command]) => file === "git" && command === "push").length,
 		read: (name: string) => readFile(path.join(root, name), "utf8"),
 		/** Makes every push fail, as a hook on the remote would, or lets them through again. */

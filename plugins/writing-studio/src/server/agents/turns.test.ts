@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ThreadFile, ThreadView } from "../../shared/agents.ts";
-import { splitFile } from "../../shared/garden.ts";
+import { splitFile } from "../../shared/front-matter.ts";
 import { withFields } from "../../shared/shape.ts";
 import { draftPost, makeStudioRepo, type StudioRepo } from "../git-fixtures.ts";
 import { fakeClaude, init, resolvedOf, serveAgents, start, untilStopped, type FakeClaude } from "./agent-fixtures.ts";

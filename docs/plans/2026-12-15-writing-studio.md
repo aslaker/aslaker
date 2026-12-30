@@ -1,5 +1,7 @@
 # Writing Studio
 
+> Replaced by the git-backed studio at `/studio` (2026-12-30): `_bmad-output/epic-git-backed-writing-studio/`. The EmDash admin page and the hand-off this plan describes are gone.
+
 A dev-only area in the EmDash admin for drafting blog posts with AI agents
 that write in Adam's voice. It lists digital garden ideas and drafts, and
 lets Adam pick one and iterate on it with a panel of agents. It exists only

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PostFiles, PostView } from "../shared/post.ts";
 import { draftPost, makeStudioRepo, SEED, type StudioRepo } from "./git-fixtures.ts";
 import { createStudioMiddleware } from "./middleware.ts";
-import { defaultRun } from "./pr.ts";
+import { defaultRun } from "./exec.ts";
 import type { SaveResult, StudioEvent, StudioState } from "./saver.ts";
 
 // Each test starts dozens of git processes.
@@ -459,6 +459,18 @@ describe("the buffer and the idle commit", () => {
 		const { repo, studio } = await setup();
 		await studio.write("buffer", { "seed.md": EDITED.replace("title:", "title: Typed") });
 		await studio.write("save", { "seed.md": EDITED });
+		expect(await local(repo, "buffer")).toEqual(["a.json"]);
+	});
+
+	it.each([
+		["description", "description: Typed"],
+		["tags", "tags: [ai]"],
+		["heroAlt", 'heroAlt: ""'],
+	])("keeps a buffered %s that a save doesn't have (REQ-16)", async (_field, line) => {
+		const { repo, studio } = await setup({ files: { "posts/a/post.md": draftPost() } });
+		const edited = draftPost("draft", "Edited.");
+		await studio.write("buffer", { "post.md": edited.replace("stage:", `${line}\nstage:`) });
+		await studio.write("save", { "post.md": edited });
 		expect(await local(repo, "buffer")).toEqual(["a.json"]);
 	});
 
