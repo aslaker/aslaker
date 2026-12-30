@@ -13,14 +13,14 @@ import {
 	resizedImageUrl,
 	withThumbnails,
 } from '../../lib/blog-images'
-import { publishedPosts } from '../../lib/posts'
+import { isPublished, publishedPosts } from '../../lib/posts'
 
 const slug = Astro.params.slug
 if (!slug) return Astro.rewrite('/404')
 
 // Only published posts have a page; any other stage is a 404.
 const post = await getEntry('posts', slug)
-if (!post || post.data.stage !== 'published') return Astro.rewrite('/404')
+if (!isPublished(post)) return Astro.rewrite('/404')
 
 const writing = toWriting(post)
 const { Content } = await render(post)
@@ -30,7 +30,8 @@ const recent = publishedPosts(await getCollection('posts')).slice(0, 20)
 const related = withThumbnails(relatedWritings(writing, recent.map(toWriting)))
 
 const title = `${writing.title} | Adam Slaker`
-const description = postDescription(writing.excerpt, post.body)
+// The meta description comes from `description`, never the excerpt; empty falls back to the first paragraph.
+const description = postDescription(post.data.description, post.body)
 const url = `https://adamslaker.dev/blog/${writing.slug}`
 // A 1200x630 JPEG of the post's hero image, or the site's share image when it has none.
 const shareImage = resizedImageUrl(writing.headerImage, {

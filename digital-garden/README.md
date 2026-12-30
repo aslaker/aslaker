@@ -1,5 +1,7 @@
 # Digital garden
 
+> New ideas now go to `posts/<slug>/seed.md`; see [`posts/README.md`](../posts/README.md). Ideas already here are still tended here.
+
 Blog ideas for adamslaker.dev, kept in public. An idea starts as one sentence and grows here, a little at a time, until it's ready to become a post.
 
 ## Guiding idea

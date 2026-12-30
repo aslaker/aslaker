@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Writing Studio</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+body{margin:0;background:#09090b} a{color:#d4d4d8} a:hover{color:#f4f4f5}
+.ws{color-scheme:dark} .ws *{box-sizing:border-box;scrollbar-color:#3f3f46 transparent;scrollbar-width:thin} .ws button,.ws input,.ws textarea{font:inherit;color:inherit} .ws button{cursor:pointer} .ws button:disabled{cursor:not-allowed;opacity:.5}
+.ws :focus-visible{outline:2px solid #d4d4d8;outline-offset:2px} .ws [contenteditable]:focus{outline:none} .ws ::selection{background:#52525b}
+.ws .b{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;border:1px solid #3f3f46;background:#27272a;color:#f4f4f5;font-size:13px;font-weight:500;white-space:nowrap;text-decoration:none} .ws .b:hover:not(:disabled){background:#3f3f46}
+.ws .pri{background:#a3e635;border-color:#a3e635;color:#1a2e05;font-weight:600} .ws .pri:hover:not(:disabled){background:#84cc16} .ws .q{background:transparent;border-color:transparent;color:#d4d4d8} .ws .on{background:#3f3f46;color:#f4f4f5}
+.ws .c{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:99px;border:1px solid #3f3f46;background:#18181b;color:#d4d4d8;font-size:12px;font-weight:500;white-space:nowrap} .ws .dot{width:8px;height:8px;border-radius:9px;flex:none}
+.ws .m{font-family:'JetBrains Mono',ui-monospace,monospace} .ws .h{font-family:'Space Grotesk','Inter',sans-serif;font-weight:600;color:#f4f4f5;margin:0}
+.ws .tip{position:relative} .ws .tb{visibility:hidden;position:absolute;z-index:60;top:calc(100% + 8px);left:50%;transform:translateX(-50%);padding:6px 10px;border-radius:6px;background:#27272a;border:1px solid #3f3f46;color:#f4f4f5;font:400 12px/1.4 Inter,sans-serif;white-space:nowrap;box-shadow:0 8px 24px #000a;pointer-events:none} .ws .tip:hover>.tb,.ws .tip:focus-within>.tb{visibility:visible} .ws .up{top:auto;bottom:calc(100% + 8px)} .ws .rt{left:auto;right:0;transform:none}
+.ws .s-b{font-weight:600;color:#f4f4f5} .ws .s-i{font-style:italic} .ws .s-c{font-family:'JetBrains Mono',monospace;font-size:.86em;background:#27272a;border-radius:4px;padding:2px 5px} .ws .s-a{text-decoration:underline;text-underline-offset:3px;color:#f4f4f5} .ws .sel{background:#3f3f46;color:#f4f4f5;box-shadow:0 0 0 4px #3f3f46;border-radius:2px} .ws .li{padding-left:24px} .ws .li::before{content:'';position:absolute;left:6px;top:12px;width:5px;height:5px;border-radius:9px;background:#a1a1aa}
+.ws .in{width:100%;border:1px solid #3f3f46;border-radius:6px;background:#27272a;color:#f4f4f5;padding:9px 12px;font-size:14px;line-height:1.5} .ws ::placeholder{color:#a1a1aa;opacity:1}
+.ws .sk{background:#27272a;border-radius:6px;animation:pulse 1.6s ease-in-out infinite} .ws .spin{border:2px solid #52525b!important;border-top-color:#f4f4f5!important;background:transparent!important;width:12px;height:12px;animation:spin .9s linear infinite}
+.ws .add{background:#052e16;color:#86efac;text-decoration:none} .ws .del{background:#450a0a;color:#fca5a5;text-decoration:line-through} .ws tbody tr:hover td{background:#18181b} .ws td,.ws th{border-bottom:1px solid #27272a}
+.ws .pane{container:pane/inline-size} .ws .col{width:min(68ch,100% - 64px);margin:0 auto}
+@container pane (max-width:1310px){.ws .col.withcards{margin:0 0 0 32px;width:min(68ch,100% - 348px)}}
+@container app (max-width:1330px){.ws .lab,.ws .tx{display:none!important}}
+@keyframes pulse{50%{opacity:.5}} @keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.ws *{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="ws" ref="{{ rootRef }}" tabindex="-1" onKeyDown="{{ onKey }}" style="position: relative; height: 100vh; min-height: 640px; min-width: 1000px; overflow: hidden; outline: none; background: #09090b; color: #d4d4d8; font: 400 14px/1.5 Inter, system-ui, sans-serif; display: flex; flex-direction: column; container: app / inline-size">
+<svg width="0" height="0" aria-hidden="true" style="position: absolute"><symbol id="heroart" viewBox="0 0 1200 630" preserveAspectRatio="xMidYMid slice"><rect width="1200" height="630" fill="#27272a"/><rect y="520" width="1200" height="110" fill="#18181b"/><g fill="#52525b"><rect x="390" y="488" width="430" height="34" rx="3"/><rect x="372" y="450" width="430" height="34" rx="3" fill="#71717a"/><rect x="398" y="412" width="430" height="34" rx="3"/><rect x="380" y="374" width="430" height="34" rx="3" fill="#a1a1aa"/><rect x="410" y="336" width="430" height="34" rx="3"/><rect x="394" y="298" width="430" height="34" rx="3" fill="#71717a"/><rect x="424" y="260" width="430" height="34" rx="3"/><rect x="412" y="222" width="430" height="34" rx="3" fill="#a1a1aa"/></g><g transform="rotate(-7 640 150)"><rect x="440" y="92" width="400" height="116" rx="4" fill="#e4e4e7"/><rect x="470" y="120" width="250" height="10" fill="#71717a"/><rect x="470" y="144" width="310" height="10" fill="#a1a1aa"/><rect x="470" y="168" width="180" height="10" fill="#a1a1aa"/></g><rect x="860" y="400" width="96" height="96" fill="#fbbf24" transform="rotate(6 908 448)"/><rect x="250" y="470" width="86" height="52" rx="3" fill="#71717a" transform="rotate(-4 290 496)"/></symbol></svg>
+
+<header style="position: relative; z-index: 40; flex: none; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: #18181b; border-bottom: 1px solid #27272a">
+<button class="h" onClick="{{ toList }}" style="flex: none; background: none; border: 0; padding: 6px 0; font-size: 15px; white-space: nowrap">Writing Studio</button>
+<span aria-hidden="true" style="flex: none; width: 1px; height: 18px; background: #3f3f46"></span>
+<span title="{{ topTitle }}" style="flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: #f4f4f5">{{ topTitle }}</span>
+<nav aria-label="Steps" style="flex: none; display: flex; align-items: center; gap: 2px; margin: 0 auto">
+<sc-for list="{{ steps }}" as="p" hint-placeholder-count="6"><span class="tip"><button onClick="{{ p.go }}" aria-label="{{ p.aria }}" aria-current="{{ p.cur }}" aria-disabled="{{ p.off }}" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: {{ p.bg }}; color: {{ p.fg }}; font-size: 12px; font-weight: 500">
+<span style="display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 99px; border: 1px solid {{ p.ring }}; background: {{ p.fill }}; color: {{ p.num }}; font-size: 11px; font-weight: 600"><sc-if value="{{ p.done }}" hint-placeholder-val="{{ false }}"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke="#34d399" stroke-width="1.8"><path d="M1.5 5.5 4 8l4.5-6"/></svg></sc-if><sc-if value="{{ p.notDone }}" hint-placeholder-val="{{ true }}"><span>{{ p.n }}</span></sc-if></span><span class="{{ p.lab }}">{{ p.name }}</span></button><sc-if value="{{ p.tip }}" hint-placeholder-val="{{ false }}"><span class="tb">{{ p.tip }}</span></sc-if></span></sc-for>
+</nav>
+<div style="flex: none; position: relative">
+<button class="m" onClick="{{ togglePop }}" aria-expanded="{{ pop }}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid {{ badge.line }}; background: #09090b; color: #f4f4f5; font-size: 12px; white-space: nowrap"><span class="dot {{ badge.spin }}" style="background: {{ badge.dot }}"></span>{{ badge.text }}</button>
+<sc-if value="{{ pop }}" hint-placeholder-val="{{ false }}"><div role="dialog" aria-label="Save status" style="position: absolute; right: 0; top: 38px; width: 360px; padding: 16px; border-radius: 10px; background: #27272a; border: 1px solid #3f3f46; box-shadow: 0 16px 40px #000c; display: flex; flex-direction: column; gap: 12px">
+<sc-if value="{{ badge.why }}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid #3f3f46"><div style="color: {{ badge.dot }}; font-weight: 500">{{ badge.why }}</div><div style="display: flex; gap: 8px"><code class="m" style="flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 7px 10px; border-radius: 6px; background: #09090b; color: #f4f4f5; font-size: 12px">{{ badge.cmd }}</code><button class="b" onClick="{{ badge.copy }}">{{ badge.copyLabel }}</button></div><button class="b" onClick="{{ retryGit }}" style="align-self: flex-start">Retry</button></div></sc-if>
+<dl style="margin: 0; display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; font-size: 13px"><dt style="color: #a1a1aa">Branch</dt><dd class="m" style="margin: 0; font-size: 12px; color: #f4f4f5">{{ info.branch }}</dd><dt style="color: #a1a1aa">PR</dt><dd style="margin: 0; color: #f4f4f5"><sc-if value="{{ info.hasPr }}" hint-placeholder-val="{{ true }}"><a class="m" href="https://github.com/pulls" style="font-size: 12px; color: #f4f4f5">#97</a> </sc-if>{{ info.pr }}</dd><dt style="color: #a1a1aa">Last push</dt><dd style="margin: 0; color: #f4f4f5">{{ info.last }}</dd><dt style="color: #a1a1aa">Unpushed</dt><dd style="margin: 0; color: #f4f4f5">{{ info.un }}</dd></dl>
+<button class="b" onClick="{{ sync }}" disabled="{{ syncOff }}" style="background: #3f3f46; border-color: #52525b">Sync</button>
+</div></sc-if>
+</div>
+<button class="b" onClick="{{ sync }}" disabled="{{ syncOff }}" aria-label="Sync" style="flex: none; padding: 0 10px"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 6A6 6 0 0 0 3 4.5L1.5 6M2.5 10A6 6 0 0 0 13 11.5L14.5 10M1.5 2.5V6H5M14.5 13.5V10H11"/></svg><span class="tx">Sync</span></button>
+<button class="b" onClick="{{ toggleHist }}" aria-expanded="{{ hist }}" aria-label="History" style="flex: none; padding: 0 10px"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.5V8l2.5 1.5"/></svg><span class="tx">History</span></button>
+</header>
+
+<sc-if value="{{ is.list }}" hint-placeholder-val="{{ true }}"><main style="flex: 1; min-height: 0; overflow: auto; padding: 40px 32px 96px"><div style="max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+<sc-if value="{{ v.ok }}" hint-placeholder-val="{{ true }}">
+<section style="display: flex; align-items: center; gap: 24px; padding: 20px 24px; border-radius: 10px; background: #18181b; border: 1px solid #3f3f46"><div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px"><h1 class="h" style="font-size: 20px; line-height: 1.3">This worktree: <span class="m" style="font-size: 18px; font-weight: 500">agent-hoarding</span></h1><p style="margin: 0; max-width: 80ch; text-wrap: pretty">{{ pinned.line }}</p><p style="margin: 0; font-size: 13px; color: #a1a1aa">Planted by Duet · 2 days ago</p></div><button class="b pri" onClick="{{ open }}" style="height: 38px; padding: 0 22px; font-size: 14px">Open</button></section>
+<section style="display: flex; flex-direction: column; gap: 14px"><div style="display: flex; align-items: center; justify-content: space-between; gap: 16px"><h2 class="h" style="font-size: 15px">All posts</h2><div role="group" aria-label="Filter by stage" style="display: flex; gap: 6px"><sc-for list="{{ stageFilters }}" as="f" hint-placeholder-count="6"><button class="c" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}" style="height: 28px; background: {{ f.bg }}; color: {{ f.fg }}">{{ f.name }}</button></sc-for></div></div>
+<table style="width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; text-align: left"><thead><tr style="font-size: 12px; color: #a1a1aa"><th scope="col" style="width: 38%; padding: 8px 12px; font-weight: 500">Post</th><th scope="col" style="width: 11%; padding: 8px 12px; font-weight: 500">Stage</th><th scope="col" style="width: 10%; padding: 8px 12px; font-weight: 500">Step</th><th scope="col" style="width: 14%; padding: 8px 12px; font-weight: 500">Source</th><th scope="col" style="width: 11%; padding: 8px 12px; font-weight: 500">Updated</th><th scope="col" style="width: 16%; padding: 8px 12px; font-weight: 500">Access</th></tr></thead><tbody>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="5"><tr><th scope="row" style="padding: 14px 12px; font-weight: 400"><div style="display: flex; flex-direction: column; gap: 3px; min-width: 0"><button onClick="{{ r.open }}" style="padding: 0; border: 0; background: none; text-align: left; font-size: 15px; line-height: 1.45; font-weight: {{ r.w }}; font-style: {{ r.fs }}; color: {{ r.fg }}">{{ r.title }}</button><span class="m" style="font-size: 12px; color: #a1a1aa; overflow-wrap: anywhere">{{ r.slug }}</span></div></th><td style="padding: 14px 12px"><span class="c">{{ r.stage }}</span></td><td style="padding: 14px 12px; font-size: 13px">{{ r.step }}</td><td style="padding: 14px 12px"><span class="c"><span class="dot" style="background: {{ r.sc }}"></span>{{ r.src }}</span></td><td style="padding: 14px 12px; font-size: 13px; color: #a1a1aa">{{ r.when }}</td><td style="padding: 14px 12px"><sc-if value="{{ r.mine }}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{ r.open }}">Open</button></sc-if><sc-if value="{{ r.other }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px"><span style="font-size: 12px; color: #a1a1aa">Read-only</span><span class="tip"><button class="b m" onClick="{{ r.copy }}" aria-label="{{ r.copyAria }}" style="height: 28px; padding: 0 8px; font-size: 12px; font-weight: 400"><svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4.5" y="4.5" width="8" height="8" rx="1.5"/><path d="M9.5 4.5v-3h-8v8h3"/></svg>{{ r.copyLabel }}</button><span class="tb rt m" style="font-size: 12px">{{ r.cmd }}</span></span></div></sc-if></td></tr></sc-for></tbody></table>
+<sc-if value="{{ noRows }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 12px; color: #a1a1aa">No posts at this stage.</p></sc-if>
+</section></sc-if>
+<sc-if value="{{ v.empty }}" hint-placeholder-val="{{ false }}"><div style="padding: 120px 0; display: flex; flex-direction: column; gap: 8px; align-items: center; text-align: center"><h1 class="h" style="font-size: 20px">No posts yet</h1><p style="margin: 0; max-width: 46ch; color: #a1a1aa">Seeds land here when you or an outside agent plant one in <span class="m" style="font-size: 13px; color: #d4d4d8">posts/</span>.</p></div></sc-if>
+<sc-if value="{{ v.load }}" hint-placeholder-val="{{ false }}"><div aria-label="Loading posts" style="display: flex; flex-direction: column; gap: 14px"><div class="sk" style="height: 108px; border-radius: 10px"></div><sc-for list="{{ sk4 }}" as="k" hint-placeholder-count="4"><div style="display: flex; gap: 24px; padding: 16px 12px; border-bottom: 1px solid #27272a"><div class="sk" style="width: {{ k }}; height: 18px"></div><div class="sk" style="width: 70px; height: 18px; margin-left: auto"></div><div class="sk" style="width: 90px; height: 18px"></div></div></sc-for></div></sc-if>
+<sc-if value="{{ v.err }}" hint-placeholder-val="{{ false }}"><div role="alert" style="padding: 20px 24px; border-radius: 10px; background: #18181b; border: 1px solid #f87171; display: flex; align-items: center; gap: 20px"><div style="flex: 1"><h1 class="h" style="font-size: 15px">Couldn't load posts</h1><p style="margin: 4px 0 0"><span class="m" style="font-size: 13px">git log</span> exited with code 128. Nothing below is current, so the list is hidden.</p></div><button class="b" onClick="{{ viewOk }}">Retry</button></div></sc-if>
+</div></main></sc-if>
+
+<sc-if value="{{ is.work }}" hint-placeholder-val="{{ false }}"><div style="flex: 1; min-height: 0; display: flex; position: relative">
+<main class="pane" style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<sc-if value="{{ is.draft }}" hint-placeholder-val="{{ true }}"><div aria-label="Drafter versions" style="flex: none; min-height: 53px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid #27272a"><sc-for list="{{ versions }}" as="x" hint-placeholder-count="3"><button class="c" onClick="{{ x.pick }}" aria-pressed="{{ x.on }}" style="height: 32px; max-width: 320px; background: {{ x.bg }}; border-color: {{ x.line }}; color: {{ x.fg }}"><span class="dot {{ x.spin }}" style="background: #38bdf8"></span><span class="m">{{ x.v }}:</span><span style="overflow: hidden; text-overflow: ellipsis; font-weight: 400">{{ x.sum }}</span></button></sc-for><sc-if value="{{ noVersions }}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #a1a1aa">{{ noVersionsText }}</span></sc-if></div></sc-if>
+<sc-if value="{{ is.revise }}" hint-placeholder-val="{{ false }}"><div role="toolbar" aria-label="Formatting" style="flex: none; position: relative; z-index: 5; height: 48px; display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0 16px; border-bottom: 1px solid #27272a"><sc-for list="{{ tools }}" as="t" hint-placeholder-count="8"><button class="b q" onMouseDown="{{ t.act }}" onClick="{{ t.key }}" disabled="{{ fmtOff }}" aria-label="{{ t.name }}" title="{{ t.name }}" style="min-width: 34px; padding: 0 8px; font-weight: {{ t.w }}; font-style: {{ t.fs }}"><sc-if value="{{ t.d }}" hint-placeholder-val="{{ false }}"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="{{ t.d }}"/></svg></sc-if>{{ t.t }}</button></sc-for><input type="file" accept="image/jpeg,image/png,image/webp" ref="{{ inlineRef }}" onChange="{{ inlineImg }}" aria-label="Choose an image for the post" tabindex="-1" style="display: none"><span aria-hidden="true" style="width: 1px; height: 18px; margin: 0 8px; background: #3f3f46"></span><button class="b q {{ srcOn }}" onClick="{{ toggleSource }}" aria-pressed="{{ source }}">Source</button>
+<sc-if value="{{ linkOpen }}" hint-placeholder-val="{{ false }}"><form onSubmit="{{ linkSave }}" style="position: absolute; top: 44px; display: flex; gap: 8px; padding: 10px; width: 380px; border-radius: 10px; background: #27272a; border: 1px solid #3f3f46; box-shadow: 0 12px 32px #000c"><input class="in" aria-label="Link URL" placeholder="https://" value="{{ linkUrl }}" onChange="{{ linkType }}" style="background: #18181b; padding: 5px 10px"><button class="b" type="submit">Add link</button></form></sc-if></div></sc-if>
+<sc-if value="{{ blockLine }}" hint-placeholder-val="{{ false }}"><div role="alert" style="flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 24px; background: #18181b; border-bottom: 1px solid #f87171; font-size: 13px"><span class="dot" style="background: #f87171"></span><span>Can't save: a rebase is in progress. Finish it with <span class="m" style="font-size: 12px; color: #f4f4f5">git rebase --continue</span>. Your edits stay in this tab.</span><button class="b" onClick="{{ viewOk }}" style="height: 28px">Retry</button></div></sc-if>
+<div ref="{{ scrollRef }}" style="flex: 1; min-height: 0; overflow: auto; padding: 40px 0 72px">
+<sc-if value="{{ v.load }}" hint-placeholder-val="{{ false }}"><div class="col" aria-label="Loading post.md" style="font-size: 17px; display: flex; flex-direction: column; gap: 14px"><sc-for list="{{ sk9 }}" as="k" hint-placeholder-count="9"><div class="sk" style="width: {{ k }}; height: 18px"></div></sc-for></div></sc-if>
+<sc-if value="{{ docEmpty }}" hint-placeholder-val="{{ false }}"><div class="col" style="font-size: 17px; line-height: 1.7"><sc-if value="{{ is.draft }}" hint-placeholder-val="{{ true }}"><h1 class="h" style="font-size: 20px">No draft yet</h1><p style="margin: 8px 0 0; color: #a1a1aa">Ask the Drafter for v1. It reads the seed, your notes, and the title, point and audience.</p></sc-if><sc-if value="{{ is.revise }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; color: #a1a1aa"><span class="m" style="font-size: 15px">post.md</span> is empty. Go back to Draft and ask the Drafter for v1, or restore a version from History.</p></sc-if><sc-if value="{{ is.other }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; color: #a1a1aa">This post has no <span class="m" style="font-size: 15px">post.md</span> yet.</p></sc-if></div></sc-if>
+<sc-if value="{{ otherErr }}" hint-placeholder-val="{{ false }}"><div class="col" style="font-size: 17px"><div role="alert" style="display: flex; align-items: center; gap: 16px; padding: 16px; border: 1px solid #f87171; border-radius: 10px; font-size: 14px"><span style="flex: 1">Couldn't read <span class="m" style="font-size: 13px">post.md</span>.</span><button class="b" onClick="{{ viewOk }}">Retry</button></div></div></sc-if>
+<sc-if value="{{ showSource }}" hint-placeholder-val="{{ false }}"><div class="col" style="font-size: 17px"><textarea class="m" aria-label="post.md source" value="{{ srcText }}" onChange="{{ srcType }}" readOnly="{{ ro }}" spellcheck="false" style="display: block; width: 100%; height: 1040px; resize: none; padding: 0; border: 0; outline-offset: 12px; background: transparent; color: #d4d4d8; font-size: 14px; line-height: 1.7"></textarea></div></sc-if>
+<sc-if value="{{ showDoc }}" hint-placeholder-val="{{ true }}"><article class="col {{ colCls }}" ref="{{ edRef }}" onMouseUp="{{ onSel }}" style="font-size: 17px; line-height: 1.7">
+<sc-if value="{{ docTitle }}" hint-placeholder-val="{{ true }}"><h1 class="h" style="margin: 0 0 28px; font-size: 36px; line-height: 1.2; text-wrap: balance">{{ docTitle }}</h1></sc-if>
+<sc-for list="{{ blocks }}" as="b" hint-placeholder-count="8"><div style="position: relative; margin-top: {{ b.mt }}">
+<sc-if value="{{ b.bar }}" hint-placeholder-val="{{ false }}"><div role="toolbar" aria-label="Ask about the selection" style="position: absolute; z-index: 10; left: 0; top: calc(100% + 6px); display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #27272a; border: 1px solid #3f3f46; box-shadow: 0 2px 6px #0008"><sc-for list="{{ asks }}" as="a" hint-placeholder-count="3"><span class="tip"><button class="b q" onClick="{{ a.go }}" disabled="{{ agentOff }}" style="height: 28px; padding: 0 9px"><span class="dot" style="background: {{ a.c }}"></span>{{ a.t }}</button><span class="tb" style="left: 0; transform: none">{{ a.tip }}</span></span></sc-for></div></sc-if>
+<sc-if value="{{ b.txt }}" hint-placeholder-val="{{ true }}"><div data-id="{{ b.id }}" data-p="{{ b.p }}" class="{{ b.cls }}" role="{{ b.role }}" aria-level="{{ b.lv }}" contentEditable="{{ canEdit }}" suppressContentEditableWarning="{{ true }}" onInput="{{ b.input }}" style="position: relative; font-family: {{ b.ff }}; font-size: {{ b.fz }}; line-height: {{ b.lh }}; font-weight: {{ b.fw }}; color: {{ b.fg }}; font-style: {{ b.fs }}; text-wrap: pretty"><sc-for list="{{ b.segs }}" as="s" hint-placeholder-count="1"><span data-m="{{ s.m }}" data-h="{{ s.h }}" class="{{ s.c }}">{{ s.t }}</span></sc-for></div></sc-if>
+<sc-if value="{{ b.img }}" hint-placeholder-val="{{ false }}"><figure data-id="{{ b.id }}" data-img="{{ b.raw }}" style="margin: 0"><img src="{{ b.src }}" alt="{{ b.alt }}" style="display: block; width: 100%; border-radius: 6px; background: #27272a"><figcaption class="m" style="margin-top: 6px; font-size: 12px; color: #a1a1aa">{{ b.raw }}</figcaption></figure></sc-if>
+<sc-for list="{{ b.cards }}" as="k" hint-placeholder-count="1"><section data-card="1" aria-label="{{ k.aria }}" style="position: absolute; z-index: 6; top: 0; left: calc(100% + 24px); width: 284px; padding: 12px; border-radius: 10px; background: #18181b; border: 1px solid #3f3f46; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.55"><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px"><span class="c" style="background: #27272a"><span class="dot" style="background: {{ k.c }}"></span>{{ k.who }}</span><span style="font-size: 12px; color: {{ k.tagC }}">{{ k.tag }}</span></div>
+<sc-if value="{{ k.diff }}" hint-placeholder-val="{{ true }}"><p style="margin: 0; color: {{ k.fg }}"><sc-for list="{{ k.segs }}" as="d" hint-placeholder-count="4"><span class="{{ d.c }}">{{ d.t }}</span></sc-for></p></sc-if>
+<sc-if value="{{ k.editing }}" hint-placeholder-val="{{ false }}"><textarea class="in" aria-label="Edit the suggestion" value="{{ k.text }}" onChange="{{ k.type }}" rows="6" style="font-size: 14px; resize: vertical"></textarea></sc-if>
+<p style="margin: 0; font-size: 13px; color: #a1a1aa">{{ k.why }}</p>
+<span class="m" style="font-size: 12px; color: #a1a1aa">{{ k.cfg }}</span>
+<div style="display: flex; gap: 6px"><sc-if value="{{ k.live }}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{ k.dismiss }}" style="height: 28px; padding: 0 10px">Stop</button></sc-if><sc-if value="{{ k.acts }}" hint-placeholder-val="{{ true }}"><button class="b" onClick="{{ k.accept }}" disabled="{{ k.off }}" style="height: 28px; padding: 0 10px">Accept</button><button class="b" onClick="{{ k.edit }}" disabled="{{ k.off }}" style="height: 28px; padding: 0 10px">Edit</button></sc-if><sc-if value="{{ k.editing }}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{ k.saveEdit }}" disabled="{{ k.off }}" style="height: 28px; padding: 0 10px">Save edit</button></sc-if><sc-if value="{{ k.done }}" hint-placeholder-val="{{ true }}"><button class="b q" onClick="{{ k.dismiss }}" disabled="{{ ro }}" style="height: 28px; padding: 0 10px">Dismiss</button></sc-if></div></section></sc-for>
+</div></sc-for></article></sc-if>
+</div>
+<sc-if value="{{ is.revise }}" hint-placeholder-val="{{ false }}"><div style="flex: none; height: 40px; display: flex; align-items: center; gap: 16px; padding: 0 24px; border-top: 1px solid #27272a; font-size: 13px; color: #a1a1aa"><span>{{ words }}</span><span style="margin-left: auto; color: #d4d4d8">{{ note }}</span><button class="b" onClick="{{ save }}" disabled="{{ saveOff }}" style="height: 28px; padding: 0 10px">Save <span class="m" style="font-size: 12px; color: #a1a1aa">⌘S</span></button></div></sc-if>
+</main>
+
+<sc-if value="{{ strip }}" hint-placeholder-val="{{ false }}"><aside aria-label="Agents, collapsed" style="flex: none; width: 52px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; background: #18181b; border-left: 1px solid #27272a"><button class="b q" onClick="{{ toggleRail }}" aria-label="Open agents" title="Open agents" style="width: 34px; padding: 0"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 2.5v11M7 6 5 8l2 2"/></svg></button><sc-for list="{{ roster }}" as="a" hint-placeholder-count="4"><button onClick="{{ toggleRail }}" aria-label="{{ a.tip }}" title="{{ a.tip }}" style="width: 30px; height: 30px; padding: 0; border-radius: 99px; border: 2px solid {{ a.c }}; background: #27272a; color: #f4f4f5; font-size: 12px; font-weight: 600">{{ a.i }}</button></sc-for></aside></sc-if>
+<sc-if value="{{ rail }}" hint-placeholder-val="{{ true }}"><aside aria-label="Agents" style="flex: none; width: 380px; {{ railPos }} display: flex; flex-direction: column; background: #18181b; border-left: 1px solid #27272a">
+<div style="flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 12px 16px; border-bottom: 1px solid #27272a"><div style="flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 8px"><sc-for list="{{ roster }}" as="a" hint-placeholder-count="4"><div style="display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0"><span class="c" style="background: #27272a"><span class="dot" style="background: {{ a.c }}"></span>{{ a.name }}</span><span class="m" title="Set in .studio/agents.json" style="font-size: 12px; line-height: 1.4; color: #a1a1aa; white-space: nowrap">{{ a.cfg }}</span></div></sc-for></div><sc-if value="{{ is.revise }}" hint-placeholder-val="{{ false }}"><button class="b q" onClick="{{ toggleRail }}" aria-label="Close agents" style="margin-left: auto; width: 28px; height: 28px; padding: 0"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" stroke="currentColor" stroke-width="1.6"><path d="m2 2 8 8M10 2l-8 8"/></svg></button></sc-if></div>
+<div ref="{{ threadRef }}" style="flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; font-size: 14px">
+<sc-for list="{{ thread }}" as="t" hint-placeholder-count="5"><div style="flex: none"><sc-if value="{{ t.sys }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; text-align: center; font-size: 12px; color: #a1a1aa">{{ t.text }} <span class="m">{{ t.sha }}</span></p></sc-if><sc-if value="{{ t.msg }}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-direction: column; gap: 5px; padding: {{ t.pad }}; border-radius: 10px; background: {{ t.bg }}"><div style="display: flex; align-items: center; gap: 7px; font-size: 13px; color: #a1a1aa"><span class="dot" style="background: {{ t.c }}"></span><span style="font-weight: 600; color: #f4f4f5">{{ t.who }}</span><span style="white-space: nowrap">{{ t.meta }}</span><span class="m" style="font-size: 12px; white-space: nowrap">{{ t.cfg }}</span><sc-if value="{{ t.live }}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{ stop }}" style="margin-left: auto; height: 26px; padding: 0 10px; font-size: 12px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 1px; background: #f4f4f5"></span>Stop</button></sc-if></div><p style="margin: 0; text-wrap: pretty; color: {{ t.fg }}">{{ t.text }}</p><sc-if value="{{ t.err }}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{ viewOk }}" style="align-self: flex-start; height: 28px; margin-top: 4px">Retry</button></sc-if></div></sc-if></div></sc-for>
+<sc-if value="{{ noThread }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; color: #a1a1aa">{{ noThreadText }}</p></sc-if>
+</div>
+<div style="flex: none; padding: 12px 16px 14px; border-top: 1px solid #27272a; display: flex; flex-direction: column; gap: 10px"><div role="group" aria-label="Send to" style="display: flex; gap: 4px"><sc-for list="{{ addressees }}" as="a" hint-placeholder-count="5"><button class="c" onClick="{{ a.pick }}" aria-pressed="{{ a.on }}" disabled="{{ agentOff }}" style="height: 26px; padding: 0 7px; background: {{ a.bg }}; border-color: {{ a.line }}; color: {{ a.fg }}"><sc-if value="{{ a.c }}" hint-placeholder-val="{{ true }}"><span class="dot" style="background: {{ a.c }}"></span></sc-if>{{ a.name }}</button></sc-for></div>
+<textarea class="in" aria-label="Message" rows="2" placeholder="{{ msgHint }}" value="{{ msg }}" onChange="{{ msgType }}" onKeyDown="{{ msgKey }}" disabled="{{ agentOff }}" style="resize: none"></textarea>
+<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: 12px; line-height: 1.4; color: #a1a1aa">{{ sendLine }}</span><span class="tip"><button class="b" onClick="{{ send }}" disabled="{{ sendOff }}">Send</button><sc-if value="{{ agentTip }}" hint-placeholder-val="{{ false }}"><span class="tb up rt">{{ agentTip }}</span></sc-if></span></div></div>
+</aside></sc-if>
+</div></sc-if>
+
+<sc-if value="{{ is.finish }}" hint-placeholder-val="{{ false }}"><main style="flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 36px 32px 64px"><div style="display: grid; grid-template-columns: minmax(0, 640px) 300px; justify-content: center; gap: 48px; align-items: start">
+<div style="display: flex; flex-direction: column; gap: 36px"><h1 class="h" style="font-size: 26px; line-height: 1.3">{{ postTitle }}</h1>
+<section style="display: flex; flex-direction: column; gap: 8px"><div style="display: flex; justify-content: space-between; align-items: baseline"><label for="ws-desc" class="h" style="font-size: 15px">Description</label><span class="tip"><button onClick="{{ suggest }}" disabled="{{ suggestOff }}" style="padding: 2px 0; border: 0; background: none; color: #d4d4d8; font-size: 13px; text-decoration: underline; text-underline-offset: 3px"><span class="dot" style="display: inline-block; margin-right: 6px; background: #a78bfa"></span>Suggest with Clio</button><span class="tb rt">{{ clioTip }}</span></span></div><textarea id="ws-desc" class="in" rows="3" value="{{ fin.desc }}" onChange="{{ descType }}" readOnly="{{ ro }}" placeholder="One or two sentences for search and the share card" style="resize: vertical"></textarea><span style="font-size: 13px; color: {{ descC }}">{{ descN }}</span>
+<sc-if value="{{ clioDesc }}" hint-placeholder-val="{{ false }}"><div style="padding: 12px; border-radius: 10px; background: #18181b; border: 1px solid #3f3f46; display: flex; flex-direction: column; gap: 10px"><span class="c" style="align-self: flex-start; background: #27272a"><span class="dot" style="background: #a78bfa"></span>Clio</span><span class="m" style="font-size: 12px; color: #a1a1aa">{{ clioCfg }}</span><p style="margin: 0; min-height: 42px">{{ clioDesc }}</p><div style="display: flex; gap: 6px"><button class="b" onClick="{{ clioAccept }}" disabled="{{ clioBusy }}" style="height: 28px">Accept</button><button class="b q" onClick="{{ clioDismiss }}" style="height: 28px">Dismiss</button></div></div></sc-if></section>
+<section style="display: flex; flex-direction: column; gap: 8px"><div style="display: flex; justify-content: space-between; align-items: baseline"><label for="ws-excerpt" class="h" style="font-size: 15px">Excerpt</label><span class="tip"><button onClick="{{ suggestEx }}" disabled="{{ suggestOff }}" style="padding: 2px 0; border: 0; background: none; color: #d4d4d8; font-size: 13px; text-decoration: underline; text-underline-offset: 3px"><span class="dot" style="display: inline-block; margin-right: 6px; background: #a78bfa"></span>Suggest with Clio</button><span class="tb rt">{{ clioTip }}</span></span></div><textarea id="ws-excerpt" class="in" rows="3" value="{{ fin.ex }}" onChange="{{ exType }}" readOnly="{{ ro }}" placeholder="Left empty, the blog list shows the description" style="resize: vertical"></textarea><span style="font-size: 13px; color: {{ exC }}">{{ exN }}</span>
+<sc-if value="{{ clioEx }}" hint-placeholder-val="{{ false }}"><div style="padding: 12px; border-radius: 10px; background: #18181b; border: 1px solid #3f3f46; display: flex; flex-direction: column; gap: 10px"><span class="c" style="align-self: flex-start; background: #27272a"><span class="dot" style="background: #a78bfa"></span>Clio</span><span class="m" style="font-size: 12px; color: #a1a1aa">{{ clioCfg }}</span><p style="margin: 0; min-height: 42px">{{ clioEx }}</p><div style="display: flex; gap: 6px"><button class="b" onClick="{{ clioAccept }}" disabled="{{ clioBusy }}" style="height: 28px">Accept</button><button class="b q" onClick="{{ clioDismiss }}" style="height: 28px">Dismiss</button></div></div></sc-if><figure style="margin: 4px 0 0"><div style="padding: 18px 20px; border-radius: 10px; background: #18181b; border: 1px solid #27272a"><div class="m" style="font-size: 12px; color: #a1a1aa">{{ readTime }}</div><div class="h" style="margin-top: 8px; font-size: 18px; line-height: 1.4">{{ postTitle }}</div><p style="margin: 6px 0 0; font-size: 14px; line-height: 1.6; color: #a1a1aa; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden">{{ exShown }}</p></div><figcaption style="margin-top: 6px; font-size: 12px; color: #a1a1aa">Blog list, cut off after 2 lines</figcaption></figure></section>
+<section style="display: flex; flex-direction: column; gap: 8px"><label for="ws-tags" class="h" style="font-size: 15px">Tags</label><div style="position: relative"><div class="in" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 8px"><sc-for list="{{ tagPills }}" as="t" hint-placeholder-count="3"><span class="c" style="height: 28px; padding-right: 4px; background: {{ t.bg }}; border: 1px {{ t.bs }} {{ t.line }}; color: {{ t.fg }}">{{ t.name }}<sc-if value="{{ t.isNew }}" hint-placeholder-val="{{ false }}"><span>· new</span></sc-if><button onClick="{{ t.rm }}" disabled="{{ ro }}" aria-label="{{ t.rmAria }}" style="display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 99px; background: none"><svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true" stroke="currentColor" stroke-width="1.4"><path d="m1 1 6 6M7 1 1 7"/></svg></button></span></sc-for><input id="ws-tags" role="combobox" aria-expanded="{{ tagOpen }}" aria-controls="ws-taglist" autocomplete="off" value="{{ fin.tagIn }}" onChange="{{ tagType }}" onKeyDown="{{ tagKey }}" onFocus="{{ tagFocus }}" onBlur="{{ tagBlur }}" readOnly="{{ ro }}" placeholder="Add a tag" style="flex: 1; min-width: 120px; height: 28px; padding: 0 4px; border: 0; outline: none; background: transparent; font-size: 14px"></div>
+<sc-if value="{{ tagOpen }}" hint-placeholder-val="{{ false }}"><div id="ws-taglist" role="listbox" style="position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: 0; padding: 4px; border-radius: 10px; background: #27272a; border: 1px solid #3f3f46; box-shadow: 0 12px 32px #000c"><sc-for list="{{ tagOpts }}" as="o" hint-placeholder-count="3"><button role="option" aria-selected="{{ o.on }}" onMouseDown="{{ o.pick }}" style="display: flex; justify-content: space-between; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: {{ o.bg }}; text-align: left; color: {{ o.fg }}"><span>{{ o.name }}</span><span style="font-size: 12px">{{ o.hint }}</span></button></sc-for></div></sc-if></div></section>
+<section style="display: flex; flex-direction: column; gap: 12px"><h2 class="h" style="font-size: 15px">Hero image</h2>
+<input type="file" accept="image/jpeg,image/png,image/webp" ref="{{ heroRef }}" onChange="{{ heroPick }}" aria-label="Choose a hero image" tabindex="-1" style="display: none">
+<sc-if value="{{ hero.none }}" hint-placeholder-val="{{ false }}"><button onClick="{{ heroOpen }}" onDragOver="{{ noop }}" onDrop="{{ heroDrop }}" disabled="{{ ro }}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; aspect-ratio: 1200 / 630; width: 100%; border: 1px dashed #52525b; border-radius: 10px; background: #18181b"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#a1a1aa" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m3 17 5-4 4 3 4-5 5 5"/></svg><span style="font-weight: 500; color: #f4f4f5">Drop an image, or choose a file</span><span style="font-size: 13px; color: #a1a1aa">JPEG, PNG or WebP at 2400×1260. It's public by URL once uploaded.</span></button></sc-if>
+<sc-if value="{{ hero.busy }}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; justify-content: center; gap: 12px; aspect-ratio: 1200 / 630; padding: 0 20%; border: 1px solid #3f3f46; border-radius: 10px; background: #18181b"><div style="display: flex; justify-content: space-between; font-size: 13px"><span class="m">{{ hero.file }}</span><span>{{ hero.pct }}</span></div><div role="progressbar" aria-label="Uploading" aria-valuenow="{{ hero.n }}" style="height: 6px; border-radius: 9px; background: #3f3f46; overflow: hidden"><div style="height: 100%; width: {{ hero.pct }}; background: #d4d4d8"></div></div><span style="font-size: 13px; color: #a1a1aa">Uploading to the media bucket…</span></div></sc-if>
+<sc-if value="{{ hero.err }}" hint-placeholder-val="{{ false }}"><div role="alert" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; aspect-ratio: 1200 / 630; padding: 24px; border: 1px solid #f87171; border-radius: 10px; background: #18181b; text-align: center"><p style="margin: 0; color: #fca5a5">Image upload isn't set up: add the R2 keys to <span class="m" style="font-size: 13px">.dev.vars</span></p><button class="b" onClick="{{ heroRetry }}">Retry</button></div></sc-if>
+<sc-if value="{{ hero.done }}" hint-placeholder-val="{{ true }}">
+<figure style="margin: 0"><div style="aspect-ratio: 1200 / 630; border-radius: 6px; overflow: hidden"><sc-if value="{{ hero.art }}" hint-placeholder-val="{{ true }}"><svg width="100%" height="100%" role="img" aria-label="Hero preview" style="display: block"><use href="#heroart"/></svg></sc-if><sc-if value="{{ hero.src }}" hint-placeholder-val="{{ false }}"><img src="{{ hero.src }}" alt="Hero preview" style="width: 100%; height: 100%; object-fit: cover; display: block"></sc-if></div><figcaption style="margin-top: 6px; font-size: 12px; color: #a1a1aa">Post hero, 1200×630</figcaption></figure>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px"><figure style="margin: 0"><div style="border: 1px solid #3f3f46; border-radius: 10px; overflow: hidden; background: #18181b"><div style="aspect-ratio: 640 / 336"><sc-if value="{{ hero.art }}" hint-placeholder-val="{{ true }}"><svg width="100%" height="100%" aria-hidden="true" style="display: block"><use href="#heroart"/></svg></sc-if><sc-if value="{{ hero.src }}" hint-placeholder-val="{{ false }}"><img src="{{ hero.src }}" alt="" style="width: 100%; height: 100%; object-fit: cover; display: block"></sc-if></div><div class="h" style="padding: 12px 14px 14px; font-size: 14px">{{ postTitle }}</div></div><figcaption style="margin-top: 6px; font-size: 12px; color: #a1a1aa">Blog card, 640×336</figcaption></figure><figure style="margin: 0"><div style="border: 1px solid #3f3f46; border-radius: 10px; overflow: hidden; background: #27272a"><div style="aspect-ratio: 1200 / 630"><sc-if value="{{ hero.art }}" hint-placeholder-val="{{ true }}"><svg width="100%" height="100%" aria-hidden="true" style="display: block"><use href="#heroart"/></svg></sc-if><sc-if value="{{ hero.src }}" hint-placeholder-val="{{ false }}"><img src="{{ hero.src }}" alt="" style="width: 100%; height: 100%; object-fit: cover; display: block"></sc-if></div><div style="padding: 10px 14px 12px"><div style="font-size: 12px; color: #a1a1aa">adamslaker.dev</div><div style="font-size: 13px; font-weight: 600; color: #f4f4f5">{{ postTitle }}</div></div></div><figcaption style="margin-top: 6px; font-size: 12px; color: #a1a1aa">Share image, 1200×630 JPEG</figcaption></figure></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><label for="ws-alt" style="font-weight: 500; color: #f4f4f5">Alt text</label><input id="ws-alt" class="in" value="{{ altVal }}" onChange="{{ altType }}" disabled="{{ altOff }}" placeholder="What the image shows"><div style="display: flex; align-items: center; justify-content: space-between; gap: 12px"><label style="display: flex; align-items: center; gap: 8px; font-size: 13px"><input type="checkbox" checked="{{ fin.deco }}" onChange="{{ decoTog }}" disabled="{{ ro }}" style="width: 16px; height: 16px; margin: 0; accent-color: #d4d4d8">Decorative (no alt text)</label><span style="display: flex; gap: 8px"><button class="b" onClick="{{ heroOpen }}" disabled="{{ ro }}">Replace</button><button class="b" onClick="{{ heroRm }}" disabled="{{ ro }}">Remove</button></span></div></div></sc-if></section></div>
+<aside aria-label="Preflight" style="position: sticky; top: 0; padding: 18px; border-radius: 10px; background: #18181b; border: 1px solid #27272a"><div style="display: flex; justify-content: space-between; align-items: baseline"><h2 class="h" style="font-size: 15px">Preflight</h2><span style="font-size: 12px; color: #a1a1aa">{{ preSum }}</span></div><ul style="list-style: none; margin: 10px 0 0; padding: 0"><sc-for list="{{ preflight }}" as="p" hint-placeholder-count="7"><li style="display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; padding: 10px 0; border-top: 1px solid #27272a"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="{{ p.c }}" stroke-width="1.8" stroke-linecap="round" style="margin-top: 2px"><path d="{{ p.d }}"/></svg><span><span style="color: #f4f4f5">{{ p.name }}</span><span style="display: block; font-size: 12px; color: #a1a1aa">{{ p.why }}</span></span><span style="font-size: 12px; font-weight: 500; line-height: 21px; color: {{ p.c }}">{{ p.st }}</span></li></sc-for></ul></aside>
+</div></main></sc-if>
+
+<sc-if value="{{ is.publish }}" hint-placeholder-val="{{ false }}"><main style="flex: 1; min-height: 0; overflow: auto; padding: 88px 32px 80px"><div style="max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px"><h1 class="h" style="font-size: 32px; line-height: 1.2; text-wrap: balance">{{ postTitle }}</h1>
+<sc-if value="{{ v.empty }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 17px; line-height: 1.7">Not ready to publish. Preflight has 1 fail: the hero image needs alt text.</p><button class="b" onClick="{{ toFinish }}" style="align-self: flex-start">Back to Finish</button></sc-if>
+<sc-if value="{{ pubReady }}" hint-placeholder-val="{{ true }}"><p style="margin: 0; font-size: 17px; line-height: 1.7; text-wrap: pretty">Sets <span class="m" style="font-size: 15px; color: #f4f4f5">stage</span> to <span class="m" style="font-size: 15px; color: #f4f4f5">published</span> and <span class="m" style="font-size: 15px; color: #f4f4f5">publishedAt</span> to now, pushes {{ pubN }}, marks PR <span class="m" style="font-size: 15px; color: #f4f4f5">#97</span> ready. Auto-merge merges it once checks pass, and Cloudflare deploys.</p><div style="padding-top: 8px"><button class="b pri" onClick="{{ publish }}" disabled="{{ ro }}" style="height: 44px; padding: 0 32px; font-size: 15px; box-shadow: {{ glow }}">Publish</button></div></sc-if>
+<sc-if value="{{ pubRun }}" hint-placeholder-val="{{ false }}"><ol style="list-style: none; margin: 0; padding: 4px 20px; border-radius: 10px; background: #18181b; border: 1px solid #27272a"><sc-for list="{{ pubSteps }}" as="p" hint-placeholder-count="5"><li style="display: flex; align-items: center; gap: 12px; min-height: 60px; border-top: 1px solid {{ p.line }}"><span style="flex: none; display: flex; width: 18px; justify-content: center"><sc-if value="{{ p.run }}" hint-placeholder-val="{{ false }}"><span class="spin" style="border-radius: 99px"></span></sc-if><sc-if value="{{ p.d }}" hint-placeholder-val="{{ true }}"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="{{ p.c }}" stroke-width="1.8" stroke-linecap="round"><path d="{{ p.d }}"/></svg></sc-if></span><span style="flex: 1"><span style="font-weight: 500; color: #f4f4f5">{{ p.name }}</span><span style="display: block; font-size: 13px; color: #a1a1aa">{{ p.why }}</span></span><sc-if value="{{ p.fail }}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{ pubRetry }}">Retry</button></sc-if><span style="font-size: 13px; color: {{ p.c }}">{{ p.st }}</span></li></sc-for></ol><p aria-live="polite" style="margin: 0; min-height: 21px">{{ pubMsg }}</p></sc-if>
+</div></main></sc-if>
+
+<sc-if value="{{ foot }}" hint-placeholder-val="{{ true }}"><footer style="flex: none; height: 56px; display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 0 16px 0 480px; background: #18181b; border-top: 1px solid #27272a"><span style="font-size: 13px; color: #a1a1aa; white-space: nowrap">{{ foot.note }}</span><button class="b pri" onClick="{{ foot.go }}" disabled="{{ foot.off }}" style="height: 36px; padding: 0 16px">{{ foot.t }}</button></footer></sc-if>
+
+<sc-if value="{{ hist }}" hint-placeholder-val="{{ false }}"><aside role="dialog" aria-label="History" style="position: absolute; z-index: 30; top: 52px; right: 0; bottom: 0; width: 520px; display: flex; flex-direction: column; background: #18181b; border-left: 1px solid #3f3f46; box-shadow: -16px 0 48px #000c">
+<div style="flex: none; display: flex; align-items: center; gap: 6px; padding: 14px 16px; border-bottom: 1px solid #27272a"><h2 class="h" style="margin-right: 10px; font-size: 17px">History</h2><sc-for list="{{ histFilters }}" as="f" hint-placeholder-count="3"><button class="c" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}" style="height: 28px; background: {{ f.bg }}; color: {{ f.fg }}">{{ f.name }}</button></sc-for><button class="b q" onClick="{{ toggleHist }}" aria-label="Close history" style="margin-left: auto; width: 32px; padding: 0"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" stroke="currentColor" stroke-width="1.6"><path d="m2 2 8 8M10 2l-8 8"/></svg></button></div>
+<sc-if value="{{ hv.empty }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 32px 20px; color: #a1a1aa">No commits touch <span class="m" style="font-size: 13px">{{ histPath }}</span> on this branch yet. Your first save is the first one.</p></sc-if>
+<sc-if value="{{ hv.load }}" hint-placeholder-val="{{ false }}"><div aria-label="Loading history" style="padding: 16px; display: flex; flex-direction: column; gap: 14px"><sc-for list="{{ sk9 }}" as="k" hint-placeholder-count="9"><div class="sk" style="width: {{ k }}; height: 40px"></div></sc-for></div></sc-if>
+<sc-if value="{{ hv.err }}" hint-placeholder-val="{{ false }}"><div role="alert" style="margin: 16px; padding: 16px; border-radius: 10px; border: 1px solid #f87171; display: flex; align-items: center; gap: 16px"><span style="flex: 1">Couldn't read history. <span class="m" style="font-size: 13px">git log</span> exited with code 128.</span><button class="b" onClick="{{ viewOk }}">Retry</button></div></sc-if>
+<sc-if value="{{ hv.ok }}" hint-placeholder-val="{{ true }}"><div style="flex: 1 1 46%; min-height: 0; overflow: auto; padding: 6px 8px"><sc-for list="{{ commits }}" as="k" hint-placeholder-count="10"><button onClick="{{ k.pick }}" aria-pressed="{{ k.on }}" style="display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px; background: {{ k.bg }}; text-align: left"><span style="display: flex; align-items: center; gap: 6px; width: 100%"><span class="c" style="height: 22px"><span class="dot" style="background: {{ k.c }}"></span>{{ k.who }}</span><span class="c" style="height: 22px; border-color: transparent; background: #27272a; color: #d4d4d8">{{ k.step }}</span><sc-if value="{{ k.yours }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; color: #d4d4d8">your edit</span></sc-if><span style="margin-left: auto; font-size: 12px; color: #a1a1aa">{{ k.t }}</span></span><span style="display: flex; align-items: baseline; gap: 10px; width: 100%"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: #f4f4f5">{{ k.sum }}</span><span class="m" style="font-size: 12px; color: #a1a1aa">{{ k.sha }}</span><span style="width: 70px; text-align: right; font-size: 12px; color: {{ k.pc }}">{{ k.push }}</span></span></button></sc-for><sc-if value="{{ noCommits }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px 10px; color: #a1a1aa">No commits match this filter.</p></sc-if></div>
+<sc-if value="{{ pick }}" hint-placeholder-val="{{ true }}"><section aria-label="Selected commit" style="flex: 1 1 54%; min-height: 0; display: flex; flex-direction: column; background: #09090b; border-top: 1px solid #3f3f46"><div style="flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid #27272a"><span class="m" style="font-size: 13px; color: #f4f4f5">{{ pick.sha }}</span><div role="group" aria-label="Diff view" style="display: flex; margin-left: 8px; padding: 2px; border-radius: 6px; background: #18181b"><button class="b q {{ proseOn }}" onClick="{{ setProse }}" aria-pressed="{{ prose }}" style="height: 26px; padding: 0 10px; font-size: 12px">Prose</button><button class="b q {{ rawOn }}" onClick="{{ setRaw }}" aria-pressed="{{ raw }}" style="height: 26px; padding: 0 10px; font-size: 12px">Markdown</button></div><span class="tip" style="margin-left: auto"><button class="b" onClick="{{ restore }}" disabled="{{ restoreOff }}">Restore this version</button><sc-if value="{{ restoreTip }}" hint-placeholder-val="{{ false }}"><span class="tb rt">{{ restoreTip }}</span></sc-if></span></div>
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 14px"><sc-for list="{{ pick.fm }}" as="f" hint-placeholder-count="1"><div class="m" style="flex: none; font-size: 13px; overflow-wrap: anywhere"><span style="color: #a1a1aa">{{ f.k }}:</span> <span class="del">{{ f.a }}</span> → <span class="add">{{ f.b }}</span></div></sc-for>
+<sc-if value="{{ prose }}" hint-placeholder-val="{{ true }}"><sc-for list="{{ pick.paras }}" as="p" hint-placeholder-count="2"><p style="flex: none; margin: 0; font-size: 15px; line-height: 1.7"><sc-for list="{{ p.segs }}" as="d" hint-placeholder-count="4"><span class="{{ d.c }}">{{ d.t }}</span></sc-for></p></sc-for></sc-if>
+<sc-if value="{{ raw }}" hint-placeholder-val="{{ false }}"><div class="m" style="flex: none; font-size: 12.5px; line-height: 1.6"><sc-for list="{{ pick.lines }}" as="l" hint-placeholder-count="4"><div style="display: flex; gap: 8px; padding: 2px 8px; margin-bottom: 1px; background: {{ l.bg }}; color: {{ l.fg }}"><span>{{ l.s }}</span><span style="white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0">{{ l.t }}</span></div></sc-for></div></sc-if></div></section></sc-if></sc-if>
+</aside></sc-if>
+
+<div role="group" aria-label="Prototype controls" style="position: absolute; z-index: 35; left: 12px; bottom: 10px; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; border: 1px dashed #71717a; background: #09090b; font-size: 12px; white-space: nowrap"><span style="color: #a1a1aa">Prototype</span><span style="display: flex"><sc-for list="{{ views }}" as="x" hint-placeholder-count="4"><button class="b q {{ x.cls }}" onClick="{{ x.pick }}" aria-pressed="{{ x.on }}" style="height: 26px; padding: 0 8px; font-size: 12px">{{ x.name }}</button></sc-for></span><label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" role="switch" checked="{{ roSwitch }}" onChange="{{ toggleRo }}" style="width: 15px; height: 15px; margin: 0; accent-color: #d4d4d8">Read-only</label></div>
+<div aria-live="polite" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">{{ note }}</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["list","draft","revise","history","finish","publish"],"default":"list","section":"Screen"},"$preview":{"width":1440,"height":900}}'>
+const COL = { You: '#a3e635', Drafter: '#38bdf8', Clio: '#a78bfa', Editor: '#2dd4bf', Skeptic: '#fb923c', Duet: '#f472b6', 'Outside studio': '#a1a1aa', Studio: '#d4d4d8' };
+const CFG = { Drafter: ['claude', 'opus', 'high'], Clio: ['claude', 'sonnet', 'medium'], Editor: ['claude', 'sonnet', 'medium'], Skeptic: ['codex', 'gpt-5.4', 'high'] };
+const cfg = (n) => (CFG[n] ? CFG[n][0] + '/' + CFG[n][1] + ' · ' + CFG[n][2] : '');
+const FIRM = { claude: ['Anthropic', 'Claude Code'], codex: ['OpenAI', 'Codex'] };
+const sends = (names) => { const ps = [...new Set(names.map((n) => CFG[n][0]))]; return 'Sends this post to ' + ps.map((x) => FIRM[x][0]).join(' and ') + ' with your ' + ps.map((x) => FIRM[x][1]).join(' and ') + (ps.length > 1 ? ' logins' : ' login'); };
+const STEPS = ['Seed', 'Shape', 'Draft', 'Revise', 'Finish', 'Publish'];
+const GATES = ['', 'Needs a seed', 'Needs a title, point and audience', 'Needs a draft in post.md', 'Needs text in post.md', 'Needs a preflight with no fails'];
+const TITLE = 'Your agent is a hoarder';
+const SEED = 'Agents hoard: they say every comment and doc is worth keeping, so stale context piles up in a repo and quietly steers the next agent wrong.';
+const TAGLIST = ['agents', 'ai-engineering', 'writing', 'consulting', 'building-in-public', 'tooling'];
+const OK = 'M2.5 8.5 6.2 12 13.5 4', WARN = 'M8 3v6M8 12.5v.1', FAIL = 'M4 4l8 8M12 4l-8 8', IDLE = 'M8 3.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9';
+const EX = "I asked my agents whether the comments in my repo were useful. They said yes. Here's the question I ask them now instead.";
+const CLIOX = 'Your agent thinks every comment and doc is worth keeping. The stale ones are steering it wrong.';
+const DESC = 'Agents keep every comment and doc, and the stale ones steer the next agent wrong. Make them prove what is still true.';
+const CLIO = 'Ask an agent what to delete and it says nothing. Here is why that costs you, and the one question that fixes it.';
+
+const V1 = `Agents have a hoarding problem, and it is a pattern worth looking at closely. In this post we will look at what it is, where it comes from and what to do about it.
+
+## The comment problem
+
+When I wrote the code myself, a comment was a note to the next person. We did it this way because of this, and we should probably come up with something better. You left a note and expected somebody to get to it.
+
+Agents leave comments too. Those comments always justify a shortcut, and now you have a semi-permanent workaround.
+
+## Docs are the same, only bigger
+
+Documentation has the same problem at a bigger scale. Agents overfit on the docs that should be kept, and they find it really hard to point at the ones that shouldn't.
+
+So I prune by hand. I read each doc and ask one question: is it still relevant to the application as it is today? That catches every stale section and the leftovers from tools I stopped using.
+
+## People do this too
+
+We keep old docs around for the same reason. Deleting feels risky and keeping feels free, so nobody deletes.
+
+## Make it prove it
+
+Flip the question. Don't ask the agent what's worth keeping. Ask it to prove that a comment or a doc is still true against the code. If it can't, it goes.
+
+- **A comment that justifies a shortcut** is a hidden to-do. Make it a ticket or delete it.
+- **A doc that steers an agent wrong** goes on the list, even when it's mostly true.
+- **A claim with no source** gets one question back: where in the context did you find this?
+
+When an agent does something dumb, work backwards. Which doc or comment led it there?
+
+## Same pattern, faster
+
+None of this is new. We've always kept things because deleting feels risky. The agent does it faster, and then it reads everything it kept.
+
+What's in your repo right now that only an agent would defend?`;
+const rep = (md, ...p) => p.reduce((m, [a, b]) => m.replace(a, () => b), md);
+const V2 = rep(V1, ["Agents have a hoarding problem, and it is a pattern worth looking at closely. In this post we will look at what it is, where it comes from and what to do about it.", "Agents have a hoarding problem. They'll tell you every comment and every doc is worth keeping, and the stale ones quietly steer the next agent wrong."], ['## The comment problem', '## The comment that outlived its reason']);
+const H1 = rep(V2, ['Agents have a hoarding problem.', 'I asked my agents whether the comments in one of my repos were useful. They said yes.']);
+const V3 = rep(H1, ["They'll tell you every comment and every doc is worth keeping, and the stale ones quietly steer the next agent wrong.", "That's hoarding. Everything looks worth keeping, so the stale stuff stays and quietly steers the next agent wrong."], ["## People do this too\n\nWe keep old docs around for the same reason. Deleting feels risky and keeping feels free, so nobody deletes.\n\n", '']);
+const H2 = rep(V3, ["That's hoarding. Everything looks", "Then I asked about the docs. Same answer. That's hoarding: everything looks"]);
+const S1 = rep(H2, ['That catches every stale section and the leftovers from tools I stopped using.', 'That catches stale sections and leftovers from tools I stopped using, but not everything.']);
+const H3 = rep(S1, ['but not everything.', 'but it still misses things.']);
+const V4END = "What's in your repo right now that only an agent would defend? Go ask it to prove one thing.";
+const BASE = [
+  { who: 'Duet', step: 'Seed', sum: 'Plant seed: agents hoard stale context', t: '2 days ago', sha: '5e0c9b7', md: '', fm: [['stage', 'none', 'seed']], x: [['', SEED]] },
+  { who: 'You', step: 'Seed', sum: 'Add two notes from the repo cleanup', t: 'yesterday', sha: 'c41fd02', md: '', fm: [['stage', 'seed', 'growing']], x: [['', 'I prune docs by hand now, and it misses things.'], ['', 'A comment that justifies a shortcut is a hidden to-do.']] },
+  { who: 'Outside studio', step: 'No step', sum: 'Fix a typo in notes.md', t: 'yesterday', sha: '88a1e3f', md: '', fm: [], x: [['Agents overfit on the documentaton that should be kept.', 'Agents overfit on the documentation that should be kept.']] },
+  { who: 'You', step: 'Shape', sum: 'Set title, point and audience', t: '5 hours ago', sha: 'f20b6ad', md: '', fm: [['title', 'none', TITLE], ['point', 'none', 'Make agents prove a doc is true before you keep it'], ['audience', 'none', 'Engineers who run agents in a real repo'], ['stage', 'growing', 'ready']], x: [] },
+  { who: 'Drafter', step: 'Draft', sum: 'v1: first draft from the seed and notes', t: '3 hours ago', sha: '3d9e417', md: V1, fm: [['stage', 'ready', 'draft']] },
+  { who: 'Drafter', step: 'Draft', sum: 'v2: plainer intro and headings', t: '2 hours ago', sha: '71c2f0e', md: V2, fm: [] },
+  { who: 'You', step: 'Draft', sum: 'Open on the question I asked', t: '58 min ago', sha: 'a1b2c3d', md: H1, fm: [] },
+  { who: 'Drafter', step: 'Draft', sum: 'v3: cut section 3, tighter intro', t: '55 min ago', sha: 'e6480ba', md: V3, fm: [] },
+  { who: 'You', step: 'Revise', sum: 'Rewrite the intro in my words', t: '40 min ago', sha: '0f7d3c9', md: H2, fm: [] },
+  { who: 'Skeptic', step: 'Revise', sum: 'Drop the claim that pruning catches everything', t: '22 min ago', sha: 'b93e5a1', md: S1, fm: [] },
+  { who: 'You', step: 'Revise', sum: "Edit the Skeptic's line", t: '18 min ago', sha: '4ac8d16', md: H3, fm: [] },
+];
+const FINC = { who: 'You', step: 'Finish', sum: 'Set description, excerpt, tags and hero', t: '2 min ago', sha: 'd57a02c', md: H3, fm: [['description', 'none', DESC], ['excerpt', 'none', EX], ['tags', '[]', '[agents, ai-engineering, context-hygiene]'], ['hero', 'none', 'agent-hoarding-hero.png']] };
+const OTHERS = {
+  'attention-is-the-currency-now': { title: 'Attention is the currency now', stage: 'draft', step: 3, src: 'Studio', when: '17 days ago', md: `Attention and time are two things that are intrinsically linked. You can't get more of either one than you already have, and they are both dependent on each other. Paying attention to something is ultimately spending time on it.\n\nIn both cases you are “paying” and “spending” from a fixed bucket.\n\nIn my last post I said the new currency is attention. In this post I want to dig into that, because man does it continue to resonate with me.\n\nHow do you split your attention across a bunch of agent threads? And how do you build those agents so they know what's actually worth your attention?\n\n## How I spend it today\n\nThe tool I mainly use right now is Orca. It lists all my threads down the left side, grouped by project. I pin the main ones at the top, and I set up the view so I can see at a glance which ones are running.\n\nI try to keep it to three to five threads at a time.\n\nI want to push for more. It's just hard to manage.` },
+  'the-patterns-didnt-change-the-speed-did': { title: "The patterns didn't change. The speed did.", stage: 'published', step: 3, src: 'Outside studio', when: '19 days ago', md: `I haven't written a line of code since July 2025.\n\n## Where we are\n\nA quick recap of the last few years.\n\nWe started with standard inference: send a prompt, get a response. Then came the wrappers, products built around a model call. Then agents, and with them Claude Code, Codex and Cursor.\n\n## What most people get wrong\n\nMost people think we're dealing with a pile of brand new stuff that we have to rebuild our lives around.\n\nI disagree.\n\nThe concepts aren't new. They're accelerated.` },
+  'teaching-an-agent-my-voice': { title: 'Teaching an agent my voice', stage: 'growing', step: 0, src: 'Duet', when: '16 days ago', md: 'Voice rules turn me into a caricature of myself, so my bet is that an agent learns my voice better from the edits I make to its drafts than from a list of rules about how I write.' },
+  'static-today-editable-tomorrow': { title: 'Static today, editable tomorrow', stage: 'ready', step: 2, src: 'Duet', when: '17 days ago', md: 'A static site turns every small edit into a paid hour of someone\'s time, so a skill that wires the site to a shared Payload CMS and seeds it with the content already there lets the client make those edits themselves.' },
+};
+const REPLY = {
+  Drafter: 'v3 opens on the question you asked your agents, then names the pattern. I cut section 3 and moved its one good line, that deleting feels risky, down to the close.',
+  Clio: ['The title does the work. Let the first line stay plain and don\'t explain the joke.', 'Close on the dare. It gives the reader something to do today.'],
+  Editor: ['The intro names the problem before it shows it. Lead with the moment you asked.', 'Section 2 repeats "problem" in both openings. Change one.'],
+  Skeptic: ['Section 3 claims people do this too, but nothing backs it. Cut it or bring a real example.', '"Prove it against the code" needs one example of a doc that failed the test.'],
+};
+
+function lcs(a, b) {
+  const n = a.length, m = b.length, T = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i][j] = a[i] === b[j] ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+  const o = []; let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { o.push([' ', a[i]]); i++; j++; }
+    else if (i < n && (j >= m || T[i + 1][j] >= T[i][j + 1])) o.push(['-', a[i++]]);
+    else o.push(['+', b[j++]]);
+  }
+  return o;
+}
+function wordDiff(a, b) {
+  const w = (t) => (t ? (' ' + t).match(/\s*[^\s.,;:!?]+|\s*[.,;:!?]+/g) || [] : []);
+  const out = []; let del = '', add = '';
+  const put = (c, t) => { if (!t) return; const l = out[out.length - 1]; if (l && l.c === c) l.t += t; else out.push({ c, t }); };
+  const flush = () => { if (/^\s/.test(del || add)) put('', ' '); put('del', del.trim()); if (del && add) put('', ' '); put('add', add.trim()); del = add = ''; };
+  for (const [k, v] of lcs(w(a), w(b))) { if (k === '-') del += v; else if (k === '+') add += v; else { flush(); put('', v); } }
+  flush();
+  return out;
+}
+const units = (md) => md.split(/\n\n+|\n(?=- )/).map((s) => s.trim()).filter(Boolean);
+function changes(a, b) {
+  const out = []; let d = [], p = [];
+  const flush = () => { for (let i = 0; i < Math.max(d.length, p.length); i++) out.push([d[i] || '', p[i] || '']); d = []; p = []; };
+  for (const [k, v] of lcs(units(a), units(b))) { if (k === '-') d.push(v); else if (k === '+') p.push(v); else flush(); }
+  flush();
+  return out;
+}
+const plain = (s) => s.replace(/^(#+|-|>) /, '').replace(/\*\*|`/g, '');
+function inline(s) {
+  return s.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/).filter(Boolean).map((t) => {
+    if (/^\*\*.+\*\*$/.test(t)) return { m: '**', c: 's-b', t: t.slice(2, -2) };
+    if (/^\*.+\*$/.test(t)) return { m: '*', c: 's-i', t: t.slice(1, -1) };
+    if (/^`.+`$/.test(t)) return { m: '`', c: 's-c', t: t.slice(1, -1) };
+    const l = t.match(/^\[(.+)\]\((.+)\)$/);
+    return l ? { m: 'a', h: l[2], c: 's-a', t: l[1] } : { m: '', c: '', t };
+  });
+}
+const parse = (md) => units(md).map((raw, i) => {
+  const h = raw.match(/^(#{2,3}|-|>) /), img = raw.match(/^!\[(.*)\]\((.+)\)$/);
+  return { i, id: 'b' + i, raw, p: h ? h[0] : '', body: h ? raw.slice(h[0].length) : raw, img };
+});
+const join = (us) => us.reduce((m, u, i) => m + (i ? (u.startsWith('- ') && us[i - 1].startsWith('- ') ? '\n' : '\n\n') : '') + u, '');
+function ser(el) {
+  let o = '';
+  el.childNodes.forEach((n) => {
+    if (n.nodeType === 3) { o += n.nodeValue; return; }
+    if (n.nodeType !== 1) return;
+    const t = n.tagName, m = n.getAttribute('data-m'), s = ser(n);
+    if (t === 'BR') { o += ' '; return; }
+    if (t === 'DIV' || t === 'P') { o += '\n\n' + s; return; }
+    if (!s.trim()) { o += s; return; }
+    if (t === 'B' || t === 'STRONG' || m === '**') o += '**' + s + '**';
+    else if (t === 'I' || t === 'EM' || m === '*') o += '*' + s + '*';
+    else if (t === 'CODE' || m === '`') o += '`' + s + '`';
+    else if (t === 'A') o += '[' + s + '](' + n.getAttribute('href') + ')';
+    else if (m === 'a') o += '[' + s + '](' + n.getAttribute('data-h') + ')';
+    else o += s;
+  });
+  return o;
+}
+const count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const calm = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sha7 = () => Math.floor((1 + Math.random()) * 0x10000000).toString(16).slice(1, 8);
+const askSkeptic = () => ({ id: 'k1', who: 'Skeptic', find: 'Agents leave comments too', i: 3, old: 'Those comments always justify a shortcut', neu: 'Those comments typically justify a shortcut or a less complete way of doing something', why: 'Your notes say "typically". "Always" overclaims.', st: 'open' });
+const askEditor = () => ({ id: 'k2', who: 'Editor', find: 'So I prune by hand', i: 6, old: 'That catches every stale section and the leftovers from tools I stopped using.', neu: 'That catches the obvious leftovers.', why: 'You edited this line after the Editor read it.', st: 'stale' });
+const thread0 = () => [
+  { who: 'Clio', meta: 'on v2', text: REPLY.Clio[0] }, { who: 'Editor', meta: 'on v2', text: REPLY.Editor[0] }, { who: 'Skeptic', meta: 'on v2', text: REPLY.Skeptic[0] },
+  { who: 'You', meta: 'to All panel', text: 'Tighten the intro. The Skeptic is right, cut section 3.' }, { sys: true, text: 'Saved your edits first', sha: '(a1b2c3d)' },
+];
+
+function init(start) {
+  const at = { list: 0, draft: 2, revise: 3, history: 3, finish: 4, publish: 5 }[start] ?? 0;
+  const commits = [BASE.slice(0, 1), 0, BASE.slice(0, 7), BASE, BASE, [...BASE, FINC]][at];
+  const md = commits[commits.length - 1].md;
+  return {
+    screen: ['list', 'list', 'draft', 'revise', 'finish', 'publish'][at], step: at, other: null, opened: at > 0, hist: start === 'history', pop: false, view: {}, ro: false,
+    commits, pushedN: [1, 0, 5, 8, 11, 11][at], pr: at ? 'draft' : 'none', pushing: false, lastPush: ['never', '', '3 hours ago', '55 min ago', '4 min ago', '4 min ago'][at], dirty: false, note: '',
+    blocks: parse(md), docOn: true, sel: at === 3 ? 'Agents leave comments too' : null, cards: at >= 3 ? [askSkeptic(), askEditor()] : [], source: false, srcText: '', words: null, railOpen: false, linkOpen: false, linkUrl: 'https://',
+    thread: at > 2 ? [...thread0(), { who: 'Drafter', meta: 'v3', text: REPLY.Drafter }] : thread0(), live: null, ver: null, addr: 'All panel', msg: '', asked: 0,
+    stage: 'all', hf: 'All', pick: null, raw: false, copied: '',
+    fin: { desc: DESC, ex: EX, tags: ['agents', 'ai-engineering', 'context-hygiene'], tagIn: '', tagOpen: false, ti: 0, hero: 'done', src: null, file: 'agent-hoarding-hero.png', n: 0, alt: 'A leaning stack of paper with one crooked sheet on top', deco: false }, clio: '', clioFor: 'desc', clioBusy: false,
+    pub: { at: -1, fail: false },
+  };
+}
+
+class Component extends DCLogic {
+  state = init(this.props && this.props.start);
+  T = new Set();
+  imgs = {};
+  rootRef = (e) => { this.root = e; };
+  edRef = (e) => { this.ed = e; };
+  scrollRef = (e) => { this.sc = e; };
+  threadRef = (e) => { this.th = e; };
+  heroRef = (e) => { this.hi = e; };
+  inlineRef = (e) => { this.ii = e; };
+
+  componentDidMount() { this.boot(); }
+  componentWillUnmount() { this.T.forEach(clearTimeout); this.T.clear(); }
+  componentDidUpdate(pp) {
+    if (pp && pp.start !== this.props.start) { this.T.forEach(clearTimeout); this.T.clear(); this.setState(init(this.props.start), () => this.boot()); return; }
+    if (this.th && this.state.live) this.th.scrollTop = this.th.scrollHeight;
+    this.stack();
+  }
+  boot() { this.stack(); if (this.state.screen === 'draft') this.draftV3(); }
+  after(ms, f) { const t = setTimeout(() => { this.T.delete(t); f(); }, ms); this.T.add(t); return t; }
+  stack() {
+    if (!this.ed) return;
+    let floor = -1e9;
+    this.ed.querySelectorAll('[data-card]').forEach((c) => {
+      const top = c.parentElement.offsetTop, y = Math.max(top, floor);
+      c.style.top = (y - top) + 'px';
+      floor = y + c.offsetHeight + 12;
+    });
+  }
+  md() { const c = this.state.commits; return c[c.length - 1].md; }
+  isRo() { return this.state.ro || this.state.screen === 'other'; }
+  blocked() { return this.state.screen === 'revise' && !this.state.hist && this.state.view.revise === 'err'; }
+
+  // Reading and reloading the editor
+  readDoc() {
+    if (this.state.source) return join(units(this.state.srcText));
+    if (!this.ed || this.state.screen !== 'revise') return this.md();
+    const us = [];
+    this.ed.querySelectorAll('[data-id]').forEach((e) => { const t = e.getAttribute('data-img') || ((s) => s && e.getAttribute('data-p') + s)(ser(e).replace(/\u00a0/g, ' ').trim()); if (t) us.push(t); });
+    return join(units(us.join('\n\n')));
+  }
+  load(md, extra) {
+    const y = this.sc ? this.sc.scrollTop : 0;
+    this.setState({ docOn: false, blocks: parse(md), words: null, ...extra });
+    this.after(0, () => { this.setState({ docOn: true }); this.after(0, () => { if (this.sc) this.sc.scrollTop = y; this.stack(); }); });
+  }
+
+  // Git
+  commit(who, sum, md, fm, step) {
+    const sha = sha7();
+    this.setState((s) => ({ commits: [...s.commits, { who, step: step || STEPS[s.step], sum, t: 'just now', sha, md, fm: fm || [] }], dirty: false, pr: s.pr === 'none' || s.pr === 'merged' ? 'draft' : s.pr, note: 'Saved as ' + sha }));
+    return sha;
+  }
+  save = () => {
+    if (this.isRo() || this.blocked()) return null;
+    const s = this.state;
+    if (s.screen === 'finish') { if (s.dirty) this.commit('You', 'Set description, excerpt, tags and hero', this.md(), this.finFm()); return null; }
+    if (s.screen !== 'revise') return null;
+    const md = this.readDoc();
+    if (md === this.md()) { this.setState({ dirty: false, note: 'Nothing to save' }); return null; }
+    return this.commit('You', 'Edit the post', md);
+  };
+  finFm() { const f = this.state.fin; return [['description', 'none', f.desc || 'none'], ['excerpt', 'none', f.ex || 'none'], ['tags', '[]', '[' + f.tags.join(', ') + ']'], ['hero', 'none', f.hero === 'done' ? f.file : 'none']]; }
+  push(then) {
+    this.setState({ pushing: true, pop: false });
+    this.after(calm() ? 0 : 1100, () => { this.setState((s) => ({ pushing: false, pushedN: s.commits.length, lastPush: 'just now', note: 'Pushed to blog/agent-hoarding' })); if (then) then(); });
+  }
+  sync = () => { this.save(); this.push(); };
+  goStep(step) {
+    if (this.isRo() || this.blocked()) return;
+    const s = this.state, screen = ['', '', 'draft', 'revise', 'finish', 'publish'][step];
+    this.stopLive();
+    const md = this.readDoc();
+    if (s.dirty) this.save();
+    if (step === 5) { if (!s.dirty && s.commits[s.commits.length - 1].step !== 'Finish') this.commit('You', 'Set description, excerpt, tags and hero', md, this.finFm(), 'Finish'); this.setState({ screen, step, pub: { at: -1, fail: false }, view: {} }); return; }
+    const next = { screen, step, source: false, view: {}, railOpen: false, ver: null, hist: false, pop: false, note: '' };
+    if (step === 3 && s.commits.length === 8 && s.commits[7].sum === BASE[7].sum) {
+      this.load(H3, { ...next, commits: BASE, pushing: true, cards: [askSkeptic(), askEditor()], sel: 'Agents leave comments too' });
+      this.after(1100, () => this.setState({ pushing: false, pushedN: 8, lastPush: 'just now' }));
+      return;
+    }
+    this.load(md, next);
+    this.after(0, () => { if (this.state.pushedN < this.state.commits.length) this.push(); });
+  }
+  open = () => {
+    if (!this.state.opened) { this.setState((s) => ({ ...init('draft'), ro: s.ro }), () => {}); this.after(0, () => { if (!this.state.ro) this.draftV3(); }); return; }
+    const st = this.state.step;
+    this.load(this.md(), { screen: ['draft', 'draft', 'draft', 'revise', 'finish', 'publish'][st], other: null, hist: false, pop: false });
+  };
+  toList = () => { this.stopLive(); if (this.state.dirty) this.save(); this.setState({ screen: 'list', other: null, hist: false, pop: false, source: false, pick: null }); };
+  openOther(slug) { this.load(OTHERS[slug].md, { screen: 'other', other: slug, pop: false, source: false, ver: null }); }
+
+  // Agents in the rail
+  say(who, text, meta, done) {
+    if (calm()) { this.setState((s) => ({ thread: [...s.thread, { who, meta, text }] })); if (done) done(); return; }
+    const w = text.split(' ');
+    this.setState({ live: { who, meta, text: '', full: text } });
+    let n = 0;
+    const tick = () => {
+      if (!this.state.live) return;
+      n++;
+      if (n > w.length) { this.setState((s) => ({ live: null, thread: [...s.thread, { who, meta, text }], note: who + ' replied' })); if (done) done(); return; }
+      this.setState((s) => ({ live: s.live && { ...s.live, text: w.slice(0, n).join(' ') } }));
+      this.after(who === 'Drafter' ? 130 : 60, tick);
+    };
+    this.after(500, tick);
+  }
+  draftV3() {
+    this.say('Drafter', REPLY.Drafter, 'v3', () => { this.commit('Drafter', BASE[7].sum, V3, [], 'Draft'); this.load(V3, { ver: null }); });
+  }
+  stopLive() { if (this.state.live) this.stop(); }
+  stop = () => {
+    const l = this.state.live; if (!l) return;
+    this.setState((s) => ({ live: null, thread: [...s.thread, { who: l.who, meta: 'stopped', text: l.text || 'Stopped before the first word.' }, { sys: true, text: 'Stopped. No commit was made.', sha: '' }] }));
+  };
+  send = () => {
+    const s = this.state, m = s.msg.trim();
+    if (!m || s.live || this.isRo()) return;
+    const first = s.dirty ? this.save() : null, r = s.asked;
+    this.setState({ msg: '', asked: r + 1, view: { ...s.view, draft: 'ok' }, thread: [...s.thread, { who: 'You', meta: 'to ' + s.addr, text: m }, ...(first ? [{ sys: true, text: 'Saved your edits first', sha: '(' + first + ')' }] : [])] });
+    const q = s.addr === 'All panel' ? ['Drafter', 'Clio', 'Editor', 'Skeptic'] : [s.addr];
+    const run = () => {
+      const who = q.shift(); if (!who) return;
+      if (who !== 'Drafter') { this.say(who, REPLY[who][(r + 1) % 2], '', run); return; }
+      const v = 'v' + (this.state.commits.filter((c) => c.who === 'Drafter').length + 1), cur = this.md();
+      const old = "What's in your repo right now that only an agent would defend?", can = cur.includes(old) && !cur.includes(V4END);
+      this.say('Drafter', can ? v + ' ends on something to do: ask the agent to prove one thing. Nothing else moved.' : 'No change to post.md this round. Tell me which section to work on.', can ? v : '', () => {
+        if (can) { const md = cur.replace(old, V4END); this.commit('Drafter', v + ': end on a dare', md, []); this.load(md, { ver: null }); }
+        run();
+      });
+    };
+    this.after(0, run);
+  };
+
+  // Suggestion cards
+  ask(who) {
+    const s = this.state, b = s.blocks.find((x) => x.raw.includes(s.sel)); if (!b) return;
+    const first = s.dirty ? this.save() : null;
+    const intro = b.raw.includes('Agents leave comments too');
+    const opt = intro && who === 'Editor' ? { old: 'and now you have a semi-permanent workaround', neu: 'and the workaround moves in', why: 'Shorter, and it keeps the hoarding image.' }
+      : intro && who === 'Drafter' ? { old: 'Agents leave comments too.', neu: 'Agents leave comments too, and nobody expects them to come back.', why: 'Ties this to the paragraph above it.' }
+      : { old: '', neu: '', why: 'This paragraph holds up. No change suggested.' };
+    const id = 'k' + Date.now();
+    this.setState((q) => ({ cards: [...q.cards.filter((k) => !(k.who === who && k.find === s.sel)), { id, who, find: s.sel, i: b.i, st: 'live', ...opt }], note: first ? 'Saved your edits first (' + first + ')' : q.note }));
+    this.after(calm() ? 0 : 1600, () => this.card(id, (k) => k.st === 'live' ? { st: 'open' } : {}));
+  }
+  card(id, f) { this.setState((s) => ({ cards: s.cards.map((k) => (k.id === id ? { ...k, ...f(k) } : k)) })); }
+  accept(k, mine) {
+    if (this.state.dirty) this.save();
+    const cur = this.readDoc();
+    if (!cur.includes(k.old)) { this.card(k.id, () => ({ st: 'stale' })); return; }
+    const md = cur.replace(k.old, () => k.neu);
+    this.commit(k.who, k.who === 'Skeptic' ? 'Soften the claim about comments' : 'Tighten one line', md);
+    let end = md;
+    if (mine && mine !== k.neu) { end = cur.replace(k.old, () => mine); this.commit('You', 'Edit the ' + k.who + "'s line", end); }
+    this.load(end, { cards: this.state.cards.filter((x) => x.id !== k.id), sel: null });
+  }
+
+  // Editor
+  onInput(i) {
+    const n = this.readDoc().split(/\s+/).filter((w) => /\w/.test(w)).length;
+    this.setState((s) => ({ dirty: true, note: '', words: n, cards: s.cards.map((k) => (this.cardAt(k) === i && k.st !== 'live' && k.old ? { ...k, st: 'stale' } : k)) }));
+  }
+  cardAt(k) { const f = this.state.blocks.findIndex((b) => b.raw.includes(k.find)); return f >= 0 ? f : Math.min(k.i, this.state.blocks.length - 1); }
+  blockOf(n) { while (n && n !== this.ed) { if (n.nodeType === 1 && n.getAttribute('data-id')) return n; n = n.parentNode; } return null; }
+  onSel = (e) => {
+    if (this.state.screen !== 'revise') return;
+    if (e.target.closest && (e.target.closest('[data-card]') || e.target.closest('[role=toolbar]'))) return;
+    const g = window.getSelection(), b = g && !g.isCollapsed && this.blockOf(g.anchorNode);
+    const blk = b && this.state.blocks.find((x) => x.id === b.getAttribute('data-id'));
+    this.setState({ sel: blk ? blk.raw.slice(0, 40) : null });
+  };
+  tool(name) {
+    if (this.isRo()) return;
+    const g = window.getSelection(), el = g && g.anchorNode && this.blockOf(g.anchorNode);
+    if (name === 'image') { if (this.ii) this.ii.click(); return; }
+    if (!el) { this.setState({ note: 'Put the cursor in a paragraph first' }); return; }
+    if (name === 'bold' || name === 'italic') { document.execCommand(name); return; }
+    if (name === 'link') { if (g.isCollapsed) { this.setState({ note: 'Select the text to link first' }); return; } this.range = g.getRangeAt(0).cloneRange(); this.setState({ linkOpen: !this.state.linkOpen }); return; }
+    if (name === 'code') { if (!g.isCollapsed) document.execCommand('insertHTML', false, '<code class="s-c">' + g.toString().replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code>'); return; }
+    const pre = { h2: '## ', h3: '### ', quote: '> ', list: '- ' }[name], cur = el.getAttribute('data-p');
+    el.setAttribute('data-p', cur === pre ? '' : pre);
+    const md = this.readDoc();
+    this.load(md, { dirty: true, sel: null, note: '' });
+  }
+  linkSave = (e) => {
+    e.preventDefault();
+    const g = window.getSelection();
+    if (this.range) { g.removeAllRanges(); g.addRange(this.range); document.execCommand('createLink', false, this.state.linkUrl); }
+    this.setState({ linkOpen: false, linkUrl: 'https://', dirty: true, note: '' });
+  };
+  inlineImg = (e) => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    const key = f.name.replace(/[^\w.-]+/g, '-'); this.imgs[key] = URL.createObjectURL(f);
+    const us = units(this.readDoc()), at = this.state.blocks.findIndex((b) => this.state.sel && b.raw.includes(this.state.sel));
+    us.splice(at < 0 ? us.length : at + 1, 0, '![' + key.replace(/\.\w+$/, '').replace(/[-_]/g, ' ') + '](' + key + ')');
+    e.target.value = '';
+    this.load(join(us), { dirty: true, note: '' });
+  };
+  toggleSource = () => {
+    const md = this.readDoc();
+    if (this.state.source) this.load(md, { source: false }); else this.setState({ source: true, srcText: md, blocks: parse(md), sel: null, linkOpen: false });
+  };
+
+  // Finish
+  setFin(p, dirty = true) { this.setState((s) => ({ fin: { ...s.fin, ...p }, dirty: s.dirty || dirty, note: '', view: { ...s.view, finish: 'ok' } })); }
+  upload(file) {
+    this.setFin({ hero: 'busy', n: 4, file: file ? file.name : this.state.fin.file, src: file ? URL.createObjectURL(file) : null });
+    const tick = () => { const f = this.state.fin; if (f.hero !== 'busy') return; if (f.n >= 100) { this.setFin({ hero: 'done', alt: file ? '' : f.alt }); return; } this.setFin({ n: Math.min(100, f.n + 12) }); this.after(160, tick); };
+    this.after(160, tick);
+  }
+  addTag(t) { t = t.trim().toLowerCase().replace(/\s+/g, '-'); if (t && !this.state.fin.tags.includes(t)) this.setFin({ tags: [...this.state.fin.tags, t], tagIn: '', ti: 0 }); else this.setFin({ tagIn: '' }, false); }
+  suggest = (clioFor) => {
+    this.setState({ clio: clioFor === 'ex' ? 'Clio is writing an excerpt…' : 'Clio is writing a description…', clioFor, clioBusy: true });
+    this.after(calm() ? 0 : 900, () => { if (this.state.clioBusy) this.setState({ clio: clioFor === 'ex' ? CLIOX : CLIO, clioBusy: false }); });
+  };
+
+  // Publish
+  runPub(at) {
+    this.setState((s) => ({ pub: { at, fail: false }, view: { ...s.view, publish: 'ok' } }));
+    if (at === 0) { if (this.state.commits[this.state.commits.length - 1].step !== 'Publish') this.commit('You', 'Publish', this.md(), [['stage', 'draft', 'published'], ['publishedAt', 'none', new Date().toISOString().slice(0, 16) + 'Z']], 'Publish'); }
+    if (at === 1) this.setState({ pushing: true });
+    if (at === 2) this.setState((s) => ({ pushing: false, pushedN: s.commits.length, lastPush: 'just now' }));
+    if (at === 3) this.setState({ pr: 'ready' });
+    if (at === 5) { this.setState({ pr: 'merged', note: 'Merged' }); return; }
+    this.after([700, 1200, 900, 2600, 800][at], () => { if (this.state.pub.at === at && !this.state.pub.fail) this.runPub(at + 1); });
+  }
+
+  setView(v) {
+    const s = this.state, key = s.hist ? 'hist' : s.screen;
+    const p = { view: { ...s.view, [key]: v } };
+    if (key === 'finish') {
+      p.fin = { ...s.fin, tagIn: '', tagOpen: false, ...(v === 'empty' ? { desc: '', ex: '', tags: [], hero: 'none', alt: '', deco: false } : { desc: DESC, ex: EX, tags: ['agents', 'ai-engineering', 'context-hygiene'], alt: init('list').fin.alt, src: null, file: 'agent-hoarding-hero.png', hero: { ok: 'done', load: 'busy', err: 'err' }[v], n: 62 }) };
+      p.clio = '';
+    }
+    if (key === 'publish') { p.pub = { ok: { at: -1 }, empty: { at: -1 }, load: { at: 3, fail: false }, err: { at: 3, fail: true } }[v]; if (s.pr !== 'draft') p.pr = 'draft'; if (v === 'load' || v === 'err') p.pr = 'ready'; }
+    if (key === 'draft' && v !== 'ok') this.stopLive();
+    if (key === 'draft' && v === 'ok' && s.view.draft === 'err' && !s.commits.some((c) => c.sum === BASE[7].sum)) this.after(0, () => this.draftV3());
+    this.setState(p);
+  }
+
+  onKey = (e) => {
+    const t = e.target, typing = t.isContentEditable || /INPUT|TEXTAREA/.test(t.tagName);
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (e.shiftKey) this.sync(); else this.save(); }
+    else if (e.key === 'Escape') { const q = this.state; if (q.hist || q.pop || q.linkOpen || q.sel) { e.preventDefault(); e.stopPropagation(); if (e.nativeEvent && e.nativeEvent.stopImmediatePropagation) e.nativeEvent.stopImmediatePropagation(); } this.setState({ hist: false, pop: false, linkOpen: false, sel: null }); }
+    else if (!typing && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'h') this.setState((s) => ({ hist: !s.hist, pop: false }));
+  };
+  copy(id, text) {
+    try { navigator.clipboard.writeText(text).catch(() => {}); } catch (err) {}
+    this.setState({ copied: id, note: 'Copied ' + text });
+    this.after(1600, () => this.setState({ copied: '' }));
+  }
+
+  badge() {
+    const s = this.state, n = s.commits.length - s.pushedN, B = 'blog/agent-hoarding', E = '#34d399', A = '#fbbf24', R = '#f87171';
+    const mk = (dot, text, why, cmd) => ({ dot, text, why, cmd, spin: '', line: dot === R ? R : '#3f3f46', copy: () => this.copy('badge', cmd), copyLabel: s.copied === 'badge' ? 'Copied' : 'Copy' });
+    if (s.screen === 'other') return mk(R, 'Read-only · this worktree is for agent-hoarding', 'This worktree can only save agent-hoarding. Start one for this post:', '/start-writing ' + s.other);
+    if (s.ro) return mk(R, 'Read-only · on main, not blog/agent-hoarding', 'The studio saves only on the post\'s own branch.', '/start-writing agent-hoarding');
+    if (this.blocked()) return mk(R, "Can't save · rebase in progress", 'A rebase is in progress, so git can\'t take a new commit here.', 'git rebase --continue');
+    if ((s.view[s.screen] || 'ok') === 'load' && s.screen !== 'publish' && s.screen !== 'finish') return { ...mk('transparent', 'Checking git…'), spin: 'spin' };
+    if (s.pushing) return { ...mk('transparent', B + ' · pushing…'), spin: 'spin' };
+    if (s.dirty) return mk(A, B + ' · unsaved changes');
+    if (s.pr === 'none') return mk(A, B + ' · no PR yet · opens on first save');
+    if (s.pr === 'merged') return mk(E, 'PR #97 merged · next save opens a new draft PR');
+    if (n) return mk(A, B + ' · draft PR #97 · ' + n + ' unpushed');
+    if (s.pr === 'ready') return mk(E, B + ' · PR #97 ready · auto-merge on');
+    return mk(E, B + ' · draft PR #97 · up to date');
+  }
+
+  renderVals() {
+    const s = this.state, ro = this.isRo(), other = s.other && OTHERS[s.other], scr = s.screen, vk = s.view[scr] || 'ok', n = s.commits.length - s.pushedN;
+    const flags = (k) => ({ ok: k === 'ok', empty: k === 'empty', load: k === 'load', err: k === 'err' });
+    const badge = this.badge(), stepAt = other ? other.step : s.step, merged = s.pub.at === 5;
+    const pill = (on) => ({ on, bg: on ? '#3f3f46' : '#18181b', fg: on ? '#f4f4f5' : '#d4d4d8' });
+    const work = scr === 'draft' || scr === 'revise' || scr === 'other';
+    const roWhy = other ? 'Read-only · this worktree is for agent-hoarding' : 'Read-only · on main, not blog/agent-hoarding';
+
+    const steps = STEPS.map((name, i) => {
+      const cur = i === stepAt && !(i === 5 && merged), done = i < stepAt || (i === 5 && merged), built = i >= 2;
+      return { name, n: i + 1, cur: cur ? 'step' : undefined, done, notDone: !done, off: !done, lab: cur ? '' : 'lab', aria: name + (done ? ', done' : cur ? ', current step' : ', ' + GATES[i]),
+        bg: cur ? '#27272a' : 'transparent', fg: cur ? '#f4f4f5' : done ? '#d4d4d8' : '#a1a1aa', ring: cur ? '#a3e635' : done ? '#34d399' : '#52525b', fill: cur ? '#a3e635' : 'transparent', num: cur ? '#1a2e05' : '#a1a1aa',
+        tip: done ? (other || !s.opened ? '' : built ? 'Back to ' + name + (n ? ' · pushes ' + count(n, 'commit') : '') : name + " isn't part of this prototype") : cur ? '' : GATES[i],
+        go: () => { if (other || !s.opened) return; if (cur && scr === 'list') this.open(); else if (done && built && !merged && s.pub.at < 0) this.goStep(i); } };
+    });
+
+    const rowOf = (slug, r, mine) => ({ slug, ...r, step: STEPS[r.step], mine, other: !mine, sc: COL[r.src], w: r.title === SEED ? 400 : 500, fs: r.title === SEED ? 'italic' : 'normal', fg: r.title === SEED ? '#d4d4d8' : '#f4f4f5',
+      open: mine ? this.open : () => this.openOther(slug), cmd: '/start-writing ' + slug, copyAria: 'Copy /start-writing ' + slug, copyLabel: s.copied === slug ? 'Copied' : '/start-writing', copy: () => this.copy(slug, '/start-writing ' + slug) });
+    const rows = [rowOf('agent-hoarding', { title: s.opened ? TITLE : SEED, stage: s.pr === 'merged' ? 'published' : s.opened ? 'draft' : 'seed', step: s.step, src: 'Duet', when: s.opened ? 'just now' : '2 days ago' }, true), ...Object.keys(OTHERS).map((k) => rowOf(k, OTHERS[k], false))].filter((r) => s.stage === 'all' || r.stage === s.stage);
+
+    // Document
+    const vs = s.commits.filter((c) => c.who === 'Drafter'), shown = s.ver && vs.find((c) => c.sha === s.ver), latest = s.commits[s.commits.length - 1];
+    const versions = vk === 'empty' || vk === 'load' ? [] : vs.map((c, i) => { const on = shown ? shown === c : c === latest || (c === vs[vs.length - 1] && !!s.live); const m = c.sum.match(/^v\d+: (.*)$/); return { v: 'v' + (i + 1), sum: m ? m[1] : c.sum, on, spin: '', bg: on ? '#3f3f46' : '#18181b', line: on ? '#71717a' : '#3f3f46', fg: on ? '#f4f4f5' : '#d4d4d8', pick: () => { if (s.live) return; this.load(c.md, { ver: c.sha }); } }; });
+    if (s.live && s.live.who === 'Drafter' && vk === 'ok' && s.live.meta) versions.push({ v: s.live.meta, sum: 'the Drafter is writing…', on: false, spin: 'spin', bg: '#18181b', line: '#3f3f46', fg: '#d4d4d8', pick: () => {} });
+    const G = "'Space Grotesk', Inter, sans-serif", rev = scr === 'revise';
+    const blocks = !s.docOn || (vk !== 'ok' && vk !== 'err') ? [] : s.blocks.map((b, i) => {
+      const h2 = b.p === '## ', h3 = b.p === '### ', li = b.p === '- ', q = b.p === '> ', sel = rev && s.sel && b.raw.includes(s.sel);
+      return { ...b, txt: !b.img, img: !!b.img, alt: b.img ? b.img[1] : '', src: b.img ? this.imgs[b.img[2]] || '' : '', segs: inline(b.body).map((x) => ({ ...x, c: x.c + (sel ? ' sel' : '') })), mt: i === 0 ? '0' : h2 ? '44px' : h3 ? '32px' : li && s.blocks[i - 1].p === '- ' ? '8px' : i && /^#/.test(s.blocks[i - 1].p) ? '12px' : '24px',
+        cls: li ? 'li' : '', role: h2 || h3 ? 'heading' : li ? 'listitem' : undefined, lv: h2 ? 2 : h3 ? 3 : undefined, ff: h2 || h3 ? G : 'inherit', fz: h2 ? '26px' : h3 ? '20px' : '17px', lh: h2 ? '1.3' : h3 ? '1.35' : '1.7', fw: h2 || h3 ? 600 : 400, fg: h2 || h3 ? '#f4f4f5' : q ? '#a1a1aa' : '#d4d4d8', fs: q ? 'italic' : 'normal',
+        bar: !!sel, input: () => this.onInput(i),
+        cards: !rev ? [] : s.cards.filter((k) => this.cardAt(k) === i).map((k) => {
+          const live = k.st === 'live', stale = k.st === 'stale', editing = k.st === 'edit', same = !k.old;
+          return { who: k.who, c: COL[k.who], cfg: cfg(k.who), aria: 'Suggestion from ' + k.who, tag: stale ? 'Text changed' : live ? 'Writing…' : '', tagC: stale ? '#fbbf24' : '#a1a1aa', live, editing, done: !live, acts: !live && !editing && !same, off: stale || ro || this.blocked(), fg: stale ? '#a1a1aa' : '#d4d4d8',
+            diff: !live && !editing && !same, segs: wordDiff(k.old, k.neu), why: live ? 'The ' + k.who + ' is reading this paragraph…' : k.why && stale && k.id !== 'k2' ? 'The paragraph changed after this was written.' : k.why, text: k.text ?? k.neu,
+            type: (e) => { const t = e.target.value; this.card(k.id, () => ({ text: t })); }, accept: () => this.accept(k), edit: () => this.card(k.id, () => ({ st: 'edit', text: k.neu })), saveEdit: () => this.accept(k, (k.text ?? k.neu).trim()), dismiss: () => this.setState((q2) => ({ cards: q2.cards.filter((x) => x.id !== k.id) })) };
+        }) };
+    });
+    const docEmpty = work && !s.source && (vk === 'empty' || (vk === 'ok' && !s.blocks.length));
+    const wn = vk === 'empty' ? 0 : s.words ?? (s.source ? s.srcText : s.blocks.map((b) => b.raw).join(' ')).split(/\s+/).filter((w) => /\w/.test(w)).length;
+
+    // Rail
+    const roster = ['Drafter', 'Clio', 'Editor', 'Skeptic'].map((name) => ({ name, c: COL[name], i: name[0], cfg: cfg(name), tip: name + ' · ' + cfg(name) }));
+    let th = vk === 'empty' || vk === 'load' ? [] : [...s.thread, ...(s.live ? [{ ...s.live, live: true }] : [])];
+    if (scr === 'draft' && vk === 'err') th = [...(vs.length < 3 ? thread0() : [...s.thread, { who: 'You', meta: 'to Drafter', text: 'End on something to do.' }]), { who: 'Drafter', meta: 'failed', err: true, text: 'v' + (vs.length + 1) + " wasn't written: the Claude Code login has expired. Run claude /login, then retry. No commit was made." }];
+    const thread = th.map((t) => ({ ...t, cfg: cfg(t.who), sys: !!t.sys, msg: !t.sys, live: !!t.live, err: !!t.err, c: COL[t.who], fg: t.err ? '#fca5a5' : '#d4d4d8', bg: t.who === 'You' ? '#27272a' : 'transparent', pad: t.who === 'You' ? '10px 12px' : '0', text: t.live && !t.text ? 'The Drafter is writing v3…'.replace('Drafter', t.who).replace('v3', /^v\d/.test(t.meta) ? t.meta : 'a reply') : t.text }));
+    const agentOff = ro || vk === 'load' || this.blocked();
+
+    // Finish
+    const f = s.fin, isNew = (t) => !TAGLIST.includes(t), qy = f.tagIn.trim().toLowerCase();
+    const opts = TAGLIST.filter((t) => !f.tags.includes(t) && t.includes(qy)).sort((a, b) => b.startsWith(qy) - a.startsWith(qy)).map((name) => ({ name, hint: '' }));
+    if (qy && isNew(qy) && !f.tags.includes(qy)) opts.push({ name: qy, hint: 'new, not on the list', nw: true });
+    const text = this.md(), links = (text.match(/\]\(http/g) || []).length, nn = f.tags.filter(isNew).length;
+    const P = (name, st, why) => ({ name, st, why, c: { pass: '#34d399', warn: '#fbbf24', fail: '#f87171' }[st], d: { pass: OK, warn: WARN, fail: FAIL }[st] });
+    const preflight = [
+      P('Title', 'pass', TITLE),
+      !f.desc.trim() ? P('Description length', 'fail', 'Empty') : P('Description length', f.desc.length > 160 ? 'warn' : 'pass', f.desc.length + ' of 160 characters'),
+      !f.ex.trim() ? P('Excerpt', 'warn', 'Empty, uses the description') : P('Excerpt', f.ex.length > 160 ? 'warn' : 'pass', f.ex.length + ' of 160 characters'),
+      f.tags.length ? P('Tags', 'pass', count(f.tags.length, 'tag')) : P('Tags', 'fail', 'Add at least one'),
+      nn ? P('Every tag on the list', 'warn', nn === 1 ? "1 tag isn't on the list yet" : nn + " tags aren't on the list yet") : P('Every tag on the list', 'pass', f.tags.length ? 'All on the list' : 'No tags to check'),
+      f.hero !== 'done' ? P('Hero alt text', 'warn', 'No hero image') : f.deco ? P('Hero alt text', 'pass', 'Marked decorative') : f.alt.trim() ? P('Hero alt text', 'pass', 'Set') : P('Hero alt text', 'fail', 'Write it, or mark it decorative'),
+      /TODO|\[ \]/.test(text) ? P('No TODOs', 'fail', 'Found one in post.md') : P('No TODOs', 'pass', 'None in post.md'),
+      P('Links', 'pass', links ? count(links, 'link') + ' checked' : 'No links in post.md'),
+    ];
+    const fails = preflight.filter((p) => p.st === 'fail').length, warns = preflight.filter((p) => p.st === 'warn').length;
+
+    // Publish
+    const pubNames = [['Commit', 'stage: published'], ['Push', 'blog/agent-hoarding'], ['Mark ready', 'PR #97'], ['Waiting for checks', 'Auto-merge is on'], ['Merged', 'Into main']];
+    const pubSteps = pubNames.map(([name, why], i) => { const st = i < s.pub.at ? 'done' : i > s.pub.at ? 'pending' : s.pub.fail ? 'failed' : 'running'; return { name, why: st === 'failed' ? 'npm run test:run failed on GitHub' : why, st, run: st === 'running', fail: st === 'failed', line: i ? '#27272a' : 'transparent', c: { done: '#34d399', failed: '#f87171', running: '#f4f4f5', pending: '#a1a1aa' }[st], d: { done: OK, failed: FAIL, pending: IDLE, running: '' }[st] }; });
+
+    // Footer
+    const pushNote = n || s.dirty ? 'Pushes ' + count(n + (s.dirty ? 1 : 0), 'commit') + ' to PR #97' : 'Nothing to push';
+    const foot = scr === 'draft' ? { t: 'Move to Revise →', note: vk === 'load' ? '' : s.live ? 'Wait for the reply, or stop it' : vk === 'empty' ? 'Needs a draft first' : pushNote, off: ro || !!s.live || vk === 'empty' || vk === 'load', go: () => this.goStep(3) }
+      : rev ? { t: 'Move to Finish →', note: docEmpty ? 'Needs text in post.md' : pushNote, off: ro || vk !== 'ok' || docEmpty, go: () => this.goStep(4) }
+      : scr === 'finish' ? { t: 'Move to Publish →', note: fails ? 'Preflight has ' + count(fails, 'fail') : f.hero === 'busy' ? 'Wait for the upload' : 'Saves these fields as 1 commit', off: ro || !!fails || f.hero === 'busy', go: () => this.goStep(5) } : null;
+
+    if (foot && (ro || this.blocked())) foot.note = ro ? 'Read-only' : "Can't save yet";
+
+    // History
+    const all = other ? [{ who: other.src === 'Duet' ? 'Duet' : other.src === 'Studio' ? 'You' : 'Outside studio', step: other.src === 'Outside studio' ? 'No step' : STEPS[other.step], sum: 'Last change to post.md', t: other.when, sha: '9b1d44e', md: other.md, fm: [] }] : s.commits;
+    const human = (c) => c.who === 'You' || c.who === 'Outside studio';
+    const list = all.map((c, i) => ({ ...c, idx: i, yours: c.who === 'You' && i > 0 && !human(all[i - 1]), on: false })).filter((c) => s.hf === 'All' || (s.hf === 'Human') === human(c)).reverse();
+    const sel = list.find((c) => c.sha === s.pick) || (other || s.pick ? list[0] : list.find((c) => c.sha === 'b93e5a1') || list[0]);
+    const commits = list.map((c) => { const un = !other && c.idx >= s.pushedN; return { ...c, on: c === sel, bg: c === sel ? '#27272a' : 'transparent', c: COL[c.who], push: un ? 'unpushed' : 'pushed', pc: un ? '#fbbf24' : '#34d399', pick: () => this.setState({ pick: c.sha }) }; });
+    let pick = null;
+    if (sel) {
+      const ch = sel.x || changes(sel.idx ? all[sel.idx - 1].md : '', sel.md);
+      const lines = [];
+      sel.fm.forEach(([k, a, b]) => { if (a !== 'none') lines.push(['-', k + ': ' + a]); lines.push(['+', k + ': ' + b]); });
+      ch.forEach(([a, b]) => { if (a) lines.push(['-', a]); if (b) lines.push(['+', b]); });
+      pick = { sha: sel.sha, fm: sel.fm.map(([k, a, b]) => ({ k, a, b })), paras: ch.map(([a, b]) => ({ segs: wordDiff(plain(a), plain(b)) })), lines: lines.map(([k, t]) => ({ s: k, t, bg: k === '+' ? '#052e16' : '#450a0a', fg: k === '+' ? '#86efac' : '#fca5a5' })) };
+    }
+    const isLast = sel && sel.idx === all.length - 1, hk = s.view.hist || 'ok';
+    const tool = (t, name, id, d, w, fs) => ({ t, name, d: d || '', w: w || 500, fs: fs || 'normal', act: (e) => { e.preventDefault(); this.tool(id); }, key: (e) => { if (e.detail === 0) this.tool(id); } });
+    const viewKey = s.hist ? hk : vk;
+
+    return {
+      rootRef: this.rootRef, edRef: this.edRef, scrollRef: this.scrollRef, threadRef: this.threadRef, heroRef: this.heroRef, inlineRef: this.inlineRef, onKey: this.onKey, noop: (e) => e.preventDefault(),
+      is: { list: scr === 'list', work, other: scr === 'other', draft: scr === 'draft', revise: rev, finish: scr === 'finish', publish: scr === 'publish' }, v: flags(vk), hv: flags(hk), ro, note: s.note, steps, badge, postTitle: TITLE,
+      topTitle: other ? other.title : s.opened ? TITLE : 'agent-hoarding', toList: this.toList, pop: s.pop, togglePop: () => this.setState({ pop: !s.pop }), hist: s.hist, toggleHist: () => this.setState({ hist: !s.hist, pop: false }),
+      info: { branch: s.ro ? 'main' : 'blog/agent-hoarding', hasPr: s.pr !== 'none', pr: { none: 'None yet. Opens on first save', draft: 'draft', ready: 'ready, auto-merge on', merged: 'merged' }[s.pr], last: s.lastPush, un: n ? count(n, 'commit') : 'None' },
+      sync: this.sync, syncOff: ro || (vk === 'load' && scr !== 'publish') || this.blocked() || s.pushing || (!n && !s.dirty) || s.pub.at >= 0, retryGit: () => { this.setState({ pop: false }); if (this.blocked()) this.setView('ok'); else if (!other) this.setState({ ro: false }); }, viewOk: () => this.setView('ok'),
+      pinned: { line: s.opened ? TITLE : SEED }, open: this.open, rows, noRows: !rows.length, stageFilters: ['all', 'seed', 'growing', 'ready', 'draft', 'published'].map((name) => ({ name, ...pill(s.stage === name), pick: () => this.setState({ stage: name }) })), sk4: ['46%', '34%', '40%', '30%'], sk9: ['62%', '100%', '96%', '88%', '40%', '100%', '92%', '97%', '55%'],
+      versions, noVersions: !versions.length, noVersionsText: vk === 'load' ? 'Loading versions…' : 'No Drafter versions yet', noThreadText: vk === 'load' ? 'Loading the thread…' : 'No messages yet. The panel reads the post when you send one.', tools: [tool('H2', 'Heading 2', 'h2'), tool('H3', 'Heading 3', 'h3'), tool('B', 'Bold', 'bold', '', 700), tool('I', 'Italic', 'italic', '', 500, 'italic'), tool('', 'Link', 'link', 'M6.5 9.5l3-3M7 4.5l1.5-1.5a3 3 0 0 1 4.5 4.5L11.5 9M9 11.5 7.5 13A3 3 0 0 1 3 8.5L4.5 7'), tool('', 'Quote', 'quote', 'M3 3v10M6.5 5h7M6.5 8h7M6.5 11h4'), tool('', 'List', 'list', 'M2.5 4h.1M2.5 8h.1M2.5 12h.1M6 4h8M6 8h8M6 12h8'), tool('', 'Code', 'code', 'M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5'), tool('', 'Image', 'image', 'M2 3h12v10H2zM2 11l3.5-3 2.5 2 2.5-3 3.5 3.5')],
+      fmtOff: ro || s.source || vk !== 'ok', source: s.source, srcOn: s.source ? 'on' : '', toggleSource: this.toggleSource, srcText: s.srcText, srcType: (e) => this.setState({ srcText: e.target.value, dirty: true, note: '' }), linkOpen: s.linkOpen, linkUrl: s.linkUrl, linkType: (e) => this.setState({ linkUrl: e.target.value }), linkSave: this.linkSave, inlineImg: this.inlineImg,
+      blockLine: this.blocked(), docEmpty, otherErr: scr === 'other' && vk === 'err', showSource: rev && s.source && vk === 'ok', showDoc: s.docOn && !(rev && s.source) && !docEmpty && (vk === 'ok' || (vk === 'err' && !other)), docTitle: rev ? '' : other ? other.title : TITLE, colCls: rev ? 'withcards' : '', blocks, canEdit: rev && !ro ? 'true' : 'false', onSel: this.onSel,
+      asks: [['Editor', 'Ask Editor'], ['Skeptic', 'Ask Skeptic'], ['Drafter', 'Rewrite with Drafter']].map(([w, t]) => ({ t, c: COL[w], tip: ro ? roWhy : this.blocked() ? "Can't save · rebase in progress" : cfg(w) + ' · sends to ' + FIRM[CFG[w][0]][0], go: () => this.ask(w) })), agentOff, agentTip: ro ? roWhy : this.blocked() ? "Can't save · rebase in progress" : '', words: count(wn, 'word') + ' · ' + Math.max(1, Math.round(wn / 220)) + ' min read', save: this.save, saveOff: ro || !s.dirty || this.blocked(),
+      strip: rev && !s.railOpen, rail: scr === 'draft' || (rev && s.railOpen), railPos: rev ? 'position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; box-shadow: -16px 0 48px #000c;' : '', toggleRail: () => this.setState({ railOpen: !s.railOpen }), roster, thread, noThread: !thread.length, stop: this.stop,
+      addressees: ['All panel', 'Drafter', 'Clio', 'Editor', 'Skeptic'].map((name) => { const on = s.addr === name; return { name, c: COL[name] || '', on, bg: on ? '#3f3f46' : '#18181b', line: on ? '#a1a1aa' : '#3f3f46', fg: on ? '#f4f4f5' : '#d4d4d8', pick: () => this.setState({ addr: name }) }; }),
+      sendLine: sends(s.addr === 'All panel' ? Object.keys(CFG) : [s.addr]),
+      msg: s.msg, msgHint: s.addr === 'All panel' ? 'Message the panel' : 'Message ' + (s.addr === 'Clio' ? '' : 'the ') + s.addr, msgType: (e) => this.setState({ msg: e.target.value }), msgKey: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); this.send(); } }, send: this.send, sendOff: agentOff || !!s.live || !s.msg.trim(),
+      fin: f, descType: (e) => this.setFin({ desc: e.target.value }), descN: f.desc.length > 160 ? f.desc.length + ' of 160 characters. Search results will cut it off.' : f.desc.length + ' of 160 characters', descC: f.desc.length > 160 ? '#fbbf24' : '#a1a1aa', suggest: () => this.suggest('desc'), suggestEx: () => this.suggest('ex'), clioDesc: s.clioFor === 'desc' ? s.clio : '', clioEx: s.clioFor === 'ex' ? s.clio : '', exType: (e) => this.setFin({ ex: e.target.value }), exShown: f.ex.trim() || f.desc.trim() || 'No excerpt or description yet.', exN: !f.ex.trim() ? 'Empty. The blog list shows the description' : f.ex.length + ' of 160 characters' + (f.ex.length > 160 ? '. The blog list may cut it off.' : ''), exC: f.ex.length > 160 ? '#fbbf24' : '#a1a1aa', suggestOff: ro || s.clioBusy, clioBusy: s.clioBusy || ro, clioAccept: () => { this.setFin(s.clioFor === 'ex' ? { ex: CLIOX } : { desc: CLIO }); this.setState({ clio: '' }); }, clioDismiss: () => this.setState({ clio: '', clioBusy: false }),
+      tagPills: f.tags.map((name) => { const nw = isNew(name); return { name, isNew: nw, bg: nw ? 'transparent' : '#3f3f46', bs: nw ? 'dashed' : 'solid', line: nw ? '#fbbf24' : '#3f3f46', fg: nw ? '#fbbf24' : '#f4f4f5', rmAria: 'Remove ' + name, rm: () => this.setFin({ tags: f.tags.filter((t) => t !== name) }) }; }),
+      tagOpen: f.tagOpen && !ro && !!opts.length, tagOpts: opts.map((o, i) => ({ ...o, on: i === f.ti, bg: i === f.ti ? '#3f3f46' : 'transparent', fg: o.nw ? '#fbbf24' : '#f4f4f5', pick: (e) => { e.preventDefault(); this.addTag(o.name); } })), tagType: (e) => this.setFin({ tagIn: e.target.value, tagOpen: true, ti: 0 }, false), tagFocus: () => this.setState((q) => ({ fin: { ...q.fin, tagOpen: true, ti: 0 } })), tagBlur: () => this.setState((q) => ({ fin: { ...q.fin, tagOpen: false } })),
+      tagKey: (e) => { const k = e.key; if (k === 'Enter') { e.preventDefault(); if (opts[f.ti]) this.addTag(opts[f.ti].name); } else if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); this.setFin({ tagOpen: true, ti: (f.ti + (k === 'ArrowDown' ? 1 : opts.length - 1)) % Math.max(1, opts.length) }, false); } else if (k === 'Backspace' && !f.tagIn && f.tags.length && !ro) this.setFin({ tags: f.tags.slice(0, -1) }); else if (k === 'Escape') this.setFin({ tagOpen: false }, false); },
+      hero: { none: f.hero === 'none', busy: f.hero === 'busy', err: f.hero === 'err', done: f.hero === 'done', file: f.file, pct: f.n + '%', n: f.n, src: f.src || '', art: !f.src }, heroOpen: () => this.hi && this.hi.click(), heroPick: (e) => { const x = e.target.files && e.target.files[0]; if (x) this.upload(x); e.target.value = ''; }, heroDrop: (e) => { e.preventDefault(); const x = e.dataTransfer.files && e.dataTransfer.files[0]; if (x && /^image\//.test(x.type)) this.upload(x); }, heroRetry: () => this.upload(null), heroRm: () => this.setFin({ hero: 'none', src: null, alt: '', deco: false }),
+      altVal: f.deco ? '' : f.alt, altOff: f.deco || ro, altType: (e) => this.setFin({ alt: e.target.value }), decoTog: () => this.setFin({ deco: !f.deco }), preflight, preSum: (fails ? count(fails, 'fail') + ' · ' : '') + (warns ? count(warns, 'warning') : fails ? '0 warnings' : 'All pass'),
+      pubReady: s.pub.at < 0 && vk !== 'empty', pubRun: s.pub.at >= 0, pubN: count(n + 1, 'commit'), publish: () => this.runPub(0), glow: ro ? 'none' : '0 0 28px #a3e63559', pubSteps, pubRetry: () => this.runPub(s.pub.at), toFinish: () => this.setState((q) => ({ screen: 'finish', step: 4, view: {}, fin: { ...q.fin, alt: '', deco: false, hero: 'done' } })), pubMsg: merged ? 'Merged. Cloudflare is deploying it now.' : s.pub.fail ? 'The PR stays open until checks pass.' : 'You can leave this page. Auto-merge finishes on GitHub.',
+      clioCfg: cfg('Clio'), clioTip: ro ? roWhy : cfg('Clio') + ' · sends to ' + FIRM[CFG.Clio[0]][0],
+      readTime: Math.max(1, Math.round(this.md().split(/\s+/).filter((w) => /\w/.test(w)).length / 220)) + ' min',
+      foot, commits, noCommits: !commits.length, histPath: 'posts/' + (s.other || 'agent-hoarding') + '/', histFilters: ['All', 'Agent', 'Human'].map((name) => ({ name, ...pill(s.hf === name), pick: () => this.setState({ hf: name, pick: null }) })), pick, prose: !s.raw, raw: s.raw, proseOn: s.raw ? '' : 'on', rawOn: s.raw ? 'on' : '', setProse: () => this.setState({ raw: false }), setRaw: () => this.setState({ raw: true }),
+      restoreOff: ro || isLast || this.blocked(), restoreTip: ro ? roWhy : isLast ? 'This is the current version' : '', restore: () => { if (s.dirty) this.save(); const id = this.commit('You', 'Restore ' + sel.sha, sel.md); this.load(sel.md, { source: false, sel: null, pick: id, hf: 'All', ver: null }); },
+      views: [['ok', 'Populated'], ['empty', 'Empty'], ['load', 'Loading'], ['err', 'Error']].map(([k, name]) => ({ name, on: viewKey === k, cls: viewKey === k ? 'on' : '', pick: () => this.setView(k) })), roSwitch: s.ro, toggleRo: () => { this.stopLive(); if (s.dirty) this.save(); this.setState({ ro: !s.ro, linkOpen: false }); },
+    };
+  }
+}
+
+</script>
+</body>
+</html>
