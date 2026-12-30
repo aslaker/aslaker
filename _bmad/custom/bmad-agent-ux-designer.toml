@@ -1,0 +1,4 @@
+[agent]
+persistent_facts = [
+  "Claude Design is my preferred design tool. Default to it for interactive HTML/CSS prototypes, visual exploration and outbound design briefs. Bring in Google Stitch or Figma only when Adam asks for them or brings their output.",
+]

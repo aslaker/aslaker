@@ -1,0 +1,96 @@
+---
+topic: Editing adamslaker.dev production content from the laptop (mainly via the local Writing Studio)
+goal: 'Widen options beyond part B, proxy portal, subdomain passkey, magic link, Claude Code+MCP, real admin only; pick a direction; decide fate of PRs #86 and #90'
+mode: partner
+created: 2026-12-26T13:45
+status: complete
+---
+
+- (direction) Context from _bmad-output/brainstorm-edit-production-content-locally brief: _bmad-output/brainstorm-brief-emdash-editing.md
+- (direction) Coach chose 4 techniques: Job to Be Done, Assumption Reversal, Cross-Pollination, Morphological Analysis
+- (technique) started Job to Be Done
+- (insight by user) The real job isn't editing production: it's writing and editing on his own machine, since it's a one-person site
+- (insight by user) Production EmDash admin is kept for mobile access, but he'll likely never use it; he prefers the Writing Studio, which runs locally
+- (idea by user) EmDash runs only locally; drafts and published posts are saved to the repo, and the deployed site reads them from there
+- (idea by coach) Publish = commit: local EmDash exports each post as Markdown + frontmatter into content/posts/, and the deployed site builds blog pages from those files (Astro content collection), with no D1 content in production
+- (idea by coach) Scheduled posts without the Worker cron: a publishAt in frontmatter, filtered at build, plus a daily GitHub Actions rebuild
+- (decision by user) Drafts can be public in the repo: building in public, so seeds, drafts and posts are all visible on purpose
+- (idea by coach) One file per post moves through stages like the digital garden: seed -> draft -> published is just a frontmatter field, so the garden and blog become one pipeline
+- (idea by coach) Public drafts as a feature: a /blog/drafts or 'in progress' page on the site renders drafts from the repo, with a banner
+- (insight by user) Second job: the site is a low-risk testbed for learning EmDash so he could use it on other sites that need a real CMS, and for exploring the custom plugin ecosystem
+- (insight by coach) Tension: ripping EmDash out of production makes writing easier but kills the lab; client sites will need the production-admin experience he'd be removing
+- (idea by coach) Git-sync plugin: a native EmDash plugin that mirrors posts to repo Markdown on save/publish, so the lab produces a reusable plugin and the repo becomes the content record
+- (idea by coach) Treat the friction itself as lab output: write up 'what editing EmDash from a laptop is like' as a blog post or upstream issue/PR
+- (insight by user) On client sites the client writes in the production admin so Adam doesn't manage content; LocalTech Labs plans $29/mo (basic + maintenance) and $49/mo (CMS, client maintains own content)
+- (insight by coach) So the lab must rehearse the $49 tier: a non-technical client using production EmDash admin, often on a phone; Adam's own laptop-studio workflow is a different job
+- (idea by coach) Split roles on adamslaker.dev: Adam-as-author writes locally (studio), Adam-as-client-stand-in uses the production admin for small edits on mobile, to dogfood the $49 tier
+- (idea by coach) Studio hands off to production as a draft (PR #90 path), then final review/publish happens in production admin, exactly like a client would
+- (technique) started Assumption Reversal
+- (insight by user) Assumption: EmDash has to work with my workflow
+- (idea by coach) Reversal: the workflow bends to EmDash's grain instead - EmDash is a production-hosted CMS, so the studio is only a drafting room that hands off, and everything after hand-off happens in the production admin
+- (idea by coach) Under that reversal, PR #86 (dev:prod) and part B (live edit of production from studio) both become unnecessary; #90 is the whole bridge
+- (decision by user) All editing beyond small edits happens in the studio, including revisions to posts already in production; small edits can happen in the production admin
+- (insight by coach) So the studio needs a way back in from production (pull a production post into a session) - the core of part B, but maybe lighter than live editing
+- (idea by coach) Check-out / check-in: studio pulls a production post into a session, works on it, pushes back as a draft revision; refuses the push if production changed since check-out (compare revision id)
+- (idea by coach) 'Open in Studio' button: a tiny production-side plugin action on the post editor that deep-links to localhost studio with the post id, so the portal runs the other direction
+- (decision by user) A temporary copy during a check-out is fine; 'never copy' meant no permanent second copy
+- (idea by user) The studio needs a local list of production items available to edit, to pick one to check out
+- (idea by coach) Grow #90's Drafts tab into a 'Production' tab listing every post (drafts + published) from the target EmDash, each with a Check out button
+- (idea by coach) List row badges: status, last updated, 'checked out in session X', and a round-trip warning for posts whose body wouldn't survive Markdown <-> Portable Text
+- (insight by user) EmDash is proven to him as a CMS; he doesn't need it for his own site because he can deploy so quickly
+- (idea by user) Scrap EmDash on adamslaker.dev; build a standalone Writing Studio from the plugin's principles that reads and writes posts locally and opens PRs when done. Verdict: EmDash proven as a CMS, a bad fit here
+- (idea by coach) Posts become repo Markdown (one file, stage field like the garden); publish = merge the PR; Cloudflare deploy on merge; the site has no CMS at runtime
+- (idea by coach) Move the EmDash lab to a dedicated demo/sandbox site (e.g. a fake LocalTech Labs client) to keep rehearsing the $49 tier without it costing adamslaker.dev
+- (idea by coach) Write the verdict up as a post: 'I built a CMS plugin, then removed the CMS' - the build-in-public payoff of the experiment
+- (decision by user) Must replace: image uploads + resizing, tags, revision history, rich editor. Scheduled publishing not used now but may be wanted later
+- (idea by coach) Revision history = git history for free; studio shows a post's commits as its revisions, with diff view
+- (idea by coach) Tags = frontmatter array with a controlled list file (e.g. content/tags.json) the studio autocompletes from; tag pages generated at build
+- (idea by coach) Rich editor = a Markdown-native WYSIWYG (Milkdown/Tiptap with Markdown serializer) in the studio, so no Portable Text round-trip problem at all
+- (idea by coach) Scheduling later = publishAt frontmatter + PR auto-merge or a daily GitHub Actions rebuild
+- (technique) started Cross-Pollination (on images/media)
+- (decision by user) Images: keep originals in R2 long-term storage; posts reference them by link
+- (idea by coach) Studio uploads to the existing MEDIA bucket with an R2 token Adam creates and keeps in .dev.vars; Cloudflare image transforms handle card/share sizes
+- (technique) started Morphological Analysis (shape of the standalone studio)
+- (decision by user) Studio runs as a dev-only page in this Astro app, properly encapsulated so it can be pulled out as its own app later
+- (decision by user) Folder per post holding notes, original seed, draft, final, etc., so agents can learn from the draft-to-final delta
+- (decision by user) Draft PR opens on first save and can be merged before final; this extends the digital garden, with draft as just a stage in the seed lifecycle
+- (decision by user) Panel/session working state lives in a gitignored .writing-studio/ folder
+- (idea by coach) Post folder replaces digital-garden/, blog-drafts/ and blog-finals/: seed.md, draft.md, final.md (published), notes.md; learn-blog-finals diffs draft.md vs final.md in place
+- (idea by coach) Encapsulation: studio core as a framework-agnostic package (server + React UI) with a thin Astro integration that injects the route only under astro dev; check-no-studio keeps it out of builds
+- (idea by coach) Site renders only folders whose stage is published (from final.md); earlier stages merge safely and stay invisible, or appear on an optional in-progress page
+- (idea by user) final.md is created only by Publish in the studio; each Save updates draft.md, each Publish updates final.md (user flagged it feels not quite right)
+- (insight by coach) Flaw: if Save writes draft.md and Publish copies it to final.md, draft == final at publish and the learning delta is zero; the delta that teaches is agent-written vs human-published
+- (idea by coach) Split by author, not by button: draft.md is written only by agents (Drafter/shapers), Adam's Saves go to a working post.md, Publish snapshots post.md to final.md and sets stage published
+- (idea by coach) Leaner variant: no final.md at all; the published version is post.md at the publish commit (tag it), and learning diffs draft.md against that commit
+- (question) After a post is live, does a re-publish's learning diff compare against the latest agent draft or the previous final?
+- (idea by user) The studio UI has explicit process steps (a writing step, then a drafting step) and the process evolves through them in the UI
+- (idea by user) Every save is a commit; agents learn from the change history, with each change labeled agent or human
+- (insight by coach) Labeled history makes draft.md/final.md unnecessary: one post.md plus commits; the learning signal is any human commit that follows an agent commit, at every stage and on every revision (answers the re-publish question)
+- (idea by coach) Label with git trailers on each studio commit: Studio-Author: agent|human, Studio-Step: writing|drafting|..., Studio-Agent: drafter|panel|<shaper>; learning skills read them with git log
+- (idea by coach) Save = local commit; pushing to the draft PR happens on step change or an explicit Sync, so the PR timeline reads as steps rather than hundreds of autosaves
+- (question by user) Commits may be both agent and human; how is attribution handled?
+- (idea by coach) Never mix by construction: before any agent runs, the studio commits pending human edits; agent output lands as its own commit; human tweaks after it are a new commit
+- (idea by coach) Accepting an agent suggestion = agent commit of the suggestion as proposed, then a human commit for any tweak, so 'accepted with edits' becomes two readable commits
+- (idea by coach) Fallback for true mixes: Studio-Author: mixed plus a per-range attribution map in git notes (or a sidecar), so line-level authorship survives without splitting the commit
+- (insight by user) Mixed commits arise mainly from human edits after an agent pass, or from uncommitted human changes (to the post or other site files) when an agent starts
+- (idea by coach) Studio commits are path-scoped to posts/<slug>/ only (git commit -- <path>); it never stages other site files, so unrelated work in the tree can't leak into an agent or human post commit
+- (idea by coach) Agent-start gate: if posts/<slug>/ has unsaved changes, the studio auto-commits them as human before the agent runs; agents may only write inside the post folder
+- (idea by coach) Code or site fixes found while writing go through normal commits (finish-writing), never through studio saves; one post per worktree (start-writing) keeps them apart
+- (technique) started converging: PMI on direction A (standalone git-backed studio, EmDash removed)
+- (insight by coach) PMI Plus: no passkey/localhost problem or prod tokens; posts reviewed in PRs; free revisions; simpler learning loop; fewer runtime parts. Minus: studio must leave EmDash plugin hosting; worker/blog/RSS/.md route/cron rewrite; migrate 2 posts + images; lose $49-tier lab here; part of #90 wasted. Interesting: studio as LocalTech Labs product; 'removed the CMS' post; demo site optional
+- (insight by user) PMI Plus: far easier to build in public; anyone can view each post's whole seed -> draft -> final lifecycle (maybe even the agents' learnings) in the digital garden
+- (idea by coach) Render the lifecycle on the site: each published post links 'How this post was written' showing its seed, agent vs human commits, and what the agents learned
+- (decision by user) Direction A committed: remove EmDash from adamslaker.dev; build a standalone, git-backed Writing Studio
+- (decision by user) PR #86 (dev:prod): close unmerged
+- (decision by user) PR #90 (studio production target): close; carry target display, Drafts tab and PR opening into the new studio by hand
+- (decision by user) Part B: drop from deferred-work.md
+- (decision by user) EmDash lab on a demo client site: parked until the first $49 client
+- (technique) started converging: MoSCoW for the first slice
+- (decision by user) MoSCoW accepted as proposed: slice 1 = site runs on post files; slice 2 = standalone studio; slice 3 = remove EmDash, garden migration, lifecycle page, tags, scheduling; won't: demo site, standalone app, git-notes attribution
+- (decision by user) Before or at the start of slice 2: design and prototype the studio UX with the UX agent (Sally, bmad-agent-ux-designer) and Claude Design
+- (question) Follow-up for the slice 2 design session: the studio's step flow (writing -> drafting -> ... -> publish) and what agents vs Adam do in each
+- (insight by user) Themes: building in public; making use of the subscriptions he has locally; giving agents as much context as possible to learn his writing
+- (insight by coach) Local subscription was the hidden root constraint: studio agents run on the local Claude Code login, so writing has to happen on the laptop; that's why every reach-into-production option (#86, proxy, part B) felt wrong
+- (insight by coach) Labeled commits serve all three themes in one mechanism: public by default, need no server, and are the richest learning context (who changed what, at which step)
+- (insight by coach) The early 'list production posts to check out' need survives as the studio's post list, now just a read of posts/
+- (insight by coach) Tension for the LocalTech Labs product idea: clients won't have a local subscription, so a client-facing studio would need API billing or hosted EmDash; keeps the $49 tier on a real CMS
