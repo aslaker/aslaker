@@ -1,12 +1,14 @@
 // Browser client for the /studio page's routes on the dev server.
 import type { AgentId } from "../server/types.ts";
+import type { AskRequest, CardEvent, CardsView } from "../shared/cards.ts";
+import type { HistoryRow, VersionPair } from "../shared/history.ts";
 import type { ThreadView, TurnEvent, TurnRequest } from "../shared/agents.ts";
 import type { PendingEdits, PostRow, PostView, Step } from "../shared/post.ts";
 import type { SaveResult, StudioState } from "../server/saver.ts";
 
 export class ApiError extends Error {
 	status: number;
-	/** "blocked", "disk-changed", "moved" or "busy" on a 409 from a write. */
+	/** "blocked", "disk-changed", "moved" or "busy" on a 409 from a write; "half-saved" when only an accepted card's first commit was made. */
 	code?: string;
 	constructor(status: number, message: string, code?: string) {
 		super(message);
@@ -59,7 +61,29 @@ export async function startTurn(slug: string, edits: PendingEdits, ask: TurnRequ
 	return readEvents(res.body!);
 }
 
-async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<TurnEvent> {
+export const getCards = (slug: string) => call<CardsView>(`${post(slug)}/cards`);
+export const dismissCard = (slug: string, id: string) => call<void>(`${post(slug)}/cards/${id}/dismiss`, send("POST"));
+/** `halfSaved`: the edits and the agent's text are in commits, and Adam's edit of it isn't. */
+export async function acceptCard(slug: string, id: string, edits: PendingEdits, edited?: string): Promise<SaveResult | { halfSaved: string }> {
+	try {
+		return await call<SaveResult>(`${post(slug)}/cards/${id}/accept`, send("POST", { ...edits, edited }));
+	} catch (err) {
+		if (err instanceof ApiError && err.code === "half-saved") return { halfSaved: err.message };
+		throw err;
+	}
+}
+/** Asks one agent about selected text. As `startTurn`: when it throws, nothing was sent. */
+export async function startAsk(slug: string, edits: PendingEdits, ask: AskRequest): Promise<AsyncGenerator<CardEvent>> {
+	const res = await request(`${post(slug)}/ask`, send("POST", { ...edits, ...ask }));
+	return readEvents(res.body!);
+}
+
+export const getHistory = (slug: string) => call<HistoryRow[]>(`${post(slug)}/history`);
+/** Two commits' versions, or without `a` what commit `b` changed. */
+export const getDiff = (slug: string, b: string, a?: string) => call<VersionPair>(`${post(slug)}/diff?${new URLSearchParams({ ...(a ? { a } : {}), b })}`);
+export const restoreVersion = (slug: string, edits: PendingEdits, sha: string) => call<SaveResult>(`${post(slug)}/restore`, send("POST", { ...edits, sha }));
+
+async function* readEvents<T extends TurnEvent | CardEvent>(body: ReadableStream<Uint8Array>): AsyncGenerator<T> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
 	let text = "";
@@ -72,7 +96,7 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Tur
 		for (const block of blocks) {
 			// Not `.`, which stops at a U+2028 in the text.
 			const m = /^event: ([^\n]+)\ndata: ([^\n]+)$/.exec(block);
-			if (m) yield { type: m[1], data: JSON.parse(m[2]!) } as TurnEvent;
+			if (m) yield { type: m[1], data: JSON.parse(m[2]!) } as T;
 		}
 	}
 }

@@ -1,13 +1,14 @@
 // The rich editor: CodeMirror holding the Markdown itself, styled as it reads.
-import { Compartment, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { editorBase, lookOf, TOOLS } from "./markdown.ts";
 
 interface Props {
-	/** The text to start from. Give the editor another `key` to show another text. */
+	/** The text to start from, and to show instead of what's in the editor when `generation` changes. */
 	text: string;
+	generation: number;
 	lineSeparator: string;
 	label: string;
 	empty: string;
@@ -15,13 +16,47 @@ interface Props {
 	/** An agent is writing this text: Adam can read and select it, not change it. */
 	readOnly?: boolean;
 	onChange(text: string): void;
+	/** The selection, the text or where it's laid out changed. */
+	onLayout?(view: EditorView): void;
 	/** Tells which editor the toolbar can use. */
 	onActive(view: EditorView, why: "mounted" | "focused" | "gone"): void;
 }
 
 const lockOf = (readOnly = false) => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
 
+/** Marks a text that came from the server, not from Adam. */
+const received = Annotation.define<true>();
+
+/** Changes only the part that differs, so the scroll position, the cursor and undo stay. A selection it changes ends: Adam didn't select the new text. */
+function show(editor: EditorView, text: string) {
+	const { state } = editor;
+	const old = state.doc;
+	const next = state.toText(text);
+	if (next.eq(old)) return;
+	const [a, b] = [old.toString(), next.toString()];
+	let start = 0;
+	while (start < a.length && start < b.length && a[start] === b[start]) start++;
+	let end = 0;
+	while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+	const changes = state.changes({ from: start, to: a.length - end, insert: next.slice(start, b.length - end) });
+	const { from, to } = state.selection.main;
+	editor.dispatch({
+		changes,
+		...(from < to && start < to && a.length - end > from ? { selection: { anchor: changes.mapPos(to, 1) } } : {}),
+		annotations: [received.of(true), Transaction.addToHistory.of(false)],
+	});
+}
+
+/** The editor. It starts over only for a text with other line endings: CodeMirror can't change those. */
 export function MarkdownEditor(props: Props) {
+	const { generation, lineSeparator } = props;
+	const fixed = useRef({ generation, lineSeparator });
+	if (fixed.current.generation !== generation) fixed.current = { generation, lineSeparator };
+	const eol = fixed.current.lineSeparator;
+	return <OneEditor key={eol} {...props} lineSeparator={eol} />;
+}
+
+function OneEditor(props: Props) {
 	const parent = useRef<HTMLDivElement>(null);
 	const view = useRef<EditorView | null>(null);
 	const look = useRef(new Compartment());
@@ -41,7 +76,8 @@ export function MarkdownEditor(props: Props) {
 					look.current.of(lookOf(source)),
 					lock.current.of(lockOf(readOnly)),
 					EditorView.updateListener.of((update) => {
-						if (update.docChanged) latest.current.onChange(update.state.sliceDoc());
+						if (update.docChanged && !update.transactions.some((t) => t.annotation(received))) latest.current.onChange(update.state.sliceDoc());
+						if (update.docChanged || update.selectionSet || update.geometryChanged) latest.current.onLayout?.(update.view);
 						if (update.focusChanged && update.view.hasFocus) latest.current.onActive(update.view, "focused");
 					}),
 				],
@@ -56,6 +92,9 @@ export function MarkdownEditor(props: Props) {
 		};
 	}, []);
 
+	useLayoutEffect(() => {
+		if (view.current) show(view.current, latest.current.text);
+	}, [props.generation]);
 	useEffect(() => {
 		view.current?.dispatch({ effects: look.current.reconfigure(lookOf(props.source)) });
 	}, [props.source]);

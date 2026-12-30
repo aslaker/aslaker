@@ -17,8 +17,11 @@ import {
 import { isStep, type PendingEdits } from "../shared/post.ts";
 import { agentOptions, agentPrompt, runTurn, shapingPrompt, type QueryFn, type TurnResult } from "./agent.ts";
 import { createClaudeCheck, createClaudeRunner } from "./agents/claude.ts";
+import { askFrom, createCards } from "./agents/cards.ts";
 import { codexRunner } from "./agents/codex.ts";
-import { createTurns, requestFrom, type Limits } from "./agents/turns.ts";
+import { createRunAgent, type Limits } from "./agents/run.ts";
+import { createSlots } from "./agents/slots.ts";
+import { createTurns, requestFrom } from "./agents/turns.ts";
 import {
 	appendTurn,
 	createSession,
@@ -51,7 +54,7 @@ import {
 	type Lookup,
 } from "./handoff.ts";
 import { createGitPort } from "./git.ts";
-import { listPosts, readPost, readVersion } from "./post-files.ts";
+import { listPosts, readHistory, readPost, readVersion, readVersions } from "./post-files.ts";
 import { defaultRun, openDraftPr, type PrStepId, type Runner } from "./pr.ts";
 import { createSaver, type Watcher } from "./saver.ts";
 import {
@@ -145,6 +148,26 @@ function targetFrom(raw: unknown): Target {
 	if (raw === undefined || raw === "all") return "all";
 	if (typeof raw === "string" && (AGENT_IDS as readonly string[]).includes(raw)) return raw as AgentId;
 	throw new StudioError(400, `Unknown target ${JSON.stringify(raw)}: send to "all" or one of ${AGENT_IDS.join(", ")}`);
+}
+
+/** Server-sent events on `res`, for a job that opens them once it has checked the request. `closed` is the page going away. */
+function streamOn(res: ServerResponse) {
+	const closed = new AbortController();
+	res.on("close", () => closed.abort());
+	return {
+		closed: closed.signal,
+		open() {
+			res.writeHead(200, {
+				"Content-Type": "text/event-stream; charset=utf-8",
+				"Cache-Control": "no-cache, no-transform",
+				Connection: "keep-alive",
+			});
+			res.flushHeaders();
+			return ({ type, data }: { type: string; data: object }) => {
+				if (!res.writableEnded && !res.destroyed) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+			};
+		},
+	};
 }
 
 /** The `{ base, files }` of a write. */
@@ -245,7 +268,16 @@ interface Slot {
  *   POST /posts/:slug/keep-partial {base, files}  commit the draft Adam stopped → SaveResult
  *   GET  /posts/:slug/versions/:n    { version, text }: post.md's text in Drafter version n
  *        Those that write: 403 for another post, 409 with `code` "blocked" (git), "disk-changed" or "moved" (stale base).
- *        409 "busy" while an agent replies, for a turn, keep-partial or step
+ *        409 "busy" while an agent replies, for a turn, keep-partial, step, ask, accept or restore
+ *   GET  /posts/:slug/cards          CardsView: the suggestion cards in Revise
+ *   POST /posts/:slug/ask {base, files} plus {agent, from, text} or {retry: <card id>}
+ *                                    commit the edits as human, then ask about the selection → server-sent events, see CardEvent
+ *   POST /posts/:slug/cards/:id/accept {base, files, edited?}   the agent's text as its commit, then Adam's edit of it as his → SaveResult.
+ *                                    500 "half-saved": the first commit was made and the second wasn't
+ *   POST /posts/:slug/cards/:id/dismiss   drop a card (204)
+ *   GET  /posts/:slug/history        HistoryRow[], newest first
+ *   GET  /posts/:slug/diff?a&b       VersionPair, the older side first; without a, what commit b changed
+ *   POST /posts/:slug/restore {base, files, sha}  that version as a new human commit → SaveResult
  *   GET  /state                      StudioState: git and the save badge
  *   GET  /events                     server-sent events, one stream for each tab: see StudioEvent
  *   POST /sync                       push → StudioState
@@ -289,14 +321,10 @@ export function createStudioMiddleware({
 	const git = createGitPort(root, run);
 	const saver = createSaver({ root, git, watcher, idleMs });
 	const claude = createClaudeCheck(root, query as unknown as Parameters<typeof createClaudeCheck>[1]);
-	const turns = createTurns({
-		root,
-		git,
-		saver,
-		claude,
-		runners: { claude: createClaudeRunner({ root, query, info: claude }), codex: codexRunner },
-		limits,
-	});
+	const slots = createSlots();
+	const runAgent = createRunAgent({ root, claude, runners: { claude: createClaudeRunner({ root, query, info: claude }), codex: codexRunner }, limits });
+	const turns = createTurns({ root, git, saver, slots, runAgent });
+	const cards = createCards({ root, git, saver, slots, runAgent });
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
 	/** The steps of each running hand-off or PR retry; cleared with its slot. */
@@ -801,26 +829,25 @@ export function createStudioMiddleware({
 		}
 		const edits = editsFrom(body);
 		if (action === "keep-partial") return sendJson(res, 200, await turns.keepPartial(slug, edits));
-		const closed = new AbortController();
-		res.on("close", () => closed.abort());
-		await turns.run(slug, edits, requestFrom(body), {
-			closed: closed.signal,
-			open() {
-				res.writeHead(200, {
-					"Content-Type": "text/event-stream; charset=utf-8",
-					"Cache-Control": "no-cache, no-transform",
-					Connection: "keep-alive",
-				});
-				res.flushHeaders();
-				return ({ type, data }) => {
-					if (!res.writableEnded && !res.destroyed) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-				};
-			},
-		});
+		if (action === "ask") await cards.ask(slug, edits, askFrom(body), streamOn(res));
+		else await turns.run(slug, edits, requestFrom(body), streamOn(res));
 		res.end();
 	}
 
-	async function route(req: IncomingMessage, res: ServerResponse, path: string) {
+	async function acceptCard(req: IncomingMessage, res: ServerResponse, slug: string, id: string) {
+		const body = await readJson(req);
+		const { edited } = body;
+		if (edited !== undefined && typeof edited !== "string") throw new StudioError(400, "edited has to be text");
+		sendJson(res, 200, await cards.accept(slug, id, editsFrom(body), edited));
+	}
+
+	async function restore(req: IncomingMessage, res: ServerResponse, slug: string) {
+		const body = await readJson(req);
+		if (typeof body.sha !== "string") throw new StudioError(400, "sha has to be the commit to restore");
+		sendJson(res, 200, await cards.restore(slug, editsFrom(body), body.sha));
+	}
+
+	async function route(req: IncomingMessage, res: ServerResponse, path: string, search: URLSearchParams) {
 		const method = req.method ?? "GET";
 		if (method === "GET" && path === "/state") return sendJson(res, 200, await saver.state({ lookUp: true }));
 		if (method === "GET" && path === "/events") return events(res);
@@ -830,8 +857,28 @@ export function createStudioMiddleware({
 		}
 		const w = /^\/posts\/([^/]+)\/(buffer|save|step)$/.exec(path);
 		if (w && method === (w[2] === "buffer" ? "PUT" : "POST")) return write(req, res, decoded(w[1]!), w[2]!);
-		const a = /^\/posts\/([^/]+)\/(turn|stop|keep-partial)$/.exec(path);
+		const a = /^\/posts\/([^/]+)\/(turn|ask|stop|keep-partial)$/.exec(path);
 		if (a && method === "POST") return agents(req, res, decoded(a[1]!), a[2]!);
+		const c = /^\/posts\/([^/]+)\/cards\/([\w-]+)\/(accept|dismiss)$/.exec(path);
+		if (c && method === "POST") {
+			if (c[3] === "accept") return acceptCard(req, res, decoded(c[1]!), c[2]!);
+			req.resume();
+			await cards.dismiss(decoded(c[1]!), c[2]!);
+			res.writeHead(204).end();
+			return;
+		}
+		const h = /^\/posts\/([^/]+)\/(cards|history|diff|restore)$/.exec(path);
+		if (h) {
+			const slug = decoded(h[1]!);
+			if (method === "POST" && h[2] === "restore") return restore(req, res, slug);
+			if (method === "GET" && h[2] === "cards") return sendJson(res, 200, await cards.view(slug));
+			if (method === "GET" && h[2] === "history") return sendJson(res, 200, await readHistory(root, slug, git));
+			if (method === "GET" && h[2] === "diff") {
+				const b = search.get("b");
+				if (!b) throw new StudioError(400, "b has to be a commit of the post");
+				return sendJson(res, 200, await readVersions(root, slug, { a: search.get("a") ?? undefined, b }, git));
+			}
+		}
 		const t = /^\/posts\/([^/]+)\/thread$/.exec(path);
 		if (t && method === "GET") return sendJson(res, 200, await turns.view(decoded(t[1]!)));
 		const v = /^\/posts\/([^/]+)\/versions\/(\d{1,6})$/.exec(path);
@@ -886,7 +933,7 @@ export function createStudioMiddleware({
 		const url = new URL(req.url ?? "/", "http://studio.invalid");
 		if (url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return next();
 		if (!sameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests aren't allowed" });
-		route(req, res, url.pathname.slice(PREFIX.length)).catch((err: unknown) => {
+		route(req, res, url.pathname.slice(PREFIX.length), url.searchParams).catch((err: unknown) => {
 			if (!(err instanceof StudioError)) console.error(`[writing-studio] ${req.method} ${url.pathname} failed:`, err);
 			if (res.headersSent || res.destroyed) {
 				res.end();

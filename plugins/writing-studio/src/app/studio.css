@@ -557,7 +557,10 @@ button.ws-badge {
 }
 
 /* Post workspace */
+/* Its own layers stay under the top bar's, where the History drawer is. */
 .ws-workspace {
+	position: relative;
+	z-index: 0;
 	flex: 1;
 	display: flex;
 	min-height: 0;
@@ -1065,6 +1068,441 @@ button.ws-badge {
 
 .ws-app [hidden] {
 	display: none;
+}
+
+/* Revise: the text with its cards on the right. */
+.ws-pane--cards {
+	container: ws-pane / inline-size;
+}
+
+.ws-pane--cards .ws-file {
+	position: relative;
+}
+
+/* Beside the text there's room for a card only in a wide pane: else the text
+   moves left. 284px is a card and its gap, less the padding on the right. */
+@container ws-pane (max-width: 1310px) {
+	.ws-pane--cards .ws-column {
+		width: min(68ch, 100% - 284px);
+		margin: 0;
+	}
+}
+
+.ws-layer {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	font-size: 14px;
+}
+
+.ws-layer > * {
+	pointer-events: auto;
+}
+
+.ws-ask {
+	position: absolute;
+	z-index: 2;
+	left: 0;
+	display: flex;
+	gap: 2px;
+	padding: 3px;
+	border: 1px solid var(--ws-line-strong);
+	border-radius: 8px;
+	background: var(--ws-raised);
+	box-shadow: 0 2px 6px #0008;
+}
+
+.ws-app .ws-ask-button {
+	height: 28px;
+	padding: 0 9px;
+	border-color: transparent;
+}
+
+.ws-ask .ws-tip-text {
+	left: 0;
+	transform: none;
+}
+
+.ws-suggestion {
+	position: absolute;
+	z-index: 1;
+	left: calc(100% + 24px);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	width: 284px;
+	padding: 12px;
+	border: 1px solid var(--ws-line-strong);
+	border-radius: 10px;
+	background: var(--ws-panel);
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+
+.ws-suggestion-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--ws-muted);
+}
+
+.ws-suggestion-head .ws-chip {
+	color: var(--ws-body);
+}
+
+.ws-stale {
+	color: var(--ws-warning);
+}
+
+.ws-suggestion--stale .ws-change {
+	color: var(--ws-muted);
+}
+
+.ws-change {
+	max-height: 320px;
+	overflow: auto;
+	white-space: pre-wrap;
+}
+
+.ws-reason {
+	font-size: 13px;
+	color: var(--ws-muted);
+	white-space: pre-wrap;
+}
+
+.ws-suggestion .ws-gate-line,
+.ws-suggestion .ws-problem {
+	font-size: 12px;
+}
+
+.ws-app .ws-suggestion textarea {
+	width: 100%;
+	min-height: 120px;
+	max-height: 400px;
+	padding: 8px 10px;
+	border: 1px solid var(--ws-line-strong);
+	border-radius: 6px;
+	resize: vertical;
+	field-sizing: content;
+	background: var(--ws-raised);
+	color: var(--ws-strong);
+	font: 400 14px/1.5 Inter, system-ui, sans-serif;
+}
+
+.ws-suggestion-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.ws-app .ws-suggestion-actions .ws-button {
+	height: 28px;
+	padding: 0 10px;
+}
+
+/* Changed words. The line through or under them says the same without color. */
+.ws-app ins {
+	background: #052e16;
+	color: #86efac;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.ws-app del {
+	background: #450a0a;
+	color: #fca5a5;
+	text-decoration: line-through;
+}
+
+/* Revise's rail, closed and lying over the pane. */
+.ws-strip {
+	position: relative;
+	z-index: 2;
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	width: 52px;
+	padding: 10px 0;
+	border-left: 1px solid var(--ws-line);
+	background: var(--ws-panel);
+}
+
+.ws-app .ws-strip > .ws-button {
+	padding: 0 8px;
+}
+
+.ws-strip .ws-tip-text {
+	top: 50%;
+	right: calc(100% + 8px);
+	left: auto;
+	transform: translateY(-50%);
+}
+
+.ws-app .ws-mark-button {
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 2px solid var(--ws-muted);
+	border-radius: 9999px;
+	background: var(--ws-raised);
+	color: var(--ws-strong);
+	font: 600 12px Inter, system-ui, sans-serif;
+	cursor: pointer;
+}
+
+.ws-app .ws-mark-button--drafter { border-color: #38bdf8; }
+.ws-app .ws-mark-button--clio { border-color: #a78bfa; }
+.ws-app .ws-mark-button--editor { border-color: #2dd4bf; }
+.ws-app .ws-mark-button--skeptic { border-color: #fb923c; }
+
+.ws-rail--over {
+	position: absolute;
+	z-index: 1;
+	top: 0;
+	right: 52px;
+	bottom: 0;
+	box-shadow: -16px 0 48px #000c;
+}
+
+/* History */
+.ws-filters {
+	display: flex;
+	gap: 6px;
+}
+
+.ws-drawer > .ws-note:empty {
+	display: none;
+}
+
+.ws-commits {
+	flex: 1 1 46%;
+	min-height: 0;
+	margin: 0 -8px;
+	padding: 0;
+	overflow: auto;
+	list-style: none;
+}
+
+.ws-app .ws-commit {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+	padding: 9px 10px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ws-body);
+	font: 400 14px/1.5 Inter, system-ui, sans-serif;
+	text-align: left;
+	cursor: pointer;
+	user-select: none;
+}
+
+.ws-app .ws-commit:focus-visible {
+	outline-offset: -2px;
+}
+
+.ws-app .ws-commit:is(:hover, [aria-pressed='true']) {
+	background: var(--ws-raised);
+}
+
+.ws-app .ws-commit[aria-pressed='true'] {
+	box-shadow: inset 3px 0 var(--ws-strong);
+}
+
+.ws-commit-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	font-size: 12px;
+	color: var(--ws-muted);
+}
+
+.ws-commit-line .ws-chip {
+	min-width: 0;
+	color: var(--ws-body);
+}
+
+.ws-commit-step {
+	flex: none;
+	padding: 2px 9px;
+	border-radius: 9999px;
+	background: var(--ws-line-strong);
+	color: var(--ws-body);
+}
+
+.ws-your-edit {
+	flex: none;
+	color: var(--ws-body);
+}
+
+.ws-commit-when {
+	flex: none;
+	margin-left: auto;
+}
+
+.ws-commit-line .ws-commit-subject {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 14px;
+	color: var(--ws-strong);
+}
+
+.ws-pushed,
+.ws-unpushed {
+	width: 62px;
+	text-align: right;
+	color: var(--ws-secondary);
+}
+
+.ws-unpushed {
+	color: var(--ws-warning);
+}
+
+.ws-selected {
+	flex: 1 1 54%;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	margin: 0 -16px -16px;
+	border-top: 1px solid var(--ws-line-strong);
+	background: var(--ws-base);
+}
+
+.ws-selected-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 16px;
+}
+
+.ws-app .ws-selected h3 {
+	margin: 0;
+	font: 400 13px var(--ws-code);
+	color: var(--ws-strong);
+}
+
+.ws-selected-head > .ws-button {
+	margin-left: auto;
+}
+
+.ws-toggle {
+	display: flex;
+	padding: 2px;
+	border-radius: 6px;
+	background: var(--ws-panel);
+}
+
+.ws-app .ws-toggle .ws-button {
+	height: 26px;
+	padding: 0 10px;
+	border-color: transparent;
+	background: transparent;
+	font-size: 12px;
+}
+
+.ws-app .ws-toggle .ws-button[aria-pressed='true'] {
+	background: var(--ws-line-strong);
+}
+
+.ws-selected-note {
+	padding: 0 16px 8px;
+	font-size: 12px;
+	color: var(--ws-muted);
+}
+
+.ws-selected-note--warning {
+	color: var(--ws-warning);
+}
+
+.ws-app .ws-selected-note.ws-problem {
+	color: var(--ws-danger);
+}
+
+.ws-diff {
+	flex: 1;
+	min-height: 0;
+	padding: 14px 16px 24px;
+	overflow: auto;
+	border-top: 1px solid var(--ws-line);
+}
+
+.ws-app .ws-diff:focus-visible {
+	outline-offset: -2px;
+}
+
+.ws-diff-file {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.ws-diff-file + .ws-diff-file {
+	margin-top: 24px;
+}
+
+.ws-app .ws-diff-file h4 {
+	margin: 0;
+	font-weight: 400;
+	color: var(--ws-muted);
+}
+
+.ws-diff-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ws-app .ws-diff-fields li {
+	font-size: 13px;
+}
+
+.ws-diff-note {
+	font-size: 12px;
+	color: var(--ws-muted);
+}
+
+.ws-diff-prose {
+	font-size: 15px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ws-diff-lines {
+	font: 400 12.5px/1.6 var(--ws-code);
+}
+
+.ws-diff-line {
+	display: flex;
+	gap: 8px;
+	padding: 1px 8px;
+}
+
+.ws-diff-line > :last-child {
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ws-diff-line--ins { background: #052e16; color: #86efac; }
+.ws-diff-line--del { background: #450a0a; color: #fca5a5; }
+
+/* The sign in front of the line already says which it is. */
+.ws-app .ws-diff-line :is(ins, del) {
+	background: none;
+	text-decoration: none;
 }
 
 .ws-drawer {

@@ -19,14 +19,17 @@ import {
 	type Step,
 } from "../shared/post.ts";
 import { AgentRail } from "./AgentRail.tsx";
-import { getPost } from "./api.ts";
+import { getPost, restoreVersion } from "./api.ts";
 import { editedFiles, fieldOf, lineEnding, textOf, type Editing } from "./editing.ts";
 import { MarkdownEditor, Toolbar } from "./Editor.tsx";
 import { useGit } from "./git.tsx";
+import { History, type Restoring } from "./History.tsx";
 import { useLeaveGuard, useLoad } from "./hooks.ts";
-import { CopyCommand, CopyStart, FrontMatterError, History, LoadError, ProvenanceLine, TopBar, useBadge } from "./parts.tsx";
+import { CopyCommand, CopyStart, FrontMatterError, LoadError, ProvenanceLine, TopBar, useBadge } from "./parts.tsx";
+import { ReviseLayer } from "./Revise.tsx";
 import { ShapeCard } from "./ShapeCard.tsx";
 import { useAgents, type Agents } from "./useAgents.ts";
+import { useCards, type Cards } from "./useCards.ts";
 import { useEditing, type PostEditing } from "./useEditing.ts";
 import { VersionPreview, VersionStrip } from "./VersionStrip.tsx";
 
@@ -173,9 +176,8 @@ const gateOf = (step: Step, editing: Editing) =>
 /** Who entering Shape sends the post to (REQ-54). "" until the settings are known. */
 const shapeNotice = ({ thread }: Agents) => (thread ? sendNotice(agentsOf("shape"), thread.settings) : "");
 
-function StepFooter({ post, step, blocked, agents }: { post: PostEditing; step: Step; blocked: boolean; agents: Agents }) {
+function StepFooter({ post, step, blocked, agents, replying }: { post: PostEditing; step: Step; blocked: boolean; agents: Agents; replying: boolean }) {
 	const { git } = useGit();
-	const { replying } = agents;
 	const next = STEPS[STEPS.indexOf(step) + 1];
 	if (!next) return null;
 	const { view } = post.editing;
@@ -198,25 +200,51 @@ function StepFooter({ post, step, blocked, agents }: { post: PostEditing; step: 
 	);
 }
 
-function EditPost({ post, step, agents, onRetry }: { post: PostEditing; step: Step; agents: Agents; onRetry(): void }) {
+interface EditProps {
+	post: PostEditing;
+	step: Step;
+	agents: Agents;
+	cards: Cards;
+	/** The text is being replaced: Adam can't type in it for now. */
+	locked: boolean;
+	onRetry(): void;
+}
+
+function EditPost({ post, step, agents, cards, locked, onRetry }: EditProps) {
 	const [active, setActive] = useState<EditorView | null>(null);
 	const [source, setSource] = useState(false);
 	const [opened, setOpened] = useState<number | null>(null);
 	const { editing } = post;
 	const { view } = editing;
 	const version = step === "draft" ? view.versions.find((v) => v.n === opened) : undefined;
-	const locked = agents.locked;
 	const files = filesOfStep(step, view.files);
 	const main = files[0]!;
 	const badge = useBadge({ slug: view.slug, unsaved: post.dirty });
 	const onActive = useCallback((editor: EditorView, why: "mounted" | "focused" | "gone") => {
 		setActive((now) => (why === "focused" ? editor : why === "mounted" ? (now ?? editor) : now === editor ? null : now));
 	}, []);
+	const onLayout = useRef<(() => void) | null>(null);
+	// After a card is gone, so is the button that had the focus.
+	const { left } = cards;
+	const seen = useRef(left);
+	useEffect(() => {
+		if (seen.current === left || locked) return;
+		seen.current = left;
+		active?.focus();
+	}, [left, locked, active]);
+	const revising = step === "revise" && main === "post.md";
+	const blocked = badge !== null && cantSave(badge);
+	const off = blocked ? badge.text : post.theirs ? "Choose between your edits and the files on disk first" : post.busy || locked ? "The post is being saved" : agents.thread ? null : agents.error;
 	return (
-		<main className="ws-pane">
+		<main className={revising ? "ws-pane ws-pane--cards" : "ws-pane"}>
 			<Toolbar view={locked || version ? null : active} source={source} onSource={setSource} />
 			<SaveProblem post={post} unsaved={post.dirty} onRetry={onRetry} />
 			<Conflict post={post} />
+			{revising && cards.error && (
+				<p role="alert" className="ws-line ws-line--danger">
+					{cards.error}
+				</p>
+			)}
 			{step === "draft" && <VersionStrip versions={view.versions} open={version ? opened : null} onOpen={setOpened} drafting={agents.drafting} />}
 			<div className="ws-scroll">
 				<div className="ws-column">
@@ -229,10 +257,11 @@ function EditPost({ post, step, agents, onRetry }: { post: PostEditing; step: St
 					)}
 					{version && <VersionPreview slug={view.slug} version={version} onClose={() => setOpened(null)} />}
 					{files.map((name) => (
-						<section key={`${name}-${post.generation}`} className="ws-file" hidden={version !== undefined}>
+						<section key={name} className="ws-file" hidden={version !== undefined}>
 							{files.length > 1 && <h2 className="ws-mono">{name}</h2>}
 							<MarkdownEditor
 								text={textOf(editing, name)}
+								generation={post.generation}
 								lineSeparator={lineEnding(editing.parts[name])}
 								label={name}
 								empty={`${name} has no text yet.`}
@@ -240,7 +269,9 @@ function EditPost({ post, step, agents, onRetry }: { post: PostEditing; step: St
 								readOnly={locked}
 								onChange={(text) => post.type(name, text)}
 								onActive={onActive}
+								onLayout={revising ? () => onLayout.current?.() : undefined}
 							/>
+							{revising && <ReviseLayer view={active} editing={editing} cards={cards} thread={agents.thread} off={off} onLayout={onLayout} tell={post.tell} />}
 						</section>
 					))}
 				</div>
@@ -260,7 +291,7 @@ function EditPost({ post, step, agents, onRetry }: { post: PostEditing; step: St
 					Save <span className="ws-mono">⌘S</span>
 				</button>
 			</div>
-			<StepFooter post={post} step={step} blocked={badge !== null && cantSave(badge)} agents={agents} />
+			<StepFooter post={post} step={step} blocked={blocked} agents={agents} replying={agents.replying || cards.asking} />
 		</main>
 	);
 }
@@ -273,7 +304,7 @@ function pushesOf(git: GitState | null, dirty: boolean) {
 
 function OpenPost({ loaded }: { loaded: PostView }) {
 	const post = useEditing(loaded);
-	const { git, refresh } = useGit();
+	const { git, refresh, take } = useGit();
 	const { view } = post.editing;
 	// Once open for editing, a post stays open: a rebase or a detached HEAD never takes the editor away.
 	const [writable, setWritable] = useState(loaded.readOnly === false);
@@ -291,6 +322,8 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 	const editable = writable && (post.dirty || !showsRaw(view));
 	const step = view.step ?? "seed";
 	const agents = useAgents(view.slug, editable ? step : null, post);
+	const cards = useCards(view.slug, editable && step === "revise", post);
+	const replying = agents.replying || cards.asking;
 	const { ask } = agents;
 	// Asked once each time this page enters Shape, so a reload never asks again (REQ-36).
 	const { enteredShape } = post;
@@ -300,7 +333,38 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 		askedFor.current = enteredShape;
 		void ask({ opening: true });
 	});
-	useLeaveGuard(editable && post.dirty, post.unkept);
+	// Adam's text in a card is only in this tab.
+	useLeaveGuard(editable && (post.dirty || cards.typed), post.unkept || cards.typed);
+	const badge = useBadge({ slug: view.slug, unsaved: editable ? post.dirty : undefined });
+	const [restoringNow, setRestoringNow] = useState(false);
+	const restoring: Restoring = {
+		off: !writable
+			? view.readOnly
+				? readOnlyText(view.readOnly)
+				: "Read-only"
+			: badge && cantSave(badge)
+				? badge.text
+				: replying
+					? "An agent is still replying. Stop it, or wait until it's done"
+					: post.theirs
+						? "Choose between your edits and the files on disk first"
+						: post.busy || cards.saving
+							? "The post is being saved"
+							: null,
+		unsaved: post.dirty || Boolean(git?.dirty),
+		async run(sha) {
+			setRestoringNow(true);
+			try {
+				const result = await post.withEdits((edits) => restoreVersion(view.slug, edits, sha));
+				if (!result) throw new Error("the post changed or was being saved. Check it, then try again");
+				take(result.state);
+				post.tell(result.sha ? `Restored as ${result.sha.slice(0, 7)}` : "");
+				return result.sha ?? null;
+			} finally {
+				setRestoringNow(false);
+			}
+		},
+	};
 	const onRetry = () => void (post.dirty || post.error ? post.retry() : refresh());
 	const unsaved = editable ? post.dirty : undefined;
 	return (
@@ -314,14 +378,14 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 				onSave={editable ? () => void post.save() : undefined}
 				moves={
 					editable
-						? { back: (to) => void post.step(to), busy: post.busy || post.theirs !== null || agents.replying, pushes: pushesOf(git, post.dirty), shapeNotice: shapeNotice(agents) }
+						? { back: (to) => void post.step(to), busy: post.busy || post.theirs !== null || replying, pushes: pushesOf(git, post.dirty), shapeNotice: shapeNotice(agents) }
 						: undefined
 				}
 			>
-				<History slug={view.slug} />
+				<History post={view} restoring={restoring} />
 			</TopBar>
 			<div className="ws-workspace">
-				{editable ? <EditPost key={step} post={post} step={step} agents={agents} onRetry={onRetry} /> : <ReadOnlyPost post={view} note={post.note} />}
+				{editable ? <EditPost key={step} post={post} step={step} agents={agents} cards={cards} locked={agents.locked || cards.saving !== null || restoringNow} onRetry={onRetry} /> : <ReadOnlyPost post={view} note={post.note} />}
 				<AgentRail
 					agents={agents}
 					step={editable ? step : null}

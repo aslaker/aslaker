@@ -19,6 +19,7 @@ const PAGE_PACKAGES = [
 	"@codemirror/state",
 	"@codemirror/view",
 	"@lezer/highlight",
+	"diff",
 	"yaml",
 ];
 

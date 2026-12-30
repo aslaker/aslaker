@@ -1,6 +1,6 @@
 // The agent rail: the roster with each agent's setting, the thread, and the
 // composer with the send notice.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { AGENT_IDS, type AgentId, type Target } from "../server/types.ts";
 import {
@@ -10,6 +10,7 @@ import {
 	canRetry,
 	NO_AGENTS,
 	sendNotice,
+	settingText,
 	splitProposals,
 	type AgentSetting,
 	type Reply,
@@ -38,7 +39,7 @@ function Roster({ agents: { thread } }: { agents: Agents }) {
 	);
 }
 
-const GateLine = ({ sha }: { sha: string }) => (
+export const GateLine = ({ sha }: { sha: string }) => (
 	<p className="ws-gate-line">
 		Saved your edits first (<span className="ws-mono">{sha7(sha)}</span>)
 	</p>
@@ -181,7 +182,48 @@ interface RailProps {
 	blocked: boolean;
 }
 
-export function AgentRail({ agents, step, readOnly, blocked }: RailProps) {
+/** Revise's rail: a strip, until Adam opens it over the pane. Agents are asked from the text there. */
+function ReviseRail(props: RailProps) {
+	const [open, setOpen] = useState(false);
+	const id = useId();
+	const { thread } = props.agents;
+	return (
+		<>
+			<aside aria-label="Agents, collapsed" className="ws-strip">
+				<button type="button" className="ws-button" aria-label="Agents" title={open ? "Close agents" : "Open agents"} aria-expanded={open} onClick={() => setOpen(!open)}>
+					<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+						<rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+						<path d={open ? "M10 2.5v11M5 6l2 2-2 2" : "M10 2.5v11M7 6 5 8l2 2"} />
+					</svg>
+				</button>
+				{AGENT_IDS.map((agent) => {
+					const result = thread?.settings[agent];
+					return (
+						<span key={agent} className="ws-tip">
+							<button type="button" className={`ws-mark-button ws-mark-button--${agent}`} aria-label={AGENT_NAMES[agent]} aria-describedby={`${id}-${agent}`} onClick={() => setOpen(true)}>
+								{AGENT_NAMES[agent][0]}
+							</button>
+							<span role="tooltip" id={`${id}-${agent}`} className="ws-tip-text">
+								{AGENT_NAMES[agent]}
+								{result && (
+									<>
+										{" · "}
+										{"setting" in result ? <span className="ws-mono">{settingText(result.setting)}</span> : <Coded>{result.error.message}</Coded>}
+									</>
+								)}
+							</span>
+						</span>
+					);
+				})}
+			</aside>
+			{open && <Rail {...props} />}
+		</>
+	);
+}
+
+export const AgentRail = (props: RailProps) => (props.step === "revise" ? <ReviseRail {...props} /> : <Rail {...props} />);
+
+function Rail({ agents, step, readOnly, blocked }: RailProps) {
 	const { thread, replying, error, said } = agents;
 	const [message, setMessage] = useState("");
 	const [picked, setPicked] = useState<Target>("all");
@@ -206,7 +248,7 @@ export function AgentRail({ agents, step, readOnly, blocked }: RailProps) {
 
 	const keepId = keepableRound(rounds);
 	return (
-		<aside aria-label="Agents" className="ws-rail">
+		<aside aria-label="Agents" className={step === "revise" ? "ws-rail ws-rail--over" : "ws-rail"}>
 			<h2>Agents</h2>
 			<Roster agents={agents} />
 			<ol className="ws-thread" aria-label="Thread" ref={list} tabIndex={rounds.length ? 0 : undefined}>
@@ -230,7 +272,7 @@ export function AgentRail({ agents, step, readOnly, blocked }: RailProps) {
 					Ask Clio and the Skeptic for proposals
 				</button>
 			)}
-			<div className="ws-agents" role="group" aria-label="Send to">
+			{step !== "revise" && <div className="ws-agents" role="group" aria-label="Send to">
 				{(["all", ...AGENT_IDS] as const).map((id) => {
 					const off = reason ?? (id === "all" || team.includes(id) ? undefined : `${AGENT_NAMES[id]} works in Draft`);
 					return (
@@ -250,8 +292,10 @@ export function AgentRail({ agents, step, readOnly, blocked }: RailProps) {
 						</span>
 					);
 				})}
-			</div>
-			{reason ? (
+			</div>}
+			{step === "revise" ? (
+				<p>In Revise, select text to ask an agent</p>
+			) : reason ? (
 				<p id="ws-agents-reason">{reason}</p>
 			) : (
 				<form

@@ -37,9 +37,9 @@ const onePost = (before: readonly string[], paths: readonly string[] | null) =>
 /** Revisions and refs, none of which can be taken for an option. */
 const revisions = (before: readonly string[], paths: readonly string[] | null) => !paths && before.every((a) => /^[\w./@{}-]+$/.test(a));
 
-/** One post's post.md in one commit, and nothing else of the repo. */
+/** One of a post's files in one commit, and nothing else of the repo. */
 const postInCommit = (before: readonly string[], paths: readonly string[] | null) =>
-	!paths && before.length === 1 && /^[0-9a-f]{40,64}:posts\/[a-z0-9][a-z0-9-]*\/post\.md$/.test(before[0]!);
+	!paths && before.length === 1 && /^[0-9a-f]{40,64}:posts\/[a-z0-9][a-z0-9-]*\/(?:post|seed|notes)\.md$/.test(before[0]!);
 
 /**
  * The commands the studio may run, each with every option it may use. An
@@ -51,7 +51,7 @@ const RULES: Record<string, Record<string, Rule>> = {
 		"rev-parse": { flags: ["--verify", "--quiet", "--show-toplevel"], values: ["--git-path"], operands: revisions },
 		// With two names, or with -d, symbolic-ref writes.
 		"symbolic-ref": { flags: ["--quiet", "--short"], operands: (before, paths) => !paths && before.length === 1 },
-		"rev-list": { flags: ["--count"], operands: revisions },
+		"rev-list": { flags: ["--count", "--not", "--remotes=origin"], operands: revisions },
 		"ls-files": { flags: ["--unmerged"], operands: none },
 		log: {
 			flags: ["--no-merges", "--date-order", "-M", "--name-status", "--no-color", "--walk-reflogs", "--date=iso-strict", "--max-count=50"],
@@ -153,6 +153,8 @@ export interface Commit {
 	agent: string;
 	step: string;
 	post: string;
+	/** The commit before it. Null for the first one. */
+	parent: string | null;
 	/** Paths the commit touches, from the repo root. `from` is a rename's old path. */
 	files: { path: string; from?: string }[];
 }
@@ -184,7 +186,9 @@ export interface GitReader {
 	head(): Promise<string | null>;
 	/** Every non-merge commit on HEAD, newest first. Empty before the first commit. */
 	commits(): Promise<Commit[]>;
-	/** A post.md, by its path from the root, as a commit has it. Null when it isn't there. */
+	/** The commits on HEAD that no ref of origin has. */
+	unpushed(): Promise<Set<string>>;
+	/** A post's file, by its path from the root, as a commit has it. Null when it isn't there. */
 	show(sha: string, path: string): Promise<string | null>;
 }
 
@@ -220,13 +224,14 @@ const FORMAT = `%x1E${[
 	"%aI",
 	"%s",
 	...["Studio-Author", "Studio-Agent", "Studio-Step", "Studio-Post"].map(trailer),
+	"%P",
 ].join("%x1F")}%x1F`;
 
 const failed = (command: string, out: RunResult) =>
 	new Error(`git ${command} exited with code ${out.code}${out.stderr.trim() ? `: ${out.stderr.trim().split("\n")[0]}` : ""}`);
 
 function parseCommit(record: string): Commit {
-	const [sha = "", gitAuthor = "", at = "", subject = "", author = "", agent = "", step = "", post = "", names = ""] = record.split(FIELD);
+	const [sha = "", gitAuthor = "", at = "", subject = "", author = "", agent = "", step = "", post = "", parents = "", names = ""] = record.split(FIELD);
 	const last = (values: string) => values.split(VALUE).map((v) => v.trim()).filter(Boolean).at(-1) ?? "";
 	const files = names.split("\n").flatMap((line) => {
 		// "M<tab>path", or "R100<tab>old<tab>new".
@@ -234,7 +239,7 @@ function parseCommit(record: string): Commit {
 		if (!status || !first) return [];
 		return [second === undefined ? { path: first } : { path: second, from: first }];
 	});
-	return { sha, gitAuthor, at, subject, author: last(author).toLowerCase(), agent: last(agent), step: last(step), post: last(post), files };
+	return { sha, gitAuthor, at, subject, author: last(author).toLowerCase(), agent: last(agent), step: last(step), post: last(post), parent: parents.split(" ")[0] || null, files };
 }
 
 const OFFLINE =
@@ -506,6 +511,12 @@ export function createGitPort(root: string, run: Runner): GitPort {
 			if (out.code !== 0) throw failed("log", out);
 			return out.stdout.split(RECORD).slice(1).map(parseCommit);
 		},
+		async unpushed() {
+			if ((await head()) === null) return new Set();
+			const out = await git("rev-list", "HEAD", "--not", "--remotes=origin");
+			if (out.code !== 0) throw failed("rev-list", out);
+			return new Set(out.stdout.split("\n").filter(Boolean));
+		},
 		async show(sha, file) {
 			const out = await git("show", "--no-textconv", `${sha}:${file}`);
 			return out.code === 0 ? out.stdout : null;
@@ -567,23 +578,35 @@ export function createGitPort(root: string, run: Runner): GitPort {
 
 const folderOf = (path: string) => /^posts\/([^/]+)\//.exec(path)?.[1];
 
+/** A commit of a post, and what the post's folder was called after it and before it. */
+export interface TrailStep {
+	commit: Commit;
+	folder: string;
+	before: string;
+}
+
 /**
  * The commits of one post, newest first, out of every commit (AD-5): those
  * that touch its folder or carry `Studio-Post` with its slug. A commit that
  * renamed the folder (/start-writing does, once) continues the walk under the
  * old name, unless that name is still a post of its own.
  */
-export function postHistory(slug: string, commits: readonly Commit[], folders: readonly string[]): Commit[] {
+export function postTrail(slug: string, commits: readonly Commit[], folders: readonly string[]): TrailStep[] {
 	let name = slug;
-	const history: Commit[] = [];
+	const trail: TrailStep[] = [];
 	for (const c of commits) {
 		if (c.post !== name && !c.files.some((f) => folderOf(f.path) === name || (f.from && folderOf(f.from) === name))) continue;
-		history.push(c);
 		const old = c.files
 			.filter((f) => f.from && folderOf(f.path) === name)
 			.map((f) => folderOf(f.from!))
 			.find((o) => o && o !== name && !folders.includes(o));
+		trail.push({ commit: c, folder: name, before: old ?? name });
 		if (old) name = old;
 	}
-	return history;
+	return trail;
 }
+
+export const postHistory = (slug: string, commits: readonly Commit[], folders: readonly string[]) => postTrail(slug, commits, folders).map(({ commit }) => commit);
+
+/** True when the commit changed a file in the post's folder, and doesn't only name the post in a trailer. */
+export const touchesPost = ({ commit, folder }: TrailStep) => commit.files.some((f) => folderOf(f.path) === folder || (f.from !== undefined && folderOf(f.from) === folder));

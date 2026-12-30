@@ -21,7 +21,7 @@ import { LIST_URL, linkTo, useShortcuts } from "./hooks.ts";
 const KNOWN_AGENTS = ["drafter", "clio", "editor", "skeptic"];
 
 /** The author color for a source. Outside agents such as Duet share one. */
-function sourceTone(p: Provenance | null) {
+export function sourceTone(p: Pick<Provenance, "kind" | "author"> | null) {
 	if (!p || p.kind === "outside") return "unlabeled";
 	if (p.kind === "human") return "human";
 	const agent = p.author.toLowerCase();
@@ -121,7 +121,7 @@ export const Setting = ({ setting, file }: { setting: AgentSetting; file?: strin
 );
 
 /** Closes on Escape, and gives focus back to what opened it. */
-function useEscape(open: boolean, close: () => void, trigger: RefObject<HTMLElement | null>) {
+export function useEscape(open: boolean, close: () => void, trigger: RefObject<HTMLElement | null>) {
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (e: KeyboardEvent) => {
@@ -360,62 +360,6 @@ export function TopBar({ title, step, moves, onSave, children, ...badge }: TopBa
 				{children}
 			</div>
 		</header>
-	);
-}
-
-/**
- * The History button and its drawer. The button works on every post,
- * read-only ones included; ST-5 fills the drawer with the post's commits.
- */
-export function History({ slug }: { slug: string }) {
-	const [open, setOpen] = useState(false);
-	const trigger = useRef<HTMLButtonElement>(null);
-	const closeButton = useRef<HTMLButtonElement>(null);
-	useEscape(open, () => setOpen(false), trigger);
-	useEffect(() => {
-		if (open) closeButton.current?.focus();
-	}, [open]);
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key.toLowerCase() !== "h" || e.metaKey || e.ctrlKey || e.altKey) return;
-			if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]")) return;
-			setOpen(!open);
-			if (open) trigger.current?.focus();
-		};
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	}, [open]);
-	return (
-		<>
-			<button type="button" ref={trigger} className="ws-button" aria-expanded={open} aria-keyshortcuts="H" onClick={() => setOpen(!open)}>
-				<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
-					<circle cx="8" cy="8" r="6.2" />
-					<path d="M8 4.5V8l2.5 1.5" />
-				</svg>
-				<span className="ws-wide-label">History</span>
-			</button>
-			{open && (
-				<aside role="dialog" aria-label="History" className="ws-drawer">
-					<div className="ws-drawer-head">
-						<h2>History</h2>
-						<button
-							type="button"
-							ref={closeButton}
-							className="ws-button"
-							onClick={() => {
-								setOpen(false);
-								trigger.current?.focus();
-							}}
-						>
-							Close
-						</button>
-					</div>
-					<p>
-						The commits that touch <span className="ws-mono">posts/{slug}/</span> will show here once ST-5 ships.
-					</p>
-				</aside>
-			)}
-		</>
 	);
 }
 

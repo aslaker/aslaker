@@ -362,6 +362,68 @@ describe("history", () => {
 	});
 });
 
+describe("History", () => {
+	const human = ["Studio-Author: human", "Studio-Step: Revise", "Studio-Post: a"];
+	const shas = async (repo: Awaited<ReturnType<typeof makeRepo>>) => (await repo.git("log", "--format=%H")).stdout.trim().split("\n");
+
+	it("lists agent, human, outside and unpushed commits, newest first (REQ-55, REQ-55.1, REQ-56)", async () => {
+		const repo = await makeRepo("blog/a");
+		await repo.write({ "a/post.md": post("A") });
+		await repo.commit(1, duet("a", "draft"));
+		await repo.write({ "a/post.md": post("A", "ready", "Mine.") });
+		await repo.commit(2, human);
+		// A ref of origin with a slash in it, as a pushed blog branch is.
+		await repo.git("update-ref", "refs/remotes/origin/blog/a", "HEAD");
+		await repo.write({ "a/notes.md": "Notes" });
+		await repo.commit(3);
+		await repo.write({ "b/post.md": post("B") });
+		await repo.commit(4);
+		// Names the post and touches nothing in its folder.
+		await repo.commit(5, human);
+
+		const res = await (await serve(repo.root))("/posts/a/history");
+		expect(res.status).toBe(200);
+		const [, , third, second, first] = await shas(repo);
+		expect(await res.json()).toEqual([
+			{ sha: third, at: expect.stringMatching(/^2026-12-03/), by: { kind: "outside", author: "Test Author" }, step: null, subject: "change", pushed: false, yourEdit: false },
+			{ sha: second, at: expect.stringMatching(/^2026-12-02/), by: { kind: "human", author: "Test Author" }, step: "revise", subject: "change", pushed: true, yourEdit: true },
+			{ sha: first, at: expect.stringMatching(/^2026-12-01/), by: { kind: "agent", author: "duet" }, step: "draft", subject: "change", pushed: true, yourEdit: false },
+		]);
+	});
+
+	it("is empty without commits, and 404 for no post", async () => {
+		const repo = await makeRepo("blog/a");
+		await repo.write({ "a/post.md": post("A") });
+		const get = await serve(repo.root);
+		expect(await (await get("/posts/a/history")).json()).toEqual([]);
+		expect((await get("/posts/nope/history")).status).toBe(404);
+	});
+
+	it("gives what a commit changed, and two versions with the older first, through a rename (REQ-57, REQ-58)", async () => {
+		const repo = await makeRepo();
+		await repo.write({ "old/post.md": post("T", "ready", "One.") });
+		await repo.commit(1, duet("old"));
+		await repo.git("mv", "posts/old", "posts/new");
+		await repo.commit(2, duet("new"));
+		await repo.write({ "new/post.md": post("T", "ready", "Two."), "new/notes.md": "N", "b/post.md": post("B") });
+		await repo.commit(3);
+		await repo.write({ "b/post.md": post("B2") });
+		await repo.commit(4);
+		const [other, third, renamed, first] = await shas(repo);
+		const get = await serve(repo.root);
+		const diff = async (query: string) => (await get(`/posts/new/diff?${query}`)).json();
+
+		expect(await diff(`b=${first}`)).toEqual({ a: { sha: null, files: {} }, b: { sha: first, files: { "post.md": post("T", "ready", "One.") } } });
+		const same = { "post.md": post("T", "ready", "One.") };
+		expect(await diff(`b=${renamed}`)).toEqual({ a: { sha: first, files: same }, b: { sha: renamed, files: same } });
+		const pair = { a: { sha: first, files: same }, b: { sha: third, files: { "post.md": post("T", "ready", "Two."), "notes.md": "N" } } };
+		expect(await diff(`a=${first}&b=${third}`)).toEqual(pair);
+		expect(await diff(`a=${third}&b=${first}`)).toEqual(pair);
+		for (const query of [`b=${other}`, `a=${other}&b=${first}`, "b=HEAD", `b=${first!.slice(0, 7)}`]) expect((await get(`/posts/new/diff?${query}`)).status).toBe(404);
+		expect((await get("/posts/new/diff")).status).toBe(400);
+	});
+});
+
 describe("guards", () => {
 	it("takes the writable post from blog/<slug> only (AD-2)", () => {
 		expect(["blog/b", "blog/", "blog/a/b", "blog/A", "main", "my-blog/b", null].map(worktreePostOf)).toEqual([

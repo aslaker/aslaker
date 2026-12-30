@@ -15,7 +15,7 @@ import { createStudioMiddleware } from "../middleware.ts";
 import type { StudioState } from "../saver.ts";
 import { result, textDelta, untilAborted } from "../test-fixtures.ts";
 import type { AgentId } from "../types.ts";
-import type { Limits } from "./turns.ts";
+import type { Limits } from "./run.ts";
 
 export const MODELS = [
 	{ value: "opus", resolvedModel: "claude-opus-9", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
@@ -105,15 +105,15 @@ export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options:
 	}
 	const view = async (slug = "a") => (await call<PostView>("GET", `/posts/${slug}`)).body;
 
-	/** Starts a turn and collects its events as they come. */
-	async function begin(request: object, files: PostFiles = {}, { slug = "a", base: from }: { slug?: string; base?: string } = {}) {
+	/** Starts a turn, or a question about a selection, and collects its events as they come. */
+	async function begin<E = TurnEvent>(request: object, files: PostFiles = {}, { slug = "a", base: from, route = "turn" }: { slug?: string; base?: string; route?: "turn" | "ask" } = {}) {
 		const abort = new AbortController();
-		const res = await fetch(`${base}/posts/${slug}/turn`, {
+		const res = await fetch(`${base}/posts/${slug}/${route}`, {
 			method: "POST",
 			signal: abort.signal,
 			body: JSON.stringify({ base: from ?? (await view(slug)).contentHash, files, ...request }),
 		});
-		const events: TurnEvent[] = [];
+		const events: E[] = [];
 		if (!res.ok) return { status: res.status, error: (await res.json()) as { error: string; code?: string }, events, done: Promise.resolve(), leave: () => {} };
 		const done = (async () => {
 			let text = "";
@@ -123,7 +123,7 @@ export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options:
 				text = blocks.pop()!;
 				for (const block of blocks) {
 					const m = /^event: ([^\n]+)\ndata: ([^\n]+)$/.exec(block)!;
-					events.push({ type: m[1], data: JSON.parse(m[2]!) } as TurnEvent);
+					events.push({ type: m[1], data: JSON.parse(m[2]!) } as E);
 				}
 			}
 		})().catch(() => {});
@@ -136,7 +136,7 @@ export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options:
 		begin,
 		/** A whole turn: its status or error, and each reply by agent. */
 		async turn(request: object, files: PostFiles = {}, where: Parameters<typeof begin>[2] = {}) {
-			const turn = await begin(request, files, where);
+			const turn = await begin<TurnEvent>(request, files, where);
 			await turn.done;
 			const replies = Object.fromEntries(turn.events.flatMap((e) => (e.type === "reply" ? [[e.data.reply.agent, e.data.reply]] : [])));
 			const round = turn.events.find((e) => e.type === "round")?.data;

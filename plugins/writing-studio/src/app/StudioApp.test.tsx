@@ -6,6 +6,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { badgeState, type GitState } from "../shared/badge.ts";
+import { anchorOf, type Card, type CardEvent } from "../shared/cards.ts";
+import type { HistoryRow } from "../shared/history.ts";
 import type { PostRow, PostView } from "../shared/post.ts";
 import type { AgentId } from "../server/types.ts";
 import type { Reply, Round, SettingResult, ThreadView, TurnEvent } from "../shared/agents.ts";
@@ -99,7 +101,8 @@ beforeEach(() => {
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
 			if (init?.method) sent.push({ method: init.method, url: url.replace("/__studio", ""), body: JSON.parse(String(init.body)) });
-			return (answers[url] ?? (url.endsWith("/thread") ? json(threadView()) : json({ error: "Not found" }, 404)))();
+			const empty = url.endsWith("/thread") ? threadView() : url.endsWith("/cards") ? { cards: [], running: false } : url.endsWith("/history") ? [] : null;
+			return (answers[url] ?? (empty ? json(empty) : json({ error: "Not found" }, 404)))();
 		}),
 	);
 	vi.stubGlobal("EventSource", Events);
@@ -1178,8 +1181,13 @@ describe("agents", () => {
 
 	it("has no composer in a step without agents, or on a read-only post (REQ-29)", async () => {
 		await open(view(row("b", { stage: "draft", step: "revise" })));
-		expect(screen.getByText("Agents work in Shape and Draft")).toBeInTheDocument();
-		expect(await screen.findByText("claude/opus · high")).toBeInTheDocument();
+		const agents = screen.getByRole("button", { name: "Agents" });
+		expect(agents).toHaveAttribute("aria-expanded", "false");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Drafter" })).toHaveAccessibleDescription("Drafter · claude/opus · high"));
+		expect(screen.queryByRole("list", { name: "Agent settings" })).toBeNull();
+		fireEvent.click(agents);
+		expect(screen.getByRole("list", { name: "Agent settings" })).toHaveTextContent("claude/opus · high");
+		expect(screen.getByText("In Revise, select text to ask an agent")).toBeInTheDocument();
 		expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
 		cleanup();
 		await open(view(row("a")));
@@ -1357,5 +1365,420 @@ describe("agents", () => {
 		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio"], { replies: { clio: replied("clio") } })] }));
 		expect(await screen.findByText("clio text", {}, { timeout: 3000 })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeEnabled();
+	});
+});
+
+const PASSAGE = "Agents always leave comments.";
+const TEXT = `The first paragraph opens the post.\n\n${PASSAGE} Nobody reads them.\n\nThe last paragraph closes it.\n`;
+const FRONT = "---\ntitle: T\nstage: draft\n---\n\n";
+const inRevise = (text = TEXT, extra: Partial<PostView> = {}) =>
+	view(row("b", { title: "T", stage: "draft", step: "revise" }), { files: { "post.md": FRONT + text }, contentHash: `hash of ${text}`, ...extra });
+const anchorTo = (text: string, body = TEXT) => anchorOf(body, body.indexOf(text), body.indexOf(text) + text.length)!;
+const cardOf = (extra: Partial<Card> = {}): Card => ({
+	id: "c1",
+	agent: "skeptic",
+	at: "2026-12-30T10:00:00Z",
+	anchor: anchorTo(PASSAGE),
+	outcome: "done",
+	reason: "“Always” claims too much.",
+	replacement: "Agents often leave comments.",
+	setting: { provider: "claude", model: "sonnet", effort: "high" },
+	...extra,
+});
+const serveCards = (...cards: Card[]) => (answers["/__studio/posts/b/cards"] = json({ cards, running: false }));
+const select = (text: string) =>
+	act(async () => {
+		const target = editor("post.md");
+		const from = target.state.doc.toString().indexOf(text);
+		target.dispatch({ selection: { anchor: from, head: from + text.length } });
+	});
+const edit = (old: string, now: string) =>
+	act(async () => {
+		const target = editor("post.md");
+		const from = target.state.doc.toString().indexOf(old);
+		target.dispatch({ changes: { from, to: from + old.length, insert: now } });
+	});
+const suggestion = (name = "Suggestion from the Skeptic") => screen.findByRole("region", { name });
+const buttonsIn = (element: HTMLElement) => within(element).getAllByRole("button").map((b) => b.textContent);
+const toolbar = () => screen.queryByRole("toolbar", { name: "Ask about selection" });
+
+describe("Revise", () => {
+	/** Holds `/ask` open; `emit` sends events on it, and `end` closes it as the server does. */
+	function serveAsk() {
+		let control!: ReadableStreamDefaultController<Uint8Array>;
+		answers["/__studio/posts/b/ask"] = () => new Response(new ReadableStream({ start: (c) => void (control = c) }));
+		const emit = (...events: CardEvent[]) =>
+			act(async () => {
+				for (const { type, data } of events) control.enqueue(new TextEncoder().encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
+			});
+		const end = async (card: Card) => {
+			serveCards(card);
+			await emit({ type: "card", data: { card } }, { type: "done", data: {} });
+			await act(async () => control.close());
+		};
+		return { emit, end };
+	}
+
+	it("offers three agents on selected text, with the company and setting, and ⌘K goes there and Esc back (REQ-44.1, REQ-54.1)", async () => {
+		await open(inRevise());
+		expect(toolbar()).toBeNull();
+		ctrl("k");
+		expect(screen.getByText("Select the text to ask about first")).toBeInTheDocument();
+		await select("\n\n");
+		expect(toolbar()).toBeNull();
+		await select(PASSAGE);
+		expect(buttonsIn(toolbar()!)).toEqual(["Ask Editor", "Ask Skeptic", "Ask Drafter"]);
+		const skeptic = screen.getByRole("button", { name: "Ask Skeptic" });
+		await waitFor(() => expect(skeptic).toHaveAccessibleDescription("Sends this post to Anthropic with your Claude Code login · claude/sonnet · high"));
+		expect(ctrl("k")).toBe(false);
+		expect(screen.getByRole("button", { name: "Ask Editor" })).toHaveFocus();
+		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+		expect(editor("post.md").contentDOM).toHaveFocus();
+		expect(toolbar()).not.toBeNull();
+		expect(sent.filter((s) => s.url !== "/posts/b/buffer")).toEqual([]);
+	});
+
+	it("keeps the buttons off until the settings are there (REQ-54.1)", async () => {
+		answers["/__studio/posts/b/thread"] = json({ error: "Settings down" }, 500);
+		await open(inRevise());
+		await select(PASSAGE);
+		const button = screen.getByRole("button", { name: "Ask Editor" });
+		expect(button).toBeDisabled();
+		await waitFor(() => expect(button).toHaveAccessibleDescription("Settings down"));
+	});
+
+	it("asks with the unsaved edits, streams only the reason, locks the steps, and says the end once (REQ-13, REQ-44.2, REQ-44.3, REQ-86)", async () => {
+		const asked = serveAsk();
+		await open(inRevise());
+		await edit("opens the post", "opens it");
+		await select(PASSAGE);
+		const button = screen.getByRole("button", { name: "Ask Skeptic" });
+		await waitFor(() => expect(button).toBeEnabled());
+		const now = TEXT.replace("opens the post", "opens it");
+		answers["/__studio/posts/b"] = json(inRevise(now));
+		fireEvent.click(button);
+		await waitFor(() => expect(writes("ask").map((w) => w.body)).toEqual([{ base: `hash of ${TEXT}`, files: { "post.md": FRONT + now }, agent: "skeptic", from: now.indexOf(PASSAGE), text: PASSAGE }]));
+		expect(toolbar()).toBeNull();
+
+		const card = cardOf({ anchor: anchorTo(PASSAGE, now), gate: "a1b2c3d4e5" });
+		await asked.emit(
+			{ type: "card", data: { card: { ...card, outcome: "running", reason: "", replacement: undefined, setting: undefined } } },
+			{ type: "start", data: { setting: card.setting! } },
+			{ type: "delta", data: { text: "Too much.\n\n<repl" } },
+		);
+		const item = await suggestion();
+		expect(item).toHaveTextContent("Saved your edits first (a1b2c3d)");
+		expect(within(item).getByText("Too much.")).toBeInTheDocument();
+		expect(buttonsIn(item)).toEqual(["Stop"]);
+		const log = screen.getByRole("log", { name: "Finished suggestions" });
+		expect(log).toBeEmptyDOMElement();
+		const move = screen.getByRole("button", { name: "Move to Finish →" });
+		expect(move).toBeDisabled();
+		for (const step of within(screen.getByRole("list", { name: "Steps" })).getAllByRole("button")) expect(step).toHaveAttribute("aria-disabled", "true");
+		// Adam can go on typing.
+		expect(editor("post.md").state.readOnly).toBe(false);
+		answers["/__studio/posts/b/stop"] = json({ stopped: true });
+		fireEvent.click(within(item).getByRole("button", { name: "Stop" }));
+		expect(writes("stop").map((w) => w.body)).toEqual([{ agent: "skeptic" }]);
+
+		await asked.end(card);
+		await waitFor(() => expect(buttonsIn(item)).toEqual(["Accept", "Edit", "Dismiss"]));
+		expect([...log.children].map((p) => p.textContent)).toEqual(["The Skeptic suggested a change"]);
+		await waitFor(() => expect(move).toBeEnabled());
+	});
+
+	it("shows the change without relying on color, the reason and the setting it ran on, also after the settings change (REQ-50.1, REQ-87)", async () => {
+		serveCards(cardOf(), cardOf({ id: "c2", agent: "editor", replacement: PASSAGE, reason: "It holds up." }));
+		answers["/__studio/posts/b/thread"] = json(threadView({ settings: { ...SETTINGS, skeptic: onClaude("haiku") } }));
+		await open(inRevise());
+		const item = await suggestion();
+		expect(item.querySelector("del")).toHaveTextContent("always");
+		expect(item.querySelector("ins")).toHaveTextContent("often");
+		expect(within(item).getByText("“Always” claims too much.")).toBeInTheDocument();
+		expect(within(item).getByText("claude/sonnet · high")).toBeInTheDocument();
+		const same = await suggestion("Suggestion from the Editor");
+		expect(same).toHaveTextContent("No change suggested");
+		expect(buttonsIn(same)).toEqual(["Dismiss"]);
+	});
+
+	it("accepts a card: the new text shows without a reload or a false conflict, and undo and the cursor stay (REQ-46)", async () => {
+		serveCards(cardOf());
+		answers["/__studio/posts/b/buffer"] = json(null, 204);
+		await open(inRevise());
+		const item = await suggestion();
+		await edit("closes it", "ends it");
+		await select(PASSAGE);
+		const mounted = editor("post.md");
+		const mine = TEXT.replace("closes it", "ends it");
+		const saved = inRevise(mine.replace(PASSAGE, "Agents often leave comments."));
+		let answer!: () => void;
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		answers["/__studio/posts/b/cards/c1/accept"] = async () => {
+			await held;
+			answers["/__studio/posts/b"] = json(saved);
+			serveCards();
+			return json({ sha: "f00dfeed00", view: saved, state: studioState() })();
+		};
+		fireEvent.click(within(item).getByRole("button", { name: "Accept" }));
+		await waitFor(() => expect(writes("cards/c1/accept").map((w) => w.body)).toEqual([{ base: `hash of ${TEXT}`, files: { "post.md": FRONT + mine } }]));
+		expect(editor("post.md").state.readOnly).toBe(true);
+		await act(async () => answer());
+		await waitFor(() => expect(item).not.toBeInTheDocument());
+		expect(editor("post.md")).toBe(mounted);
+		expect(mounted.state.sliceDoc()).toBe(saved.files["post.md"]!.slice(FRONT.length));
+		expect(mounted.state.readOnly).toBe(false);
+		expect(mounted.contentDOM).toHaveFocus();
+		// The new text isn't what he selected, so nothing is offered on it.
+		expect(mounted.state.selection.main.empty).toBe(true);
+		expect(toolbar()).toBeNull();
+		expect(screen.getByText("Accepted as f00dfee")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+		expect(await badge(/up to date/)).toBeInTheDocument();
+	});
+
+	it("saves an edited card, and keeps Adam's text when that fails (REQ-47)", async () => {
+		serveCards(cardOf());
+		await open(inRevise());
+		const item = await suggestion();
+		fireEvent.click(within(item).getByRole("button", { name: "Edit" }));
+		const box = within(item).getByRole("textbox", { name: "Your version of the suggestion" });
+		expect(box).toHaveValue("Agents often leave comments.");
+		fireEvent.change(box, { target: { value: "Mine." } });
+		answers["/__studio/posts/b/cards/c1/accept"] = json({ error: "Couldn't commit: no" }, 500);
+		fireEvent.click(within(item).getByRole("button", { name: "Save edit" }));
+		expect(await within(item).findByRole("alert")).toHaveTextContent("Couldn't commit: no");
+		expect(writes("cards/c1/accept")[0]!.body).toMatchObject({ edited: "Mine." });
+		expect(box).toHaveValue("Mine.");
+
+		// The agent's text went in, and his didn't: no false conflict, and his text stays to copy.
+		const half = inRevise(TEXT.replace(PASSAGE, "Agents often leave comments."));
+		answers["/__studio/posts/b/cards/c1/accept"] = () => {
+			answers["/__studio/posts/b"] = json(half);
+			serveCards(cardOf({ applied: true }));
+			return json({ error: "The agent's text was saved, but your edit of it wasn't: no", code: "half-saved" }, 500)();
+		};
+		await waitFor(() => expect(within(item).getByRole("button", { name: "Save edit" })).toBeEnabled());
+		fireEvent.click(within(item).getByRole("button", { name: "Save edit" }));
+		await waitFor(() => expect(item).toHaveTextContent("Text changed"));
+		expect(within(item).getByRole("alert")).toHaveTextContent("your edit of it wasn't");
+		expect(box).toHaveValue("Mine.");
+		expect(box).toHaveAttribute("readonly");
+		expect(buttonsIn(item)).toEqual(["Dismiss"]);
+		expect(editor("post.md").state.sliceDoc()).toContain("Agents often leave comments.");
+		expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+	});
+
+	it("marks a card whose text changed, offers only Dismiss, and takes it back when that's undone (REQ-45, REQ-45.1)", async () => {
+		serveCards(cardOf(), cardOf({ id: "c2", agent: "editor", outcome: "error", error: "Down", replacement: undefined, reason: "" }));
+		await open(inRevise());
+		const item = await suggestion();
+		const failed = await suggestion("Suggestion from the Editor");
+		expect(buttonsIn(failed)).toEqual(["Retry", "Dismiss"]);
+		await edit("The first paragraph", "A new first paragraph");
+		expect(buttonsIn(item)).toEqual(["Accept", "Edit", "Dismiss"]);
+		await edit("always", "never");
+		expect(item).toHaveTextContent("Text changed");
+		expect(buttonsIn(item)).toEqual(["Dismiss"]);
+		expect(buttonsIn(failed)).toEqual(["Dismiss"]);
+		await edit("never", "always");
+		expect(item).not.toHaveTextContent("Text changed");
+		expect(buttonsIn(item)).toEqual(["Accept", "Edit", "Dismiss"]);
+	});
+
+	it("dismisses a card for good, and gives the focus to the editor (REQ-48)", async () => {
+		serveCards(cardOf());
+		answers["/__studio/posts/b/cards/c1/dismiss"] = json(null, 204);
+		await open(inRevise());
+		const item = await suggestion();
+		fireEvent.click(within(item).getByRole("button", { name: "Dismiss" }));
+		await waitFor(() => expect(item).not.toBeInTheDocument());
+		expect(editor("post.md").contentDOM).toHaveFocus();
+		expect(sent.map((s) => s.url)).toEqual(["/posts/b/cards/c1/dismiss"]);
+	});
+
+	it("asks before leaving with Adam's own text in a card", async () => {
+		const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+		serveCards(cardOf());
+		await open(inRevise());
+		const item = await suggestion();
+		fireEvent.click(within(item).getByRole("button", { name: "Edit" }));
+		fireEvent.change(within(item).getByRole("textbox"), { target: { value: "Mine." } });
+		fireEvent.click(screen.getByRole("link", { name: "Writing Studio" }));
+		expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("lose them"));
+
+		// Another step hides the card, not the risk.
+		serveSaves("step", { step: "finish", stage: "ready" });
+		const move = screen.getByRole("button", { name: "Move to Finish →" });
+		await waitFor(() => expect(move).toBeEnabled());
+		fireEvent.click(move);
+		await waitFor(() => expect(item).not.toBeInTheDocument());
+		fireEvent.click(screen.getByRole("link", { name: "Writing Studio" }));
+		expect(confirm).toHaveBeenCalledTimes(2);
+	});
+
+	it("shows a conflict and sends nothing when the disk changed (INV-3)", async () => {
+		await open(inRevise());
+		await edit("closes it", "ends it");
+		await select(PASSAGE);
+		const button = screen.getByRole("button", { name: "Ask Editor" });
+		await waitFor(() => expect(button).toBeEnabled());
+		answers["/__studio/posts/b/ask"] = json({ error: "The file changed outside the studio", code: "disk-changed" }, 409);
+		answers["/__studio/posts/b"] = json(inRevise(TEXT.replace("The last", "Theirs. The last")));
+		fireEvent.click(button);
+		expect(await screen.findByRole("button", { name: "Keep mine" })).toBeInTheDocument();
+		expect(writes("ask")).toHaveLength(1);
+		expect(screen.queryByRole("region", { name: /^Suggestion/ })).toBeNull();
+	});
+
+	it("offers the same passage again once it's selected again (REQ-44.1)", async () => {
+		await open(inRevise());
+		await select(PASSAGE);
+		const button = screen.getByRole("button", { name: "Ask Editor" });
+		await waitFor(() => expect(button).toBeEnabled());
+		answers["/__studio/posts/b/ask"] = json({ error: "Not now" }, 500);
+		fireEvent.click(button);
+		expect(await screen.findByText("Not now")).toBeInTheDocument();
+		await act(async () => {});
+		expect(toolbar()).toBeNull();
+		// Text that changes above it moves the selection, and isn't a new one.
+		await act(async () => editor("post.md").dispatch({ changes: { from: 0, insert: "New. " } }));
+		expect(toolbar()).toBeNull();
+		await act(async () => editor("post.md").dispatch({ selection: { anchor: 0 } }));
+		expect(toolbar()).toBeNull();
+		await select(PASSAGE);
+		expect(toolbar()).not.toBeNull();
+	});
+
+	it("shows Move to Finish's gate without text (REQ-12.4)", async () => {
+		await open(inRevise(""));
+		const move = screen.getByRole("button", { name: "Move to Finish →" });
+		expect(move).toBeDisabled();
+		expect(move).toHaveAccessibleDescription("Needs text in post.md");
+	});
+});
+
+describe("History", () => {
+	const commit = (n: number, kind: "agent" | "human" | "outside", extra: Partial<HistoryRow> = {}): HistoryRow => ({
+		sha: String(n).repeat(40),
+		at: daysAgo(n),
+		by: { kind, author: kind === "agent" ? "drafter" : "Jane" },
+		step: "draft",
+		subject: `Commit ${n}`,
+		pushed: true,
+		yourEdit: false,
+		...extra,
+	});
+	const ROWS = [
+		commit(1, "human", { step: "revise", pushed: false, yourEdit: true }),
+		commit(2, "agent"),
+		commit(3, "outside", { step: null }),
+	];
+	const sha = (n: number) => String(n).repeat(40);
+	const version = (n: number | null, text: string | undefined) => ({ sha: n === null ? null : sha(n), files: text === undefined ? {} : { "post.md": text } });
+	const OLD = "---\nstage: ready\n---\n\nIt always works.\n";
+	const NEW = "---\nstage: draft\n---\n\nIt often works.\n";
+	const serve = (slug = "b") => {
+		answers[`/__studio/posts/${slug}/history`] = json(ROWS);
+		answers[`/__studio/posts/${slug}/diff?b=${sha(1)}`] = json({ a: version(2, OLD), b: version(1, NEW) });
+		answers[`/__studio/posts/${slug}/diff?b=${sha(2)}`] = json({ a: version(null, undefined), b: version(2, OLD) });
+		// Whichever was picked first, the server puts the older one first.
+		answers[`/__studio/posts/${slug}/diff?a=${sha(1)}&b=${sha(3)}`] = json({ a: version(3, OLD), b: version(1, NEW) });
+	};
+	const show = async (post: PostView) => {
+		await open(post);
+		fireEvent.keyDown(document.body, { key: "h" });
+		return within(screen.getByRole("dialog", { name: "History" }));
+	};
+
+	it("lists every field, marks your edit and filters (REQ-55.1, REQ-56, REQ-60)", async () => {
+		serve();
+		const drawer = await show(inRevise());
+		const items = async () => within(await drawer.findByRole("list", { name: "Commits" })).getAllByRole("button").map((b) => b.textContent);
+		expect(await items()).toEqual([
+			"YouReviseyour edit1 day agoCommit 11111111unpushed",
+			"DrafterDraft2 days agoCommit 22222222pushed",
+			"Outside studio · JaneNo step3 days agoCommit 33333333pushed",
+		]);
+		fireEvent.click(drawer.getByRole("button", { name: "Agent" }));
+		expect(await items()).toHaveLength(1);
+		fireEvent.click(drawer.getByRole("button", { name: "Human" }));
+		expect(await items()).toHaveLength(2);
+		answers["/__studio/posts/b/history"] = json([ROWS[0]]);
+		await send("state", studioState({ head: "y" }));
+		fireEvent.click(drawer.getByRole("button", { name: "Agent" }));
+		expect(await drawer.findByText("No commits match this filter.")).toBeInTheDocument();
+	});
+
+	it("shows a commit's words and fields, and the raw Markdown (REQ-57, REQ-57.1, REQ-57.2)", async () => {
+		serve();
+		const drawer = await show(inRevise());
+		fireEvent.click(await drawer.findByRole("button", { name: /Commit 1/ }));
+		expect(await drawer.findByText(/^stage:/)).toHaveTextContent("stage: ready → draft");
+		const changes = drawer.getByRole("region", { name: "Changes" });
+		expect([...changes.querySelectorAll("del")].map((e) => e.textContent)).toEqual(["ready", "always"]);
+		expect([...changes.querySelectorAll("ins")].map((e) => e.textContent)).toEqual(["draft", "often"]);
+		fireEvent.click(drawer.getByRole("button", { name: "Markdown" }));
+		expect([...changes.querySelectorAll(".ws-diff-line")].map((e) => e.textContent)).toEqual([" ---", "-stage: ready", "+stage: draft", " ---", " ", "-It always works.", "+It often works."]);
+		fireEvent.click(drawer.getByRole("button", { name: /Commit 2/ }));
+		await waitFor(() => expect(changes.isConnected && changes.querySelector("del")).toBeFalsy());
+	});
+
+	it("compares two commits from the older to the newer, and Restore is about the newer (REQ-58)", async () => {
+		serve();
+		const drawer = await show(inRevise());
+		fireEvent.click(await drawer.findByRole("button", { name: /Commit 1/ }));
+		fireEvent.click(drawer.getByRole("button", { name: /Commit 3/ }), { shiftKey: true });
+		expect(await drawer.findByRole("heading", { name: "3333333 → 1111111" })).toBeInTheDocument();
+		expect(drawer.getAllByRole("button", { pressed: true }).map((b) => b.textContent)).toEqual(["All", expect.stringContaining("Commit 1"), expect.stringContaining("Commit 3"), "Prose"]);
+		expect(drawer.getByRole("button", { name: "Restore 1111111" })).toBeDisabled();
+		expect(drawer.getByText("This is the current version")).toBeInTheDocument();
+	});
+
+	it("restores a version with the unsaved edits, and the editor shows it without a reload (REQ-59)", async () => {
+		serve();
+		answers["/__studio/posts/b/buffer"] = json(null, 204);
+		const drawer = await show(inRevise(TEXT, { stage: "published" }));
+		await edit("closes it", "ends it");
+		fireEvent.click(await drawer.findByRole("button", { name: /Commit 2/ }));
+		expect(await drawer.findByText(/This version isn't published/)).toBeInTheDocument();
+		const restored = inRevise("It always works.\n");
+		const newest = commit(4, "human", { subject: "Restore 2222222" });
+		answers["/__studio/posts/b/restore"] = () => {
+			answers["/__studio/posts/b"] = json(restored);
+			answers["/__studio/posts/b/history"] = json([newest, ...ROWS]);
+			answers[`/__studio/posts/b/diff?b=${sha(4)}`] = json({ a: version(1, NEW), b: version(4, OLD) });
+			return json({ sha: newest.sha, view: restored, state: studioState({ head: newest.sha }) })();
+		};
+		fireEvent.click(drawer.getByRole("button", { name: "Restore this version" }));
+		await waitFor(() => expect(writes("restore").map((w) => w.body)).toEqual([{ base: `hash of ${TEXT}`, files: { "post.md": FRONT + TEXT.replace("closes it", "ends it") }, sha: sha(2) }]));
+		await waitFor(() => expect(editor("post.md").state.sliceDoc()).toBe("It always works.\n"));
+		expect(await drawer.findByText("Restored as 4444444")).toBeInTheDocument();
+		expect(await drawer.findByRole("button", { name: /Restore 2222222/, pressed: true })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+	});
+
+	it("diffs on a read-only post, where Restore is off with the reason (REQ-29.3)", async () => {
+		serve("a");
+		const drawer = await show(view(row("a")));
+		fireEvent.click(await drawer.findByRole("button", { name: /Commit 2/ }));
+		expect(await drawer.findByText("New file")).toBeInTheDocument();
+		const restore = drawer.getByRole("button", { name: "Restore this version" });
+		expect(restore).toBeDisabled();
+		expect(restore).toHaveAccessibleDescription(`Can't restore: ${REASON}`);
+	});
+
+	it("says when there are no commits, and offers Retry when they don't load", async () => {
+		answers["/__studio/posts/b/history"] = json({ error: "git log exited with code 128" }, 500);
+		const drawer = await show(inRevise());
+		expect(await drawer.findByRole("alert")).toHaveTextContent("git log exited with code 128");
+		answers["/__studio/posts/b/history"] = json([]);
+		fireEvent.click(drawer.getByRole("button", { name: "Retry" }));
+		expect(await drawer.findByText(/^No commits touch/)).toHaveTextContent("No commits touch posts/b/ on this branch yet.");
+	});
+
+	it("leaves an H typed in the editor or a field alone (REQ-85.3)", async () => {
+		await open(inRevise());
+		fireEvent.keyDown(editor("post.md").contentDOM, { key: "h" });
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

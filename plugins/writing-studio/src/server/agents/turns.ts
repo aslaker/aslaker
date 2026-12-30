@@ -17,8 +17,6 @@ import {
 	splitProposals,
 	startOfText,
 	type AgentLine,
-	type Provider,
-	type SettingResult,
 	type ThreadFile,
 	type ThreadView,
 	type TurnEvent,
@@ -34,29 +32,16 @@ import { assertCanWrite, type GitPort } from "../git.ts";
 import { assertWritable, readPost } from "../post-files.ts";
 import { NO_TITLE, type SaveResult, type Saver } from "../saver.ts";
 import { AGENT_IDS, type AgentId } from "../types.ts";
-import type { ClaudeInfo } from "./claude.ts";
-import { openingMessage, roleOf, timeoutText } from "./roles.ts";
-import type { AgentRunner, ContextPack } from "./runner.ts";
-import { readSettings, settingFor } from "./settings.ts";
+import { openingMessage, roleOf } from "./roles.ts";
+import type { RunAgent } from "./run.ts";
+import type { ContextPack } from "./runner.ts";
+import { readSettings } from "./settings.ts";
+import type { Slots } from "./slots.ts";
 import { readThreads, writeThread } from "./threads.ts";
-
-const MINUTE = 60_000;
-/** How long a reply may take, in ms. */
-export type Limits = Record<"drafter" | "others", number>;
-const LIMITS: Limits = { drafter: 10 * MINUTE, others: 3 * MINUTE };
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const bodyOf = (view: PostView) => splitFile(view.files["post.md"] ?? "").text;
 const now = () => new Date().toISOString();
-
-/** What a post is busy with. At most one thing at a time. */
-type Slot = { kind: "turn" | "keep" | "step"; agents: Map<AgentId, AbortController> };
-
-const BUSY: Record<Slot["kind"], string> = {
-	turn: "An agent is still replying. Stop it, or wait until it's done",
-	keep: "The stopped draft is being saved",
-	step: "The step is changing",
-};
 
 export type Send = (event: TurnEvent) => void;
 
@@ -68,7 +53,7 @@ export interface Turns {
 	 * connection going away, which counts as Stop.
 	 */
 	run(slug: string, edits: PendingEdits, request: TurnRequest, connection: { open(): Send; closed: AbortSignal }): Promise<void>;
-	/** Stops one agent, or all of them. */
+	/** Stops one agent, or all of them: in a turn, or asked about a selection. */
 	stop(slug: string, agent?: AgentId): Promise<{ stopped: boolean }>;
 	keepPartial(slug: string, edits: PendingEdits): Promise<SaveResult>;
 	/** Runs a step change with no turn beside it (REQ-13). */
@@ -96,32 +81,15 @@ export function createTurns({
 	root,
 	git,
 	saver,
-	claude,
-	runners,
-	limits = LIMITS,
+	slots,
+	runAgent,
 }: {
 	root: string;
 	git: GitPort;
 	saver: Saver;
-	/** Claude Code's login and models. */
-	claude: () => Promise<ClaudeInfo>;
-	runners: Record<Provider, AgentRunner>;
-	limits?: Limits;
+	slots: Slots;
+	runAgent: RunAgent;
 }): Turns {
-	const slots = new Map<string, Slot>();
-
-	async function hold<T>(slug: string, kind: Slot["kind"], job: (slot: Slot) => Promise<T>): Promise<T> {
-		const busy = slots.get(slug);
-		if (busy) throw new StudioError(409, BUSY[busy.kind], "busy");
-		const slot: Slot = { kind, agents: new Map() };
-		slots.set(slug, slot);
-		try {
-			return await job(slot);
-		} finally {
-			slots.delete(slug);
-		}
-	}
-
 	/** Refuses another post, blocked git and a step without agents, before anything is written or sent. */
 	async function check(slug: string): Promise<{ view: PostView; step: Step }> {
 		const facts = await git.state();
@@ -188,43 +156,29 @@ export function createTurns({
 		send: Send;
 	}): Promise<{ committed: boolean }> {
 		const started = now();
-		const { signal } = controller;
-		const limit = limits[agent === "drafter" ? "drafter" : "others"];
-		let late = false;
-		const timer = setTimeout(() => {
-			late = true;
-			controller.abort();
-		}, limit);
-		const stopped = new Promise<null>((done) => {
-			if (signal.aborted) done(null);
-			else signal.addEventListener("abort", () => done(null), { once: true });
-		});
-
 		const run = async (): Promise<Pick<AgentLine, "text" | "outcome"> & Partial<AgentLine>> => {
-			const checked: SettingResult | null = signal.aborted ? null : await Promise.race([settingFor(root, agent, claude), stopped]);
-			if (!checked) return { text: "", outcome: "stopped" };
-			if ("error" in checked) return { text: "", outcome: "error", error: checked.error.message };
-			const { setting } = checked;
-			send({ type: "start", data: { agent, setting } });
-			// Another provider can't go on with the conversation (REQ-52), and another step has another role.
-			const old = thread.conversation;
-			const conversation = old?.provider === setting.provider && old.step === step ? old : null;
-			let result: Awaited<ReturnType<AgentRunner["run"]>>;
-			try {
-				result = await runners[setting.provider].run({
-					agent,
-					setting,
-					role: roleOf(agent, step),
-					context,
-					message: line.opening ? openingMessage(agent) : line.text,
-					...(conversation ? { conversation: { provider: conversation.provider, id: conversation.id } } : {}),
-					abort: signal,
-					onDelta: (text) => send({ type: "delta", data: { agent, text } }),
-					onReset: () => send({ type: "reset", data: { agent } }),
-				});
-			} catch (err) {
-				result = { text: "", outcome: "error", error: messageOf(err) };
-			}
+			let conversation: ThreadFile["conversation"] = null;
+			const result = await runAgent({
+				agent,
+				controller,
+				start(setting) {
+					send({ type: "start", data: { agent, setting } });
+					// Another provider can't go on with the conversation (REQ-52), and another step has another role.
+					const old = thread.conversation;
+					conversation = old?.provider === setting.provider && old.step === step ? old : null;
+					return {
+						role: roleOf(agent, step),
+						context,
+						message: line.opening ? openingMessage(agent) : line.text,
+						...(conversation ? { conversation: { provider: conversation.provider, id: conversation.id } } : {}),
+					};
+				},
+				onDelta: (text) => send({ type: "delta", data: { agent, text } }),
+				onReset: () => send({ type: "reset", data: { agent } }),
+			});
+			const { setting, timedOut } = result;
+			const late = timedOut === undefined ? {} : { outcome: "error" as const, error: timedOut };
+			if (!setting) return { text: "", outcome: result.outcome, ...(result.error === undefined ? {} : { error: result.error }), ...late };
 			// Claude Code deletes old conversations, and never wrote one for a turn stopped early.
 			const gone = result.outcome === "error" && /No conversation found/i.test(result.error ?? "");
 			thread.conversation = gone
@@ -239,10 +193,10 @@ export function createTurns({
 			if (agent !== "drafter") {
 				const { reply: text, proposals } = step === "shape" ? splitProposals(agent, result.text) : { reply: result.text, proposals: undefined };
 				if (outcome === "done" && !text.trim() && !proposals) return empty;
-				return { ...ran, text, ...(outcome === "done" && proposals ? { proposals } : {}) };
+				return { ...ran, text, ...(outcome === "done" && proposals ? { proposals } : {}), ...late };
 			}
 			// As "Keep" would write it, so a draft with no body yet offers Retry instead.
-			if (outcome === "stopped") return { ...ran, text: draftBody(result.text, { partial: true }).body };
+			if (outcome === "stopped") return { ...ran, text: draftBody(result.text, { partial: true }).body, ...late };
 			if (outcome !== "done") return { ...ran, text: splitChangeNote(result.text).post };
 			const { body, note } = draftBody(result.text);
 			if (!body.trim()) return empty;
@@ -255,36 +209,31 @@ export function createTurns({
 			}
 		};
 
-		try {
-			let ended = await run();
-			if (late && ended.outcome === "stopped") ended = { ...ended, outcome: "error", error: timeoutText(agent, limit) };
-			const turn: AgentLine = {
-				role: "agent",
-				round: line.round,
-				started,
-				at: now(),
-				...(gate ? { gate } : {}),
-				...(agent !== "drafter" && context.version ? { on: context.version } : {}),
-				...ended,
-			};
-			thread.turns.push(turn);
-			await writeThread(root, slug, agent, thread);
-			send({ type: "reply", data: { round: line.round, reply: replyOf(agent, turn) } });
-			return { committed: turn.version !== undefined };
-		} finally {
-			clearTimeout(timer);
-		}
+		const ended = await run();
+		const turn: AgentLine = {
+			role: "agent",
+			round: line.round,
+			started,
+			at: now(),
+			...(gate ? { gate } : {}),
+			...(agent !== "drafter" && context.version ? { on: context.version } : {}),
+			...ended,
+		};
+		thread.turns.push(turn);
+		await writeThread(root, slug, agent, thread);
+		send({ type: "reply", data: { round: line.round, reply: replyOf(agent, turn) } });
+		return { committed: turn.version !== undefined };
 	}
 
 	return {
 		async view(slug) {
 			const [threads, settings] = await Promise.all([readThreads(root, slug), readSettings(root)]);
-			return { rounds: joinThreads(threads), settings, running: slots.get(slug)?.kind === "turn" };
+			return { rounds: joinThreads(threads), settings, running: slots.of(slug)?.kind === "turn" };
 		},
 
 		async run(slug, edits, request, { open, closed }) {
 			let send: Send | null = null;
-			await hold(slug, "turn", async (slot) => {
+			await slots.hold(slug, "turn", async (slot) => {
 				const { view: before, step } = await check(slug);
 				const threads = await readThreads(root, slug);
 				const { line, agents, retry } = resolve(request, step, threads);
@@ -355,8 +304,8 @@ export function createTurns({
 		},
 
 		async stop(slug, agent) {
-			const slot = slots.get(slug);
-			if (slot?.kind !== "turn") {
+			const slot = slots.of(slug);
+			if (slot?.kind !== "turn" && slot?.kind !== "ask") {
 				const facts = await git.state();
 				assertCanWrite(facts);
 				assertWritable(slug, facts.branch);
@@ -368,7 +317,7 @@ export function createTurns({
 		},
 
 		async keepPartial(slug, edits) {
-			return hold(slug, "keep", async () => {
+			return slots.hold(slug, "keep", async () => {
 				const { step } = await check(slug);
 				if (step !== "draft") throw new StudioError(409, "A stopped draft can only be kept in Draft");
 				const { drafter } = await readThreads(root, slug);
@@ -392,7 +341,7 @@ export function createTurns({
 			});
 		},
 
-		step: (slug, job) => hold(slug, "step", job),
+		step: (slug, job) => slots.hold(slug, "step", job),
 	};
 }
 

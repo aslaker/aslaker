@@ -26,7 +26,7 @@ export interface PostEditing {
 	busy: boolean;
 	/** The last buffer write failed: the newest text is only in this tab. */
 	unkept: boolean;
-	/** Changes when the editors have to show another text than the one typed in them. */
+	/** Changes when the editors have to show another text than the one in them. */
 	generation: number;
 	/** Goes up each time this page moves the post to Shape, which is when the agents are asked for proposals. */
 	enteredShape: number;
@@ -39,6 +39,8 @@ export interface PostEditing {
 	 * saved, and the request didn't go through.
 	 */
 	withEdits<T>(request: (edits: PendingEdits) => Promise<T>): Promise<T | null>;
+	/** Shows what just happened, where "Saved as a1b2c3d" goes. */
+	tell(note: string): void;
 	save(): Promise<void>;
 	/** Does again what failed: the step change, or else a save. */
 	retry(): Promise<void>;
@@ -179,6 +181,8 @@ export function useEditing(view: PostView): PostEditing {
 		},
 		[update],
 	);
+
+	const tell = useCallback((note: string) => update({ note }), [update]);
 
 	const typeField = useCallback(
 		(field: Field, text: string) => {
@@ -342,6 +346,7 @@ export function useEditing(view: PostView): PostEditing {
 		type,
 		setField: typeField,
 		withEdits,
+		tell,
 		save: () => commit(),
 		retry: () => commit(now.current.failedStep),
 		step: commit,

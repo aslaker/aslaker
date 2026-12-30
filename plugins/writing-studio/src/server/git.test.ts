@@ -41,6 +41,9 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", [...push, ref]],
 		["git", ["add", "-A", "--", "posts/a"]],
 		["git", ["show", "--no-textconv", `${"a".repeat(40)}:posts/a/post.md`]],
+		["git", ["show", "--no-textconv", `${"a".repeat(40)}:posts/a/seed.md`]],
+		["git", ["show", "--no-textconv", `${"a".repeat(40)}:posts/a/notes.md`]],
+		["git", ["rev-list", "HEAD", "--not", "--remotes=origin"]],
 		["gh", create],
 		// A title is a value, whatever it says.
 		["gh", [...create.slice(0, -3), "--force", "--body", "B"]],
@@ -73,7 +76,8 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", ["-c", "alias.log=!rm", "log"]],
 		["git", ["symbolic-ref", "HEAD", "refs/heads/main"]],
 		["git", ["log", "--output=x"]],
-		...["HEAD:posts/a/post.md", `${"a".repeat(40)}:.dev.vars`, `${"a".repeat(40)}:posts/a/../../x/post.md`, "a".repeat(40)].map(
+		["git", ["rev-list", "HEAD", "--not", "--remotes=other"]],
+		...["HEAD:posts/a/post.md", `${"a".repeat(40)}:posts/a/secret.md`, `${"a".repeat(40)}:.dev.vars`, `${"a".repeat(40)}:posts/a/../../x/post.md`, "a".repeat(40)].map(
 			(object) => ["git", ["show", "--no-textconv", object]] as [string, string[]],
 		),
 		["git", ["show", `${"a".repeat(40)}:posts/a/post.md`]],

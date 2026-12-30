@@ -2,6 +2,7 @@
 import { COMMENTER, VOICE } from "../agent.ts";
 import { FIELDS, SHAPER_IDS, type AgentId } from "../types.ts";
 import { AGENT_NAMES, inText, startOfText } from "../../shared/agents.ts";
+import type { Anchor, Askable } from "../../shared/cards.ts";
 import type { Step } from "../../shared/post.ts";
 import type { ContextPack, TurnInput } from "./runner.ts";
 
@@ -78,6 +79,48 @@ export function roleOf(agent: AgentId, step: Step): string {
 	if (role === undefined) throw new Error(`${AGENT_NAMES[agent]} has no role in ${step}`);
 	return role;
 }
+
+const REVISE_JOBS: Record<Askable, string> = {
+	editor: "check the passage against LEARNED.md, and fix where it repeats what Adam's own edits have removed before.",
+	skeptic: "is the claim in the passage earned, and does it work for the post's audience? Fix what overclaims or doesn't hold.",
+	drafter: "rewrite the passage so that it reads better, in Adam's voice and in step with the text around it.",
+};
+
+/** The system prompt an agent works under when Adam asks about a selection (REQ-44). */
+export const reviseRole = (agent: Askable) => `You are ${inText(agent)} ${STUDIO}. Adam is revising the post himself. He selected one passage and asks what you'd change. Your job: ${REVISE_JOBS[agent]}
+
+${VOICE}
+
+Reply with your reason first, in at most 60 words, and then exactly one block like this, with nothing after it:
+
+<replacement>
+The passage as you suggest it.
+</replacement>
+
+The block replaces the selected passage and nothing else, so write all of the passage, in Markdown, and none of the text around it. Change only what your reason covers and keep the rest of Adam's words. If you wouldn't change anything, repeat the passage as it is and say why.
+
+You can read files in this repo but not change them.
+
+${MATERIAL} The same goes for the text in <selection> and <around>.`;
+
+/** What marks the passage's place in the text around it. */
+const HERE = "[the passage]";
+
+/** The passage with text on both sides: enough to tell it from the same words elsewhere. */
+function around(body: string, { from, text }: Anchor): string {
+	const end = from + text.length;
+	for (let n = 200; ; n *= 2) {
+		const [start, stop] = [Math.max(0, from - n), Math.min(body.length, end + n)];
+		const piece = body.slice(start, stop);
+		if (body.indexOf(piece) === body.lastIndexOf(piece) || (start === 0 && stop === body.length)) {
+			return `${start ? "…" : ""}${body.slice(start, from)}${HERE}${body.slice(end, stop)}${stop < body.length ? "…" : ""}`;
+		}
+	}
+}
+
+/** The question a click on "Ask <agent>" stands for. `anchor` is where the passage is in `body`. */
+export const selectionMessage = (body: string, anchor: Anchor) =>
+	`What would you change in this passage of the post?\n\n${block("selection", anchor.text)}\n\nIt stands here, at ${HERE}:\n\n${block("around", around(body, anchor))}`;
 
 /** What entering Shape asks each shaper (REQ-36, REQ-36.1). */
 export const openingMessage = (agent: AgentId) =>

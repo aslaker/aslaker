@@ -7,6 +7,7 @@ import path from "node:path";
 
 import { POST_STAGES, postSchema, type PostStage } from "../../../../src/lib/posts.ts";
 import { versionsInGit, type PostVersion } from "../shared/draft.ts";
+import { markYourEdits, type HistoryRow, type Version, type VersionPair } from "../shared/history.ts";
 import { cleanField, field, parseFrontMatter, splitFile } from "../shared/garden.ts";
 import {
 	isStep,
@@ -25,7 +26,7 @@ import {
 	type Step,
 } from "../shared/post.ts";
 import { section, SLUG_RE, StudioError } from "./files.ts";
-import { postHistory, worktreePostOf, type Commit, type GitReader } from "./git.ts";
+import { postHistory, postTrail, touchesPost, worktreePostOf, type Commit, type GitReader, type TrailStep } from "./git.ts";
 
 export { worktreePostOf };
 
@@ -215,6 +216,9 @@ function parseFolder(slug: string, { files, unreadable }: Folder): Content {
 	return content;
 }
 
+/** The stage a version's own files give the post, or null. */
+export const stageOf = (slug: string, files: PostFiles): PostStage | null => parseFolder(slug, { files, unreadable: {}, modified: null }).stage;
+
 function provenanceOf(first: Commit | undefined): Provenance | null {
 	if (!first) return null;
 	if (first.author === "agent") return { kind: "agent", author: first.agent, at: first.at };
@@ -297,4 +301,59 @@ export async function readVersion(root: string, slug: string, n: number, git: Gi
 	const text = version && file ? await git.show(version.sha, file.path) : null;
 	if (!version || text === null) throw new StudioError(404, `${slug} has no draft v${n}`);
 	return { version, text: splitFile(text).text };
+}
+
+/** The commits that touch the post, newest first, each with the folder's name at that time. */
+async function readTrail(root: string, slug: string, git: GitReader): Promise<TrailStep[]> {
+	const folders = await postFolders(root);
+	if (!folders.includes(slug)) throw new StudioError(404, `No post folder named "${slug}"`);
+	const { commits } = await readRepo(folders, git);
+	return postTrail(slug, commits, folders).filter(touchesPost);
+}
+
+/** The post's History (REQ-55). */
+export async function readHistory(root: string, slug: string, git: GitReader): Promise<HistoryRow[]> {
+	const trail = await readTrail(root, slug, git);
+	if (!trail.length) return [];
+	const unpushed = await git.unpushed();
+	return markYourEdits(
+		trail.map(({ commit: c }) => ({
+			sha: c.sha,
+			at: c.at,
+			by: c.author === "agent" ? { kind: "agent", author: c.agent } : { kind: c.author === "human" ? "human" : "outside", author: c.gitAuthor },
+			step: stepFromCommits([c]),
+			subject: c.subject,
+			pushed: !unpushed.has(c.sha),
+		})),
+	);
+}
+
+async function filesAt(sha: string | null, folder: string, git: GitReader): Promise<Version> {
+	const texts = await Promise.all(POST_FILES.map(async (name) => [name, sha === null ? null : await git.show(sha, `posts/${folder}/${name}`)] as const));
+	return { sha, files: Object.fromEntries(texts.filter(([, text]) => text !== null)) as PostFiles };
+}
+
+const stepOf = (trail: readonly TrailStep[], slug: string, sha: string): number => {
+	const at = trail.findIndex(({ commit }) => commit.sha === sha);
+	if (at === -1) throw new StudioError(404, `${sha.slice(0, 7)} isn't a commit of ${slug}`);
+	return at;
+};
+
+/** Two versions of a post, the older one first whichever was asked for first (REQ-58). Without `a`: what commit `b` changed (REQ-57). */
+export async function readVersions(root: string, slug: string, { a, b }: { a?: string; b: string }, git: GitReader): Promise<VersionPair> {
+	const trail = await readTrail(root, slug, git);
+	const picked = stepOf(trail, slug, b);
+	if (a === undefined) {
+		const { commit, folder, before } = trail[picked]!;
+		return { a: await filesAt(commit.parent, before, git), b: await filesAt(commit.sha, folder, git) };
+	}
+	const [newer, older] = [picked, stepOf(trail, slug, a)].sort((x, y) => x - y).map((i) => trail[i]!);
+	return { a: await filesAt(older!.commit.sha, older!.folder, git), b: await filesAt(newer!.commit.sha, newer!.folder, git) };
+}
+
+/** The post's files as one of its commits has them. */
+export async function readCommit(root: string, slug: string, sha: string, git: GitReader): Promise<PostFiles> {
+	const trail = await readTrail(root, slug, git);
+	const { commit, folder } = trail[stepOf(trail, slug, sha)]!;
+	return (await filesAt(commit.sha, folder, git)).files;
 }

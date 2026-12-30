@@ -5,6 +5,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 
 import { badgeState, type BadgeState, type GitState, type PublishError } from "../shared/badge.ts";
+import { locate, replaceAt, type Anchor } from "../shared/cards.ts";
 import { fallbackSummary, nextVersion, versionSubject } from "../shared/draft.ts";
 import { field, joinFile, lineEnding, parseFrontMatter, setFrontMatterField, splitFile } from "../shared/garden.ts";
 import {
@@ -12,6 +13,7 @@ import {
 	readOnlyText,
 	seedIsEmpty,
 	stageAfter,
+	stepFromStage,
 	STEPS,
 	unmetGate,
 	type BufferFile,
@@ -25,7 +27,7 @@ import { fieldsOf, newPost } from "../shared/shape.ts";
 import { StudioError } from "./files.ts";
 import { assertCanWrite, type CommitAuthor, type CommitResult, type GitPort, type PostCommit } from "./git.ts";
 import { writeLocal } from "./local-files.ts";
-import { assertWritable, bufferPath, diskHash, hashOf, readBuffer, readPost, stepPath, type StepFile } from "./post-files.ts";
+import { assertWritable, bufferPath, diskHash, hashOf, readBuffer, readCommit, readPost, stageOf, stepPath, type StepFile } from "./post-files.ts";
 import type { AgentId } from "./types.ts";
 
 /** What `GET /state` answers. The page adds its own unsaved edits to the badge. */
@@ -68,6 +70,22 @@ export interface Draft {
 /** A Drafter commit's version, or `same` when the body already was that text. */
 export type DraftResult = { version: { n: number; note: string; sha: string } } | { same: true };
 
+/** A suggestion card Adam accepts. */
+export interface Accepted {
+	agent: AgentId;
+	/** What the card ran on, as `Studio-Setting` has it. */
+	setting: string;
+	anchor: Anchor;
+	/** The agent's text for the passage. */
+	replacement: string;
+	/** Adam's own version of it, when he edited the card. */
+	edited?: string;
+}
+
+export const TEXT_CHANGED = "The text under this card changed, so it can only be dismissed";
+/** The code of the error when the agent's text was committed and Adam's edit of it wasn't. */
+export const HALF_SAVED = "half-saved";
+
 export const NO_TITLE = "Give the post a title in Shape first";
 
 /** The part of Vite's file watcher this needs. */
@@ -83,6 +101,10 @@ export interface Saver {
 	gate(slug: string, edits: PendingEdits, agent: AgentId): Promise<{ sha?: string; view: PostView }>;
 	/** Commits a Drafter round as the agent's, after anything else that's uncommitted as Adam's. */
 	draft(slug: string, draft: Draft): Promise<DraftResult>;
+	/** Commits a card's text as the agent's, then Adam's edit of it as his, with nothing in between (REQ-46, REQ-47). Unsaved edits go first, as his. `sha` is the last commit. */
+	accept(slug: string, edits: PendingEdits, card: Accepted): Promise<{ sha: string }>;
+	/** Writes the files of one of the post's commits as a new human commit, after any unsaved edits (REQ-59). No `sha`: the post already is that version. */
+	restore(slug: string, edits: PendingEdits, sha: string): Promise<{ sha?: string }>;
 	/** After a turn that committed: pushes and opens the PR when there's no open one, as a save does. */
 	pushAfter(): Promise<void>;
 	/** Keeps unsaved edits and restarts the idle timer when they changed. No files, or none that differ, drops the buffer. */
@@ -284,6 +306,8 @@ export function createSaver({
 		slug: string;
 		to?: Step;
 		idle?: boolean;
+		/** The step of a post that has none, instead of Seed. */
+		stepless?: Step;
 		/** Instead of "Save <slug>". */
 		subject?: string;
 		/** Read when it's this change's turn. Null: there's nothing to do anymore. */
@@ -329,42 +353,101 @@ export function createSaver({
 	}
 
 	/** Commits edits, a stage change or both. A step change with neither leaves the step file instead (REQ-95). */
-	const change = ({ slug, to, idle = false, subject = `Save ${slug}`, edits: read }: Change) =>
-		git.exclusive(async (commit): Promise<{ sha?: string; view: PostView } | null> => {
-			const { facts, view: readView } = await open(slug);
-			const edits = await read();
-			if (!edits) return null;
-			checkNames(slug, edits.files);
-			const view = await readView();
-			assertBase(edits.base, view.contentHash);
+	const change = (what: Change) => git.exclusive((commit) => changeNow(commit, what));
 
-			const files: PostFiles = { ...view.files, ...edits.files };
-			const from = view.step ?? "seed";
-			const step = to ?? from;
-			if (step !== from) {
-				if (view.frontMatterError) {
-					throw new StudioError(409, `Fix the post first: ${view.frontMatterError.field}: ${view.frontMatterError.message}`);
-				}
-				const ahead = STEPS.indexOf(step) - STEPS.indexOf(from);
-				if (ahead > 1) throw new StudioError(409, `Move one step at a time: ${from} is followed by ${STEPS[STEPS.indexOf(from) + 1]}`);
-				const gate = ahead === 1 ? unmetGate(from, files) : null;
-				if (gate) throw new StudioError(409, gate);
-			}
+	/** `change`, for a job that already holds the queue. `check` sees the files with the edits before anything is written. */
+	async function changeNow(
+		commit: Commit,
+		{ slug, to, stepless = "seed", idle = false, subject = `Save ${slug}`, edits: read }: Change,
+		check?: (files: PostFiles) => void,
+	): Promise<{ sha?: string; view: PostView } | null> {
+		const { facts, view: readView } = await open(slug);
+		const edits = await read();
+		if (!edits) return null;
+		checkNames(slug, edits.files);
+		const view = await readView();
+		assertBase(edits.base, view.contentHash);
 
-			const edited = facts.dirty || POST_FILES.some((name) => files[name] !== view.files[name]);
-			// Leaving Shape, or an edit in it, gives a seed that has a title its post.md (REQ-36.4).
-			if (from === "shape" && files["post.md"] === undefined && (edited || step === "draft")) {
-				const post = newPost(files);
-				if (post !== null) files["post.md"] = post;
+		const files: PostFiles = { ...view.files, ...edits.files };
+		check?.(files);
+		const from = view.step ?? stepless;
+		const step = to ?? from;
+		if (step !== from) {
+			if (view.frontMatterError) {
+				throw new StudioError(409, `Fix the post first: ${view.frontMatterError.field}: ${view.frontMatterError.message}`);
 			}
-			raiseStage(files, step, { moved: step !== from, edited });
-			const result = await record(commit, { view, files, step, author: { kind: "human" }, subject: idle ? `${subject} (idle)` : subject, idle });
-			if (!("sha" in result) && step !== from) {
-				const waiting: StepFile = { step, at: new Date().toISOString(), headSha: facts.head };
-				await writeLocal(stepPath(root, slug), waiting);
+			const ahead = STEPS.indexOf(step) - STEPS.indexOf(from);
+			if (ahead > 1) throw new StudioError(409, `Move one step at a time: ${from} is followed by ${STEPS[STEPS.indexOf(from) + 1]}`);
+			const gate = ahead === 1 ? unmetGate(from, files) : null;
+			if (gate) throw new StudioError(409, gate);
+		}
+
+		const edited = facts.dirty || POST_FILES.some((name) => files[name] !== view.files[name]);
+		// Leaving Shape, or an edit in it, gives a seed that has a title its post.md (REQ-36.4).
+		if (from === "shape" && files["post.md"] === undefined && (edited || step === "draft")) {
+			const post = newPost(files);
+			if (post !== null) files["post.md"] = post;
+		}
+		raiseStage(files, step, { moved: step !== from, edited });
+		const result = await record(commit, { view, files, step, author: { kind: "human" }, subject: idle ? `${subject} (idle)` : subject, idle });
+		if (!("sha" in result) && step !== from) {
+			const waiting: StepFile = { step, at: new Date().toISOString(), headSha: facts.head };
+			await writeLocal(stepPath(root, slug), waiting);
+		}
+		await dropBuffer(slug, files);
+		return { ...("sha" in result ? { sha: result.sha } : {}), view: await readPost(root, slug, git) };
+	}
+
+	const bodyOf = (files: PostFiles) => splitFile(files["post.md"] ?? "").text;
+
+	/** One hold of the queue: nothing lands between the edits, the agent's text and Adam's. */
+	const accept = (slug: string, edits: PendingEdits, { agent, setting, anchor, replacement, edited }: Accepted) =>
+		git.exclusive(async (commit): Promise<{ sha: string }> => {
+			const placeIn = (files: PostFiles) => {
+				const at = locate(bodyOf(files), anchor);
+				if (at === null) throw new StudioError(409, TEXT_CHANGED);
+				return at;
+			};
+			const { view } = (await changeNow(commit, { slug, subject: gateSubject(slug, agent), edits: async () => edits }, placeIn))!;
+			const at = placeIn(view.files);
+			const parts = splitFile(view.files["post.md"]!);
+			const step = view.step ?? "revise";
+			const withText = (text: string) => ({ ...view.files, "post.md": joinFile(parts, replaceAt(parts.text, at, anchor, text)) });
+			const suggested = await record(commit, {
+				view,
+				files: withText(replacement),
+				step,
+				author: { kind: "agent", agent, setting },
+				subject: `Accept ${agent} suggestion on ${slug}`,
+			});
+			if (!("sha" in suggested)) throw new StudioError(409, "The post already has this text");
+			const own = edited?.replace(/\r\n?/g, "\n").replaceAll("\n", lineEnding(parts));
+			if (own === undefined || own === replacement) return suggested;
+			try {
+				const result = await record(commit, { view: await readPost(root, slug, git), files: withText(own), step, author: { kind: "human" }, subject: `Save ${slug}` });
+				return "sha" in result ? result : suggested;
+			} catch (err) {
+				throw new StudioError(500, `The agent's text was saved, but your edit of it wasn't: ${messageOf(err)}`, HALF_SAVED);
 			}
-			await dropBuffer(slug, files);
-			return { ...("sha" in result ? { sha: result.sha } : {}), view: await readPost(root, slug, git) };
+		});
+
+	const restore = (slug: string, edits: PendingEdits, sha: string) =>
+		git.exclusive(async (commit): Promise<{ sha?: string }> => {
+			await open(slug);
+			// Before the edits are committed: an unknown version changes nothing.
+			const version = await readCommit(root, slug, sha, git);
+			if (!Object.keys(version).length) throw new StudioError(409, `${sha.slice(0, 7)} removed the post's files, so there's nothing to restore`);
+			// Broken front matter and no studio commit yet: the version says where the post is.
+			const stepless = stepFromStage(stageOf(slug, version)) ?? "seed";
+			const { view } = (await changeNow(commit, { slug, stepless, edits: async () => edits }))!;
+			const result = await record(commit, {
+				view,
+				files: { ...view.files, ...version },
+				step: view.step ?? stepless,
+				author: { kind: "human" },
+				subject: `Restore ${sha.slice(0, 7)}`,
+			});
+			return "sha" in result ? result : {};
 		});
 
 	/**
@@ -533,6 +616,14 @@ export function createSaver({
 			const result = await draft(slug, round);
 			await emitState();
 			return result;
+		},
+		async accept(slug, edits, card) {
+			await start();
+			return accept(slug, edits, card).finally(emitState);
+		},
+		async restore(slug, edits, sha) {
+			await start();
+			return restore(slug, edits, sha).finally(emitState);
 		},
 		pushAfter: () => pushAfter(),
 		async buffer(slug, { base, files }) {
