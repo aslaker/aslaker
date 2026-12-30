@@ -1,6 +1,6 @@
 // @ts-check
-// Dev-only Astro integration for the Writing Studio: serves /__studio/* from
-// the Vite dev server, which is Node, so it can read and write repo files and
+// Dev-only Astro integration for the Writing Studio: adds the /studio page and
+// serves its API at /__studio/* from the Vite dev server, which is Node, so it can read and write repo files and
 // run the Claude Agent SDK. The site itself runs in workerd.
 //
 // Imports nothing at module scope beyond node: built-ins, so `astro build`
@@ -15,8 +15,13 @@ export function writingStudioDev() {
 	return {
 		name: "writing-studio-dev",
 		hooks: {
-			"astro:config:setup": ({ command, config, updateConfig }) => {
+			"astro:config:setup": ({ command, config, updateConfig, injectRoute }) => {
 				if (command !== "dev") return;
+				injectRoute({
+					pattern: "/studio",
+					entrypoint: fileURLToPath(new URL("../app/studio.astro", import.meta.url)),
+					prerender: false,
+				});
 				updateConfig({ vite: { plugins: [studioVitePlugin(fileURLToPath(config.root))] } });
 			},
 		},

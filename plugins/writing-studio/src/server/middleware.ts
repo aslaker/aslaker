@@ -45,6 +45,8 @@ import {
 	type Expected,
 	type Lookup,
 } from "./handoff.ts";
+import { createGitReader } from "./git.ts";
+import { listPosts, readPost } from "./post-files.ts";
 import { defaultRun, openDraftPr, type PrStepId, type Runner } from "./pr.ts";
 import {
 	AGENT_IDS,
@@ -119,13 +121,16 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 	return body as Record<string, unknown>;
 }
 
-function slugFrom(raw: string): string {
-	let slug: string;
+function decoded(raw: string): string {
 	try {
-		slug = decodeURIComponent(raw);
+		return decodeURIComponent(raw);
 	} catch {
-		slug = raw;
+		return raw;
 	}
+}
+
+function slugFrom(raw: string): string {
+	const slug = decoded(raw);
 	if (!SLUG_RE.test(slug)) throw new StudioError(404, `No garden idea named "${slug}"`);
 	return slug;
 }
@@ -213,6 +218,8 @@ interface Slot {
 
 /**
  * Routes, all under /__studio:
+ *   GET  /posts                      PostRow[]: every folder in posts/, this worktree's post first
+ *   GET  /posts/:slug                PostView (404 for an unknown folder)
  *   GET  /garden                     garden ideas
  *   GET  /garden/:slug               { slug, text }: the garden file (404 if none)
  *   GET  /drafts                     blog-drafts/ files
@@ -237,9 +244,10 @@ export function createStudioMiddleware({
 	query: QueryFn;
 	/** For the hand-off's slug lookup; tests stub it. */
 	fetch?: typeof fetch;
-	/** Runs git and gh for the first-draft PR; tests stub it. */
+	/** Runs git and gh; tests stub it. */
 	run?: Runner;
 }): StudioHandler {
+	const git = createGitReader(root, run);
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
 	/** The steps of each running hand-off or PR retry; cleared with its slot. */
@@ -706,6 +714,9 @@ export function createStudioMiddleware({
 
 	async function route(req: IncomingMessage, res: ServerResponse, path: string) {
 		const method = req.method ?? "GET";
+		if (method === "GET" && path === "/posts") return sendJson(res, 200, await listPosts(root, git));
+		const p = /^\/posts\/([^/]+)$/.exec(path);
+		if (method === "GET" && p) return sendJson(res, 200, await readPost(root, decoded(p[1]!), git));
 		if (method === "GET" && path === "/garden") return sendJson(res, 200, await listGarden(root));
 		if (method === "GET" && path === "/drafts") return sendJson(res, 200, await listBlogDrafts(root));
 		const g = /^\/garden\/([^/]+)$/.exec(path);

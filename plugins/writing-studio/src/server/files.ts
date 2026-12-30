@@ -54,7 +54,7 @@ export function deriveStatus(
 }
 
 /** The text under a `## <heading>` line, up to the next `#` or `##` heading. */
-function section(body: string, heading: string): string | undefined {
+export function section(body: string, heading: string): string | undefined {
 	const lines = body.split(/\r?\n/);
 	const want = `## ${heading}`.toLowerCase();
 	const start = lines.findIndex((l) => l.trim().toLowerCase() === want);

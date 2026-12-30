@@ -1,0 +1,26 @@
+---
+// The Writing Studio page at /studio. writingStudioDev() adds this route under
+// `astro dev` only, so it's never in the production build.
+import Fonts from '../../../../src/components/common/Fonts.astro'
+import { StudioApp } from './StudioApp.tsx'
+import './studio.css'
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="robots" content="noindex" />
+		<title>Writing Studio</title>
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<Fonts />
+		<link
+			rel="stylesheet"
+			href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+		/>
+	</head>
+	<body>
+		<StudioApp client:only="react" />
+	</body>
+</html>

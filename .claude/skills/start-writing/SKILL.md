@@ -61,7 +61,7 @@ The argument is a slug, a title or words from a seed. It may be empty.
 8. **Hand over.** Tell Adam, briefly:
    - the worktree and branch (`blog/<slug>`), and that the slug is locked
    - the rename PR, if step 2 made one
-   - the studio link: `http://localhost:<port>/studio`. The `/studio` page arrives with ST-2 of the git-backed Writing Studio; until that ships, the link doesn't open the studio yet
+   - the studio link: `http://localhost:<port>/studio`. It lists every post in `posts/` with this worktree's post pinned at the top, and opens posts read-only. Editing and saving there arrive with ST-3 of the git-backed Writing Studio; until then, Adam edits the files in `posts/<slug>/` directly
    - the post's stage and where the studio will open it (Seed, Draft or Revise), and whether it needs shaping first (missing title, point or audience)
    - whether `.dev.vars` and `.studio/agents.json` were copied in or skipped
 
