@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PostRow, PostView } from "../shared/post.ts";
 import { StudioError } from "./files.ts";
-import { createGitReader, gitRead } from "./git.ts";
+import { createGitPort } from "./git.ts";
 import { createStudioMiddleware } from "./middleware.ts";
 import { assertWritable, listPosts, readPost, worktreePostOf } from "./post-files.ts";
 import { defaultRun, type Runner } from "./pr.ts";
@@ -57,7 +57,7 @@ async function makeRepo(branch = "main") {
 			env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
 		});
 	};
-	const reader = createGitReader(root, defaultRun);
+	const reader = createGitPort(root, defaultRun);
 	const list = () => listPosts(root, reader);
 	const row = async (slug: string) => (await list()).find((r) => r.slug === slug)!;
 	return { root, git, write, commit, reader, list, row, read: (slug: string) => readPost(root, slug, reader) };
@@ -139,9 +139,21 @@ describe("GET /__studio/posts", () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const repo = await makeRepo();
 		await repo.write({ "a/post.md": post("A") });
-		const res = await (await serve(repo.root, async () => ({ code: 128, stdout: "", stderr: "fatal: not a git repository\n" })))("/posts");
+		const failing: Runner = (file, args, options) =>
+			args.includes("log") ? Promise.resolve({ code: 128, stdout: "", stderr: "fatal: bad object HEAD\n" }) : defaultRun(file, args, options);
+		await repo.commit(1);
+		const res = await (await serve(repo.root, failing))("/posts");
 		expect(res.status).toBe(500);
-		expect(((await res.json()) as { error: string }).error).toContain("exited with code 128: fatal: not a git repository");
+		expect(((await res.json()) as { error: string }).error).toContain("exited with code 128: fatal: bad object HEAD");
+	});
+
+	it("still reads posts outside a git worktree, all of them read-only (REQ-25)", async () => {
+		const repo = await makeRepo("blog/a");
+		await repo.write({ "a/post.md": post("A") });
+		await rm(path.join(repo.root, ".git"), { recursive: true });
+		const readOnly = { reason: "no-git", branch: null };
+		expect(await repo.list()).toMatchObject([{ slug: "a", title: "A", step: "draft", readOnly, provenance: null }]);
+		expect(await repo.read("a")).toMatchObject({ body: "\nText.\n", readOnly });
 	});
 
 	it("refuses another origin", async () => {
@@ -176,7 +188,7 @@ describe("GET /__studio/posts/:slug", () => {
 		expect((await (await serve(repo.root))(`/posts/${slug}`)).status).toBe(404);
 	});
 
-	it("has no write route", async () => {
+	it("takes no writes at the post's own URL (REQ-81)", async () => {
 		const repo = await makeRepo("blog/a");
 		await repo.write({ "a/post.md": post("A") });
 		const call = await serve(repo.root);
@@ -367,11 +379,5 @@ describe("guards", () => {
 
 	it("lets this worktree's post through", () => {
 		expect(() => assertWritable("b", "blog/b")).not.toThrow();
-	});
-
-	it("runs only reading git commands", async () => {
-		const run = vi.fn();
-		await expect(gitRead("/repo", run, "commit" as never, [])).rejects.toThrow("doesn't run git commit");
-		expect(run).not.toHaveBeenCalled();
 	});
 });

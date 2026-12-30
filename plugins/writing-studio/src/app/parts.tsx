@@ -2,8 +2,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
+	GATES,
 	provenanceText,
-	readOnlyText,
 	relativeTime,
 	sourceName,
 	startCommand,
@@ -11,10 +11,11 @@ import {
 	STEPS,
 	type PostRow,
 	type Provenance,
-	type ReadOnly,
 	type Step,
 } from "../shared/post.ts";
-import { LIST_URL, linkTo } from "./hooks.ts";
+import { badgeState, cantSave, commitCount, type BadgeState, type GitState } from "../shared/badge.ts";
+import { useGit } from "./git.tsx";
+import { LIST_URL, linkTo, useShortcuts } from "./hooks.ts";
 
 const KNOWN_AGENTS = ["drafter", "clio", "editor", "skeptic"];
 
@@ -73,9 +74,11 @@ export function FrontMatterError({ error }: { error: NonNullable<PostRow["frontM
 	);
 }
 
-/** `/start-writing <slug>` with a copy button. The command stays as text, so it can be copied by hand. */
-export function CopyCommand({ slug }: { slug: string }) {
-	const command = startCommand(slug);
+/** `/start-writing <slug>` with a copy button. */
+export const CopyStart = ({ slug }: { slug: string }) => <CopyCommand command={startCommand(slug)} />;
+
+/** A command with a copy button. It stays as text, so it can be copied by hand. */
+export function CopyCommand({ command }: { command: string }) {
 	const [result, setResult] = useState<"" | "Copied" | "Couldn't copy. Select the command instead.">("");
 	useEffect(() => {
 		if (result !== "Copied") return;
@@ -118,16 +121,64 @@ function useEscape(open: boolean, close: () => void, trigger: RefObject<HTMLElem
 	}, [open, close, trigger]);
 }
 
-export type BadgeInfo =
-	| { state: "checking" }
-	| { state: "read-only"; readOnly: ReadOnly; slug?: string }
-	| { state: "worktree"; branch: string };
+const PR_STATE = { draft: "draft", ready: "ready, auto-merge on", merged: "merged" };
 
-/**
- * The save badge, with the states this page can tell so far: read-only (two
- * reasons), this worktree's post, and checking. Saving brings the rest (ST-3).
- */
-export function Badge({ info }: { info: BadgeInfo }) {
+/** Branch, PR, last push and unpushed commits. */
+function GitDetails({ git }: { git: GitState }) {
+	const { branch, pr, lastPush, unpushed, worktreePost } = git;
+	return (
+		<dl className="ws-facts">
+			<dt>Branch</dt>
+			<dd className="ws-mono">{branch ?? "none (detached HEAD)"}</dd>
+			{worktreePost !== null && (
+				<>
+					<dt>PR</dt>
+					<dd>
+						{pr ? (
+							<>
+								<a className="ws-mono" href={pr.url} target="_blank" rel="noreferrer">
+									#{pr.number}
+								</a>{" "}
+								{PR_STATE[pr.state]}
+							</>
+						) : (
+							"none yet"
+						)}
+					</dd>
+					<dt>Last push</dt>
+					<dd>{lastPush ? <When at={lastPush} /> : "never"}</dd>
+					<dt>Unpushed</dt>
+					<dd>{commitCount(unpushed)}</dd>
+				</>
+			)}
+		</dl>
+	);
+}
+
+function badgeHelp({ id, reason }: BadgeState, git: GitState): string | undefined {
+	if (id === "wrong-post") return `This worktree can only write ${git.worktreePost}. To write this post, start its own worktree:`;
+	if (id === "not-blog-branch") return "The studio only writes a post on its own branch, blog/<slug>. Start a worktree for the post you want to write.";
+	return reason;
+}
+
+interface BadgeProps {
+	/** The open post, if any. */
+	slug?: string;
+	/** The page has edits no commit has. Undefined on a page without an editor: then the buffer counts. */
+	unsaved?: boolean;
+	/** Retries a blocked save. Without it, Retry reads git's state again. */
+	onRetry?: () => void;
+}
+
+export function useBadge({ slug, unsaved }: Pick<BadgeProps, "slug" | "unsaved">): BadgeState | null {
+	const { git } = useGit();
+	return git && badgeState({ git, slug, unsaved: git.dirty || (unsaved ?? git.buffered) });
+}
+
+/** The save badge: exactly one of the 13 states, or "Checking git…" until the first answer (REQ-26, REQ-27). */
+export function Badge({ slug, unsaved, onRetry }: BadgeProps) {
+	const { git, problem, retry, refresh, sync, announce } = useGit();
+	const badge = useBadge({ slug, unsaved });
 	const [open, setOpen] = useState(false);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const wrapper = useRef<HTMLDivElement>(null);
@@ -142,17 +193,13 @@ export function Badge({ info }: { info: BadgeInfo }) {
 		return () => document.removeEventListener("pointerdown", onDown);
 	}, [open]);
 
-	const checking = info.state === "checking";
-	const readOnly = info.state === "read-only" ? info.readOnly : null;
-	const branch = checking ? null : info.state === "read-only" ? info.readOnly.branch : info.branch;
-	const text = checking ? "Checking git…" : readOnly ? readOnlyText(readOnly) : branch;
+	const text = badge?.text ?? "Checking git…";
+	const blocked = badge !== null && cantSave(badge);
+	useEffect(() => announce(text, blocked), [announce, text, blocked]);
+	const help = badge && git && badgeHelp(badge, git);
 	return (
 		<div className="ws-badge-wrap" ref={wrapper}>
-			{/* Stays mounted while the badge changes, which is what makes screen readers announce it. */}
-			<span role="status" className="ws-announce">
-				{text}
-			</span>
-			{checking ? (
+			{!badge || !git ? (
 				<span aria-hidden="true" className="ws-badge">
 					<span className="ws-spinner" />
 					{text}
@@ -161,64 +208,126 @@ export function Badge({ info }: { info: BadgeInfo }) {
 				<button
 					type="button"
 					ref={trigger}
-					className={readOnly ? "ws-badge ws-badge--blocked" : "ws-badge"}
+					className={badge.dot === "danger" ? "ws-badge ws-badge--blocked" : "ws-badge"}
 					aria-expanded={open}
 					aria-controls={open ? id : undefined}
 					onClick={() => setOpen(!open)}
 				>
-					<span aria-hidden="true" className={`ws-dot ws-dot--${readOnly ? "danger" : "unlabeled"}`} />
+					<span aria-hidden="true" className={badge.dot === "spinner" ? "ws-spinner" : `ws-dot ws-dot--${badge.dot}`} />
 					{text}
 				</button>
 			)}
-			{open && (
+			{badge?.retry && (
+				<button type="button" className="ws-button" onClick={() => (blocked ? (onRetry ?? refresh)() : void retry())}>
+					Retry
+				</button>
+			)}
+			{open && badge && git && (
 				<div id={id} role="dialog" aria-label="Save status" className="ws-popover">
-					{readOnly ? (
-						<p>
-							{readOnly.reason === "wrong-post"
-								? `This worktree can only write ${readOnly.worktreePost}.`
-								: "The studio only writes a post on its own branch, blog/<slug>."}
-							{info.state === "read-only" && info.slug
-								? " To write this post, start its own worktree:"
-								: " To write another post, copy its command from the list."}
-						</p>
-					) : (
-						<p>This worktree can write this branch's post. Saving isn't here yet: it arrives with ST-3.</p>
+					{help && <p>{help}</p>}
+					{badge.fix && <CopyCommand command={badge.fix} />}
+					{git.unavailable === null && <GitDetails git={git} />}
+					{problem && <p className="ws-problem">{problem}</p>}
+					{canSync(git) && (
+						<button type="button" className="ws-button" disabled={git.pushing} onClick={() => void sync()}>
+							Sync now
+						</button>
 					)}
-					{info.state === "read-only" && info.slug && <CopyCommand slug={info.slug} />}
-					<dl className="ws-facts">
-						<dt>Branch</dt>
-						<dd className="ws-mono">{branch ?? "none (detached HEAD)"}</dd>
-					</dl>
 				</div>
 			)}
 		</div>
 	);
 }
 
-/** Where the post is in the six steps. Moving between them arrives with ST-3. */
-function Stepper({ step }: { step: Step | null }) {
+const canSync = (git: GitState | null): git is GitState =>
+	git !== null && git.unavailable === null && !git.blocked && git.worktreePost !== null;
+
+function SyncButton() {
+	const { git, sync } = useGit();
+	return (
+		<button type="button" className="ws-button" aria-keyshortcuts="Meta+Shift+S" title="Push the branch (⌘⇧S)" disabled={!canSync(git) || git.pushing} onClick={() => void sync()}>
+			<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+				<path d="M13.5 6A6 6 0 0 0 3 4.5L1.5 6M2.5 10A6 6 0 0 0 13 11.5L14.5 10M1.5 2.5V6H5M14.5 13.5V10H11" />
+			</svg>
+			<span className="ws-wide-label">Sync</span>
+		</button>
+	);
+}
+
+/** What a post that can be written lets the stepper do. */
+export interface StepMoves {
+	/** Goes back to an earlier step. */
+	back(step: Step): void;
+	busy: boolean;
+	/** "pushes 2 commits", or "". */
+	pushes: string;
+}
+
+/** Where the post is in the six steps. Done steps go back; future ones only say what they need. */
+function Stepper({ step, moves }: { step: Step | null; moves?: StepMoves }) {
+	const id = useId();
 	const at = step ? STEPS.indexOf(step) : -1;
+	const content = (s: Step, i: number) => (
+		<>
+			<span className="ws-step-mark">
+				{i < at ? (
+					<svg width="10" height="10" viewBox="0 0 10 10" role="img" aria-label="Done" fill="none" stroke="currentColor" strokeWidth="1.8">
+						<path d="M1.5 5.5 4 8l4.5-6" />
+					</svg>
+				) : (
+					i + 1
+				)}
+			</span>
+			<span className="ws-step-name">{STEP_NAMES[s]}</span>
+		</>
+	);
 	return (
 		<ol className="ws-stepper" aria-label="Steps">
-			{STEPS.map((s, i) => (
-				<li key={s} aria-current={i === at ? "step" : undefined} className={i < at ? "ws-step ws-step--done" : "ws-step"}>
-					<span className="ws-step-mark">
-						{i < at ? (
-							<svg width="10" height="10" viewBox="0 0 10 10" role="img" aria-label="Done" fill="none" stroke="currentColor" strokeWidth="1.8">
-								<path d="M1.5 5.5 4 8l4.5-6" />
-							</svg>
-						) : (
-							i + 1
-						)}
-					</span>
-					<span className="ws-step-name">{STEP_NAMES[s]}</span>
-				</li>
-			))}
+			{STEPS.map((s, i) => {
+				const className = i < at ? "ws-step ws-step--done" : "ws-step";
+				if (!moves || at === -1 || i === at) {
+					return (
+						<li key={s} aria-current={i === at ? "step" : undefined} className={className}>
+							{content(s, i)}
+						</li>
+					);
+				}
+				const back = i < at;
+				const tip = back ? `Back to ${STEP_NAMES[s]}${moves.pushes && ` · ${moves.pushes}`}` : GATES[STEPS[i - 1] as keyof typeof GATES];
+				return (
+					<li key={s} className="ws-tip">
+						<button
+							type="button"
+							className={className}
+							// Not `disabled`: the gate has to show on focus too.
+							aria-disabled={back ? moves.busy : true}
+							aria-describedby={`${id}-${s}`}
+							onClick={() => back && !moves.busy && moves.back(s)}
+						>
+							{content(s, i)}
+						</button>
+						<span role="tooltip" id={`${id}-${s}`} className="ws-tip-text">
+							{tip}
+						</span>
+					</li>
+				);
+			})}
 		</ol>
 	);
 }
 
-export function TopBar({ title, step, badge, children }: { title?: string; step?: Step | null; badge?: BadgeInfo; children?: ReactNode }) {
+interface TopBarProps extends BadgeProps {
+	title?: string;
+	step?: Step | null;
+	moves?: StepMoves;
+	/** ⌘S. Without it, the key does nothing. */
+	onSave?: () => void;
+	children?: ReactNode;
+}
+
+export function TopBar({ title, step, moves, onSave, children, ...badge }: TopBarProps) {
+	const { git, sync } = useGit();
+	useShortcuts({ save: onSave, sync: () => canSync(git) && !git.pushing && void sync() });
 	return (
 		<header className="ws-topbar">
 			<a className="ws-home" {...linkTo(LIST_URL)}>
@@ -229,9 +338,10 @@ export function TopBar({ title, step, badge, children }: { title?: string; step?
 					{title}
 				</span>
 			)}
-			{step !== undefined && <Stepper step={step} />}
+			{step !== undefined && <Stepper step={step} moves={moves} />}
 			<div className="ws-topbar-end">
-				{badge && <Badge info={badge} />}
+				<Badge {...badge} />
+				<SyncButton />
 				{children}
 			</div>
 		</header>

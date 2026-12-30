@@ -1,7 +1,20 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { provenanceText, readOnlyText, relativeTime, sourceName, stepFromCommits, stepFromStage } from "./post.ts";
+import { countWords, readingTime } from "../../../../src/lib/blog.ts";
+import {
+	filesOfStep,
+	lengthText,
+	provenanceText,
+	readOnlyText,
+	relativeTime,
+	seedIsEmpty,
+	sourceName,
+	stageAfter,
+	stepFromCommits,
+	stepFromStage,
+	unmetGate,
+} from "./post.ts";
 
 describe("steps", () => {
 	it.each([
@@ -24,10 +37,70 @@ describe("steps", () => {
 	});
 });
 
+describe("stages and gates", () => {
+	it.each([
+		["seed", "shape", "growing"],
+		["growing", "draft", "ready"],
+		["ready", "revise", "draft"],
+		["draft", "finish", "draft"],
+		["draft", "publish", "draft"],
+		["published", "revise", "published"],
+		["published", "seed", "published"],
+		["ready", "seed", "ready"],
+	] as const)("a %s post entering %s is %s: the stage only moves up (REQ-14)", (stage, step, after) => {
+		expect(stageAfter(stage, step)).toBe(after);
+	});
+
+	const seed = (body: string) => ({ "seed.md": `---\nstage: seed\n---\n${body}` });
+	it.each([
+		["", true],
+		["\n## Seed\n\n## Notes\n", true],
+		["\r\n## Seed\r\n\r\n<!-- one\nsentence -->\r\n", true],
+		["\n- \n1. \n", true],
+		["\n## Seed\n\nA thought", false],
+		["\n#hashtag\n", false],
+		["\n## Notes\n\n- one\n", false],
+	])("a seed of %j is empty: %s (REQ-12.1)", (body, empty) => {
+		expect(seedIsEmpty(seed(body))).toBe(empty);
+		expect(unmetGate("seed", seed(body))).toBe(empty ? "Needs a seed" : null);
+	});
+
+	it("reads the seed from post.md when there's no seed.md", () => {
+		expect(seedIsEmpty({ "post.md": "---\nstage: seed\n---\nText" })).toBe(false);
+		expect(seedIsEmpty({ "notes.md": "Notes" })).toBe(true);
+	});
+
+	it("keeps each step's gate (REQ-12)", () => {
+		const shaped = "---\ntitle: T\npoint: P\naudience: A\n---\n";
+		expect(unmetGate("shape", { "post.md": shaped })).toBeNull();
+		expect(unmetGate("shape", { "post.md": shaped.replace("P", "") })).toBe("Needs a title, point and audience");
+		expect(unmetGate("shape", { "post.md": "broken" })).toBe("Needs a title, point and audience");
+		expect(unmetGate("draft", { "post.md": shaped })).toBe("Needs a draft in post.md");
+		expect(unmetGate("revise", { "post.md": `${shaped}Text` })).toBeNull();
+		expect(unmetGate("finish", { "post.md": `${shaped}Text` })).toBe("Publishing arrives with ST-6");
+	});
+
+	it("edits seed.md and notes.md in Seed, and post.md after", () => {
+		const both = { "seed.md": "", "post.md": "" };
+		expect(filesOfStep("seed", both)).toEqual(["seed.md", "notes.md"]);
+		expect(filesOfStep("seed", { "post.md": "" })).toEqual(["post.md"]);
+		expect(filesOfStep("revise", both)).toEqual(["post.md"]);
+		expect(filesOfStep("shape", { "seed.md": "" })).toEqual(["seed.md"]);
+	});
+
+	it("counts words and reading time as the site does", () => {
+		for (const text of ["", "One", "# A - b", "word ".repeat(450)]) {
+			const words = countWords(text);
+			expect(lengthText(text)).toBe(`${words} word${words === 1 ? "" : "s"} · ${readingTime(text)} min read`);
+		}
+	});
+});
+
 describe("labels", () => {
 	it("gives the badge's read-only text", () => {
 		expect(readOnlyText({ reason: "wrong-post", worktreePost: "b", branch: "blog/b" })).toBe("Read-only · this worktree is for b");
 		expect(readOnlyText({ reason: "not-blog-branch", branch: "main" })).toBe("Read-only · on main, not blog/<slug>");
+		expect(readOnlyText({ reason: "no-git", branch: null })).toBe("Can't save · not a git worktree");
 		expect(readOnlyText({ reason: "not-blog-branch", branch: null })).toBe("Read-only · on a detached HEAD, not blog/<slug>");
 	});
 

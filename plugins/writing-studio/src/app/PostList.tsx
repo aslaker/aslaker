@@ -1,20 +1,9 @@
 import { STEP_NAMES, type PostRow } from "../shared/post.ts";
 import { getPosts } from "./api.ts";
 import { linkTo, postUrl, useLoad } from "./hooks.ts";
-import { CopyCommand, FrontMatterError, LoadError, ProvenanceLine, SourceChip, TopBar, When, type BadgeInfo } from "./parts.tsx";
+import { CopyStart, FrontMatterError, LoadError, ProvenanceLine, SourceChip, TopBar, When } from "./parts.tsx";
 
 const GUIDE = "https://github.com/aslaker/aslaker/blob/main/posts/README.md";
-
-/** The branch, which every row carries. No rows, no badge. */
-function badgeFor(rows: PostRow[]): BadgeInfo | undefined {
-	const mine = rows.find((r) => !r.readOnly);
-	if (mine) return { state: "worktree", branch: `blog/${mine.slug}` };
-	const readOnly = rows[0]?.readOnly;
-	if (!readOnly) return undefined;
-	// On blog/<slug> with no such folder yet, the branch is still a writable one.
-	if (readOnly.reason === "wrong-post") return { state: "worktree", branch: readOnly.branch };
-	return { state: "read-only", readOnly };
-}
 
 function Row({ row }: { row: PostRow }) {
 	const mine = !row.readOnly;
@@ -43,7 +32,7 @@ function Row({ row }: { row: PostRow }) {
 				) : (
 					<>
 						<p className="ws-read-only">Read-only</p>
-						<CopyCommand slug={row.slug} />
+						<CopyStart slug={row.slug} />
 					</>
 				)}
 			</td>
@@ -90,7 +79,7 @@ export function PostList() {
 	const [posts, retry] = useLoad(getPosts);
 	return (
 		<>
-			<TopBar badge={posts.state === "loading" ? { state: "checking" } : posts.state === "ready" ? badgeFor(posts.data) : undefined} />
+			<TopBar />
 			<main className="ws-list">
 				{posts.state === "loading" && (
 					<div role="status" aria-label="Loading posts">

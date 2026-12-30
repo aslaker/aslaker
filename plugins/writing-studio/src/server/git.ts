@@ -1,10 +1,139 @@
-// The studio's git port (AD-4): the only /studio module that runs git. This
-// is its read side; commits, pushes and PRs join it with saving (ST-3).
+// The studio's git port (AD-4): the only /studio module that runs git and gh.
+// Every call goes through one guard, so nothing here can rewrite history
+// (INV-5), and every commit is limited to one post folder (INV-1).
+import { access, lstat, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import type { Blocked, GitFacts, Pr, PublishError } from "../shared/badge.ts";
+import { BLOCKED_TEXT, NOT_A_WORKTREE } from "../shared/badge.ts";
+import { POST_FILES, type Step } from "../shared/post.ts";
+import { SLUG_RE, StudioError } from "./files.ts";
 import type { RunResult, Runner } from "./pr.ts";
 
-/** The git subcommands the port may run. Only ones that read. */
-export const READ_COMMANDS = ["symbolic-ref", "rev-parse", "log"] as const;
-type ReadCommand = (typeof READ_COMMANDS)[number];
+/** The one post this worktree may write: `<slug>` on the branch `blog/<slug>` (AD-2), else null. */
+export function worktreePostOf(branch: string | null): string | null {
+	const slug = branch?.startsWith("blog/") ? branch.slice("blog/".length) : "";
+	return SLUG_RE.test(slug) ? slug : null;
+}
+
+/** What one command may be called with. Anything else is refused. */
+interface Rule {
+	/** Options without a value. */
+	flags: readonly string[];
+	/** Options that take the next argument as their value. */
+	values?: readonly string[];
+	/** `--option=` with any value. */
+	prefix?: string;
+	/** Options that have to be there. */
+	needs?: readonly string[];
+	/** Checks what's left: the arguments before and after `--`. */
+	operands: (before: readonly string[], paths: readonly string[] | null) => boolean;
+}
+
+const none = (before: readonly string[], paths: readonly string[] | null) => !before.length && !paths;
+const onePost = (before: readonly string[], paths: readonly string[] | null) =>
+	!before.length && paths?.length === 1 && paths[0]!.startsWith("posts/") && SLUG_RE.test(paths[0]!.slice("posts/".length));
+/** Revisions and refs, none of which can be taken for an option. */
+const revisions = (before: readonly string[], paths: readonly string[] | null) => !paths && before.every((a) => /^[\w./@{}-]+$/.test(a));
+
+/**
+ * The commands the studio may run, each with every option it may use. An
+ * abbreviation (`--forc`) or a bundle (`-fu`) isn't on the list either. Later
+ * stories add the commands they need; none may loosen `commit` or `push`.
+ */
+const RULES: Record<string, Record<string, Rule>> = {
+	git: {
+		"rev-parse": { flags: ["--verify", "--quiet", "--show-toplevel"], values: ["--git-path"], operands: revisions },
+		// With two names, or with -d, symbolic-ref writes.
+		"symbolic-ref": { flags: ["--quiet", "--short"], operands: (before, paths) => !paths && before.length === 1 },
+		"rev-list": { flags: ["--count"], operands: revisions },
+		"ls-files": { flags: ["--unmerged"], operands: none },
+		log: {
+			flags: ["--no-merges", "--date-order", "-M", "--name-status", "--no-color", "--walk-reflogs", "--date=iso-strict", "--max-count=50"],
+			prefix: "--format=",
+			operands: revisions,
+		},
+		status: { flags: ["--porcelain", "--untracked-files=all"], operands: onePost },
+		add: { flags: ["-A"], operands: onePost },
+		commit: { flags: ["--only"], values: ["-m", "--trailer"], needs: ["--only", "-m", "--trailer"], operands: onePost },
+		push: {
+			flags: ["-u"],
+			operands: (before, paths) => {
+				const [remote, refspec = "", ...rest] = before;
+				const [from, to] = refspec.split(":");
+				return !paths && remote === "origin" && !rest.length && from === to && /^refs\/heads\/blog\/[a-z0-9][a-z0-9-]*$/.test(from!);
+			},
+		},
+	},
+	gh: {
+		"auth status": { flags: ["--active"], values: ["--hostname"], operands: none },
+		"pr list": { flags: [], values: ["--head", "--state", "--limit", "--json"], operands: none },
+		"pr create": {
+			flags: ["--draft"],
+			values: ["--base", "--head", "--title", "--body"],
+			needs: ["--draft"],
+			operands: none,
+		},
+	},
+};
+
+/** Never run, whatever RULES says: these rewrite history (INV-5). */
+const REWRITES = /^(?:--amend|--force|--force-with-lease|--force-if-includes|-f|--mirror|--delete|--prune)(?:=|$)/;
+
+/** Why the guard refuses a call, or null when it may run. */
+export function refusal(file: string, args: readonly string[]): string | null {
+	const words = file === "gh" ? 2 : 1;
+	const command = args.slice(0, words).join(" ");
+	const rules = Object.hasOwn(RULES, file) ? RULES[file]! : {};
+	const rule = Object.hasOwn(rules, command) ? rules[command] : undefined;
+	if (!rule) return `The studio doesn't run ${file} ${command}`;
+
+	const refused = (arg: string) => `The studio doesn't run ${file} ${command} with ${arg}`;
+	const seen = new Set<string>();
+	const before: string[] = [];
+	let paths: string[] | null = null;
+	for (let i = words; i < args.length; i++) {
+		const arg = args[i]!;
+		if (arg === "--") {
+			paths = args.slice(i + 1);
+			break;
+		}
+		if (REWRITES.test(arg)) return refused(arg);
+		if (rule.values?.includes(arg)) {
+			if (i + 1 >= args.length) return refused(`no value for ${arg}`);
+			i++;
+		} else if (arg.startsWith("-") && !rule.flags.includes(arg) && !(rule.prefix && arg.startsWith(rule.prefix))) {
+			return refused(arg);
+		} else if (!arg.startsWith("-")) {
+			before.push(arg);
+		}
+		seen.add(arg);
+	}
+	const missing = rule.needs?.find((option) => !seen.has(option));
+	if (missing) return `The studio doesn't run ${file} ${command} without ${missing}`;
+	if (!rule.operands(before, paths)) return refused([...before, ...(paths ? ["--", ...paths] : [])].join(" ") || "no path");
+	return null;
+}
+
+/** Removes URL credentials and GitHub tokens from a git or gh message (INV-7). */
+export const redact = (text: string) =>
+	text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1").replace(/\b(?:gh[a-z]_|github_pat_)\w+/g, "[token removed]");
+
+/** Runs one git or gh command the guard allows. A refused one throws and never starts. */
+export async function guardedRun(root: string, run: Runner, file: "git" | "gh", args: readonly string[]): Promise<RunResult> {
+	const why = refusal(file, args);
+	if (why) throw new Error(why);
+	// Set here, so Adam's own git config can't change what the parsers read. Reads take no lock.
+	const own = file === "git" ? ["--no-optional-locks", "-c", "core.quotePath=false", "-c", "log.showSignature=false"] : [];
+	try {
+		const out = await run(file, [...own, ...args], { cwd: root });
+		return { ...out, stderr: redact(out.stderr) };
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`${file} isn't installed or isn't on PATH`);
+		// execFile puts the whole command line in its message.
+		throw new Error(redact(err instanceof Error ? err.message : String(err)));
+	}
+}
 
 export interface Commit {
 	sha: string;
@@ -20,11 +149,52 @@ export interface Commit {
 	files: { path: string; from?: string }[];
 }
 
+/** A human save. ST-4 adds agent commits. */
+export interface PostCommit {
+	/** Has to be this worktree's post (INV-4). */
+	slug: string;
+	/** New text by file name, inside `posts/<slug>/`. Files that aren't here stay as they are. */
+	files: Record<string, string>;
+	author: { kind: "human" };
+	step: Step;
+	subject: string;
+}
+
+export type CommitResult = { sha: string } | { noop: true };
+export type PushResult = { ok: true } | { error: PublishError };
+export type PrResult = { pr: Pr } | { error: PublishError };
+
+/** What a reader of posts needs from git. */
 export interface GitReader {
-	/** The checked-out branch, or null on a detached HEAD. */
+	/** Why this folder isn't the top of a git worktree, or null when it is. */
+	unavailable(): Promise<string | null>;
+	/** The checked-out branch, or null on a detached HEAD. During a rebase, the branch being rebased. */
 	currentBranch(): Promise<string | null>;
+	/** The commit HEAD is at, or null before the first one. */
+	head(): Promise<string | null>;
 	/** Every non-merge commit on HEAD, newest first. Empty before the first commit. */
 	commits(): Promise<Commit[]>;
+}
+
+export interface GitPort extends GitReader {
+	/** Read fresh, except `pr`: that's the last lookup's. */
+	state(): Promise<GitFacts>;
+	/**
+	 * Runs `job` when every write before it has ended, and holds the queue
+	 * until it ends. Only `commit` from its argument works inside: the port's
+	 * own writes wait for the queue.
+	 */
+	exclusive<T>(job: (commit: (c: PostCommit) => Promise<CommitResult>) => Promise<T>): Promise<T>;
+	/** Writes the files and commits the post folder. Never an empty commit. On failure, the files go back to their old text. */
+	commit(c: PostCommit): Promise<CommitResult>;
+	/** Pushes the blog branch. Never forces. */
+	push(): Promise<PushResult>;
+	/** Looks up the branch's PR on GitHub. On failure, `state().pr` stays as it was. */
+	lookupPr(): Promise<{ pr: Pr | null } | { error: PublishError }>;
+	/** True when HEAD has commits that aren't on main or in `pr`, which has merged. */
+	hasNewCommits(pr: Pr | null): Promise<boolean>;
+	/** Finds the branch's open PR, or opens a draft one. */
+	ensureDraftPr(text: { title: string; body: string }): Promise<PrResult>;
 }
 
 const RECORD = "\x1e";
@@ -38,18 +208,6 @@ const FORMAT = `%x1E${[
 	"%aI",
 	...["Studio-Author", "Studio-Agent", "Studio-Step", "Studio-Post"].map(trailer),
 ].join("%x1F")}%x1F`;
-
-/** Runs `git <command>` when it's on the read allowlist. Exported for its test. */
-export async function gitRead(root: string, run: Runner, command: ReadCommand, args: readonly string[]): Promise<RunResult> {
-	if (!READ_COMMANDS.includes(command)) throw new Error(`The studio doesn't run git ${command}`);
-	try {
-		// Set here, so Adam's own git config can't change what the parser reads.
-		return await run("git", ["-c", "core.quotePath=false", "-c", "log.showSignature=false", command, ...args], { cwd: root });
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("git isn't installed or isn't on PATH");
-		throw err;
-	}
-}
 
 const failed = (command: string, out: RunResult) =>
 	new Error(`git ${command} exited with code ${out.code}${out.stderr.trim() ? `: ${out.stderr.trim().split("\n")[0]}` : ""}`);
@@ -66,25 +224,322 @@ function parseCommit(record: string): Commit {
 	return { sha, gitAuthor, at, author: last(author).toLowerCase(), agent: last(agent), step: last(step), post: last(post), files };
 }
 
-export function createGitReader(root: string, run: Runner): GitReader {
+const OFFLINE =
+	/could(?: not|n't) resolve|network is (?:unreachable|down)|no route to host|failed to connect|could not connect|connection (?:timed out|refused)|operation timed out|error connecting to|no such host/i;
+
+/** The line of a failed command that says why. */
+function why(out: RunResult): string {
+	const lines = `${out.stderr}\n${redact(out.stdout)}`
+		.split(/\r?\n/)
+		.map((l) => l.trim().replace(/\s+/g, " "))
+		.filter((l) => l && !l.startsWith("hint:"));
+	const line = lines.find((l) => l.startsWith("! [")) ?? lines.find((l) => /^(?:fatal|error):/.test(l)) ?? lines[0];
+	return line?.replace(/^(?:fatal|error): /, "") ?? `exit code ${out.code}`;
+}
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const exists = (file: string) =>
+	access(file).then(
+		() => true,
+		() => false,
+	);
+
+async function kindOf(file: string): Promise<"file" | "folder" | "other" | "none"> {
+	try {
+		const info = await lstat(file);
+		return info.isFile() ? "file" : info.isDirectory() ? "folder" : "other";
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return "none";
+		throw err;
+	}
+}
+
+const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** Throws unless every write stays inside `posts/<slug>/` (INV-1). Nothing is written before it. */
+async function assertInside(root: string, slug: string, names: readonly string[]) {
+	const outside = names.find((name) => !FILE_NAME.test(name));
+	if (outside !== undefined) throw new StudioError(400, `The studio only writes files in posts/${slug}/, not "${outside}"`);
+	for (const folder of ["posts", `posts/${slug}`]) {
+		const kind = await kindOf(path.join(root, folder));
+		if (kind === "none") throw new StudioError(404, `No post folder named "${slug}"`);
+		if (kind !== "folder") throw new StudioError(409, `${folder} isn't a regular folder, so the studio won't write there`);
+	}
+	for (const name of new Set([...POST_FILES, ...names])) {
+		const kind = await kindOf(path.join(root, "posts", slug, name));
+		if (kind !== "file" && kind !== "none") {
+			throw new StudioError(409, `posts/${slug}/${name} isn't a regular file, so the studio won't commit it`);
+		}
+	}
+}
+
+/** Why nothing can be committed or pushed here: 409 for git's state, checked before 403 for another branch or post. */
+export function assertCanWrite(at: Pick<GitFacts, "unavailable" | "blocked">) {
+	if (at.unavailable !== null) throw new StudioError(409, `Can't save · ${NOT_A_WORKTREE}: ${at.unavailable}`, "blocked");
+	if (at.blocked) throw new StudioError(409, `Can't save · ${BLOCKED_TEXT[at.blocked]}`, "blocked");
+}
+
+/** gh's PR list as one PR: an open one wins, else the newest merged one. */
+function pickPr(json: string): Pr | null {
+	const rows = JSON.parse(json) as {
+		number: number;
+		url: string;
+		state: string;
+		isDraft: boolean;
+		isCrossRepository: boolean;
+		headRefOid: string;
+	}[];
+	// Anyone can open a PR from a fork's branch of the same name: the repo is public.
+	const own = rows.filter((r) => !r.isCrossRepository).sort((a, b) => b.number - a.number);
+	const row = own.find((r) => r.state === "OPEN") ?? own.find((r) => r.state === "MERGED");
+	if (!row) return null;
+	const state = row.state === "MERGED" ? "merged" : row.isDraft ? "draft" : "ready";
+	return { number: row.number, url: row.url, state, head: row.headRefOid };
+}
+
+export function createGitPort(root: string, run: Runner): GitPort {
+	const git = (...args: string[]) => guardedRun(root, run, "git", args);
+	const gh = (...args: string[]) => guardedRun(root, run, "gh", args);
+	/** Paths inside this worktree's own git folder. */
+	async function gitPaths<const T extends string>(...names: T[]): Promise<Record<T, string>> {
+		const out = await git("rev-parse", ...names.flatMap((name) => ["--git-path", name]));
+		if (out.code !== 0) throw failed("rev-parse", out);
+		const lines = out.stdout.split("\n");
+		return Object.fromEntries(names.map((name, i) => [name, path.resolve(root, lines[i]!)])) as Record<T, string>;
+	}
+
+	let tail: Promise<unknown> = Promise.resolve();
+	function queue<T>(job: () => Promise<T>): Promise<T> {
+		const result = tail.then(job);
+		tail = result.catch(() => {});
+		return result;
+	}
+
+	async function unavailable(): Promise<string | null> {
+		let out: RunResult;
+		try {
+			out = await git("rev-parse", "--show-toplevel");
+		} catch (err) {
+			return messageOf(err);
+		}
+		if (out.code !== 0) return why(out);
+		const top = out.stdout.replace(/\r?\n$/, "");
+		const [here, there] = await Promise.all([realpath(root), realpath(top).catch(() => top)]);
+		return here === there ? null : `this folder is inside the worktree ${top}, not at its top`;
+	}
+
+	async function currentBranch(): Promise<string | null> {
+		const out = await git("symbolic-ref", "--quiet", "--short", "HEAD");
+		if (out.code === 0) return out.stdout.trim();
+		// --quiet exits 1 with no message when HEAD is detached.
+		if (out.code !== 1) throw failed("symbolic-ref", out);
+		for (const file of Object.values(await gitPaths("rebase-merge/head-name", "rebase-apply/head-name"))) {
+			const name = await readFile(file, "utf8").catch(() => "");
+			if (name.startsWith("refs/heads/")) return name.slice("refs/heads/".length).trim();
+		}
+		return null;
+	}
+
+	async function head(): Promise<string | null> {
+		const out = await git("rev-parse", "--verify", "--quiet", "HEAD");
+		if (out.code === 1) return null;
+		if (out.code !== 0) throw failed("rev-parse", out);
+		return out.stdout.trim();
+	}
+
+	async function blockedBy(branch: string | null): Promise<Blocked | null> {
+		const at = await gitPaths("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD");
+		if ((await exists(at["rebase-merge"])) || (await exists(at["rebase-apply"]))) return "rebase";
+		const unmerged = await git("ls-files", "--unmerged");
+		if (unmerged.code !== 0) throw failed("ls-files", unmerged);
+		if (unmerged.stdout) return "merge-conflict";
+		if (await exists(at.MERGE_HEAD)) return "merge";
+		if (await exists(at.CHERRY_PICK_HEAD)) return "cherry-pick";
+		if (await exists(at.REVERT_HEAD)) return "revert";
+		return branch === null ? "detached" : null;
+	}
+
+	/** How many commits `range` has, or null when git doesn't know one of its ends. */
+	async function count(range: string): Promise<number | null> {
+		const out = await git("rev-list", "--count", range);
+		return out.code === 0 ? Number(out.stdout.trim()) : null;
+	}
+	const sinceMain = async () => (await count("origin/main..HEAD")) ?? (await count("HEAD")) ?? 0;
+
+	async function isDirty(slug: string): Promise<boolean> {
+		const out = await git("status", "--porcelain", "--untracked-files=all", "--", `posts/${slug}`);
+		if (out.code !== 0) throw failed("status", out);
+		return out.stdout.trim() !== "";
+	}
+
+	/** When this repo last pushed `branch`, from the reflog of its remote ref. */
+	async function lastPush(branch: string): Promise<string | null> {
+		const ref = `refs/remotes/origin/${branch}`;
+		const out = await git("log", "--walk-reflogs", "--date=iso-strict", "--max-count=50", "--format=%gs%x1f%gd", ref);
+		if (out.code !== 0) return null;
+		const line = out.stdout.split("\n").find((l) => l.startsWith("update by push"));
+		return line ? (/@\{(.+)\}$/.exec(line)?.[1] ?? null) : null;
+	}
+
+	/** The branch's PR as last known, and a count of its changes: a slow lookup never replaces a newer answer. */
+	let known: { branch: string; pr: Pr | null } | null = null;
+	let changes = 0;
+	let looking: { branch: string; result: ReturnType<GitPort["lookupPr"]> } | null = null;
+	const remember = (branch: string, pr: Pr | null) => {
+		known = { branch, pr };
+		changes++;
+	};
+
+	async function where() {
+		const no = await unavailable();
+		if (no !== null) return { unavailable: no, blocked: null, branch: null, worktreePost: null };
+		const branch = await currentBranch();
+		return { unavailable: null, blocked: await blockedBy(branch), branch, worktreePost: worktreePostOf(branch) };
+	}
+
+	/** The blog branch, when git and the branch allow a push or a PR. */
+	async function blogBranch(): Promise<string> {
+		const at = await where();
+		assertCanWrite(at);
+		if (!at.worktreePost) throw new StudioError(403, `Read-only · on ${at.branch}, not blog/<slug>`);
+		return at.branch!;
+	}
+
+	async function commitNow(c: PostCommit): Promise<CommitResult> {
+		const at = await where();
+		assertCanWrite(at);
+		if (c.slug !== at.worktreePost) throw new StudioError(403, `This worktree can't write ${c.slug}`);
+		const names = Object.keys(c.files);
+		await assertInside(root, c.slug, names);
+		const folder = `posts/${c.slug}`;
+		const fileOf = (name: string) => path.join(root, folder, name);
+		const old = new Map<string, string | null>();
+		for (const name of names) {
+			const file = fileOf(name);
+			old.set(name, (await kindOf(file)) === "none" ? null : await readFile(file, "utf8"));
+		}
+
+		const step = async (command: string, args: string[]) => {
+			const out = await git(command, ...args);
+			if (out.code !== 0) throw new Error(why(out));
+		};
+		try {
+			for (const name of names) if (old.get(name) !== c.files[name]) await writeFile(fileOf(name), c.files[name]!);
+			await step("add", ["-A", "--", folder]);
+			if (!(await isDirty(c.slug))) return { noop: true };
+			const trailers = [`Studio-Author: ${c.author.kind}`, `Studio-Step: ${c.step}`, `Studio-Post: ${c.slug}`];
+			// --only keeps what Adam staged elsewhere out of the commit, and staged.
+			await step("commit", ["--only", ...trailers.flatMap((t) => ["--trailer", t]), "-m", c.subject, "--", folder]);
+		} catch (err) {
+			for (const [name, text] of old) {
+				await (text === null ? rm(fileOf(name), { force: true }) : writeFile(fileOf(name), text));
+			}
+			await git("add", "-A", "--", folder).catch(() => {});
+			throw new StudioError(500, `Couldn't commit: ${messageOf(err)}`);
+		}
+		return { sha: (await head())! };
+	}
+
+	async function lookup(branch: string): ReturnType<GitPort["lookupPr"]> {
+		const before = changes;
+		try {
+			const fields = "number,url,state,isDraft,isCrossRepository,headRefOid";
+			const out = await gh("pr", "list", "--head", branch, "--state", "all", "--limit", "100", "--json", fields);
+			if (out.code !== 0) {
+				// gh exits 4 when it needs a login.
+				const login = out.code === 4 || /gh auth login/.test(out.stderr);
+				return { error: { reason: login ? "gh isn't logged in" : why(out), ...(login ? { login } : {}) } };
+			}
+			const pr = pickPr(out.stdout.trim() || "[]");
+			if (changes === before) remember(branch, pr);
+			return { pr: known!.pr };
+		} catch (err) {
+			return { error: { reason: messageOf(err) } };
+		}
+	}
+
+	async function lookupPr(): ReturnType<GitPort["lookupPr"]> {
+		let branch: string | null;
+		try {
+			branch = await currentBranch();
+		} catch (err) {
+			return { error: { reason: messageOf(err) } };
+		}
+		if (!worktreePostOf(branch)) return { pr: null };
+		if (looking?.branch !== branch) {
+			const mine = { branch: branch!, result: lookup(branch!) };
+			looking = mine;
+			void mine.result.finally(() => {
+				if (looking === mine) looking = null;
+			});
+		}
+		return looking!.result;
+	}
+
 	return {
-		async currentBranch() {
-			const out = await gitRead(root, run, "symbolic-ref", ["--quiet", "--short", "HEAD"]);
-			// --quiet exits 1 with no message when HEAD is detached.
-			if (out.code === 1) return null;
-			if (out.code !== 0) throw failed("symbolic-ref", out);
-			return out.stdout.trim();
-		},
+		unavailable,
+		currentBranch,
+		head,
 		async commits() {
-			const head = await gitRead(root, run, "rev-parse", ["--verify", "--quiet", "HEAD"]);
-			if (head.code === 1) return [];
-			if (head.code !== 0) throw failed("rev-parse", head);
+			if ((await head()) === null) return [];
 			// --date-order keeps children before parents, and otherwise goes by commit
 			// date, so the sides of a merge interleave and the first commit is the newest.
-			const out = await gitRead(root, run, "log", ["--no-merges", "--date-order", "-M", "--name-status", "--no-color", `--format=${FORMAT}`]);
+			const out = await git("log", "--no-merges", "--date-order", "-M", "--name-status", "--no-color", `--format=${FORMAT}`);
 			if (out.code !== 0) throw failed("log", out);
 			return out.stdout.split(RECORD).slice(1).map(parseCommit);
 		},
+		async state() {
+			const at = await where();
+			const facts: GitFacts = { ...at, head: null, unpushed: 0, dirty: false, lastPush: null, pr: null };
+			if (at.unavailable !== null) return facts;
+			if (!at.worktreePost || !at.branch) return { ...facts, head: await head() };
+			const [now, unpushed, dirty, pushedAt] = await Promise.all([
+				head(),
+				// Not @{upstream}: `git worktree add` can leave that at origin/main.
+				count(`refs/remotes/origin/${at.branch}..refs/heads/${at.branch}`).then((n) => n ?? sinceMain()),
+				isDirty(at.worktreePost),
+				lastPush(at.branch),
+			]);
+			return { ...facts, head: now, unpushed, dirty, lastPush: pushedAt, pr: known?.branch === at.branch ? known.pr : null };
+		},
+		exclusive: (job) => queue(() => job(commitNow)),
+		commit: (c) => queue(() => commitNow(c)),
+		push: () =>
+			queue(async () => {
+				try {
+					const branch = await blogBranch();
+					const out = await git("push", "-u", "origin", `refs/heads/${branch}:refs/heads/${branch}`);
+					if (out.code === 0) return { ok: true };
+					return { error: { reason: why(out), ...(OFFLINE.test(out.stderr) ? { offline: true } : {}) } };
+				} catch (err) {
+					return { error: { reason: messageOf(err) } };
+				}
+			}),
+		lookupPr,
+		async hasNewCommits(pr) {
+			const since = pr?.state === "merged" && pr.head ? await count(`${pr.head}..HEAD`) : null;
+			return (since ?? (await sinceMain())) > 0;
+		},
+		ensureDraftPr: ({ title, body }) =>
+			queue(async () => {
+				try {
+					const branch = await blogBranch();
+					// --active: another account's bad token doesn't matter, and would fail this too.
+					const auth = await gh("auth", "status", "--active", "--hostname", "github.com");
+					if (auth.code !== 0) return { error: { reason: "gh isn't logged in", login: true } };
+					const found = await lookup(branch);
+					if ("pr" in found && found.pr && found.pr.state !== "merged") return { pr: found.pr };
+					const out = await gh("pr", "create", "--draft", "--base", "main", "--head", branch, "--title", title, "--body", body);
+					if (out.code !== 0) return { error: { reason: why(out) } };
+					const url = /https?:\/\/\S+\/pull\/(\d+)/.exec(out.stdout);
+					if (!url) return { error: { reason: "gh pr create printed no PR URL" } };
+					const pr: Pr = { number: Number(url[1]), url: url[0], state: "draft", head: (await head()) ?? "" };
+					remember(branch, pr);
+					return { pr };
+				} catch (err) {
+					return { error: { reason: messageOf(err) } };
+				}
+			}),
 	};
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 
 export type Load<T> = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; data: T };
 
@@ -29,17 +29,50 @@ export const postUrl = (slug: string) => `${LIST_URL}?post=${encodeURIComponent(
 
 const NAVIGATE = "ws:navigate";
 
+/** Asks before the open post goes away. False keeps the page where it is. */
+let mayLeave = () => true;
+
+/** While `unsaved`, a link in the page, Back, a reload and closing the tab all ask first (REQ-17). `lost`: the buffer doesn't have the edits. */
+export function useLeaveGuard(unsaved: boolean, lost: boolean) {
+	useEffect(() => {
+		if (!unsaved) return;
+		mayLeave = () =>
+			window.confirm(
+				lost
+					? "You have unsaved edits, and the studio couldn't keep a copy. Leave this post and lose them?"
+					: "You have unsaved edits. Leave this post? The edits are kept and come back when you open it again.",
+			);
+		const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+		window.addEventListener("beforeunload", onUnload);
+		return () => {
+			mayLeave = () => true;
+			window.removeEventListener("beforeunload", onUnload);
+		};
+	}, [unsaved, lost]);
+}
+
 /** The open post, from `?post=<slug>`, so reload, Back and Forward work. Null is the list. */
 export function useOpenPost(): string | null {
 	const read = () => new URLSearchParams(window.location.search).get("post") || null;
 	const [slug, setSlug] = useState(read);
 	useEffect(() => {
 		const update = () => setSlug(read());
-		window.addEventListener("popstate", update);
-		window.addEventListener(NAVIGATE, update);
+		let shown = window.location.href;
+		const onPop = () => {
+			// Back has already moved the address. Put it back when Adam stays.
+			if (window.location.href !== shown && !mayLeave()) window.history.pushState(null, "", shown);
+			shown = window.location.href;
+			update();
+		};
+		const onNavigate = () => {
+			shown = window.location.href;
+			update();
+		};
+		window.addEventListener("popstate", onPop);
+		window.addEventListener(NAVIGATE, onNavigate);
 		return () => {
-			window.removeEventListener("popstate", update);
-			window.removeEventListener(NAVIGATE, update);
+			window.removeEventListener("popstate", onPop);
+			window.removeEventListener(NAVIGATE, onNavigate);
 		};
 	}, []);
 	return slug;
@@ -51,7 +84,25 @@ export const linkTo = (url: string) => ({
 	onClick: (e: MouseEvent) => {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
+		if (!mayLeave()) return;
 		window.history.pushState(null, "", url);
 		window.dispatchEvent(new Event(NAVIGATE));
 	},
 });
+
+/** ⌘S saves and ⌘⇧S syncs, from anywhere on the page. The browser's own save dialog never opens. */
+export function useShortcuts({ save, sync }: { save?: () => void; sync: () => void }) {
+	const latest = useRef({ save, sync });
+	latest.current = { save, sync };
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key.toLowerCase() !== "s" || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+			e.preventDefault();
+			if (e.repeat) return;
+			if (e.shiftKey) latest.current.sync();
+			else latest.current.save?.();
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, []);
+}

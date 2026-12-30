@@ -1,5 +1,6 @@
 // Reads the post folders behind /studio: posts/<slug>/ with post.md, seed.md
-// and notes.md. Every call reads the disk fresh; nothing here writes.
+// and notes.md, and the local state about them in .studio/ (AD-11). Every call
+// reads the disk fresh; nothing here writes.
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,29 +8,29 @@ import path from "node:path";
 import { POST_STAGES, postSchema, type PostStage } from "../../../../src/lib/posts.ts";
 import { cleanField, field, parseFrontMatter } from "../shared/garden.ts";
 import {
+	isStep,
 	POST_FILES,
 	readOnlyText,
 	stepFromCommits,
 	stepFromStage,
+	type BufferFile,
 	type PostFile,
+	type PostFiles,
 	type PostFrontMatter,
 	type PostRow,
 	type PostView,
 	type Provenance,
 	type ReadOnly,
+	type Step,
 } from "../shared/post.ts";
 import { section, SLUG_RE, StudioError } from "./files.ts";
-import { postHistory, type Commit, type GitReader } from "./git.ts";
+import { postHistory, worktreePostOf, type Commit, type GitReader } from "./git.ts";
+
+export { worktreePostOf };
 
 type FieldError = { field: string; message: string };
 
 const errorCode = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
-
-/** The one post this worktree may write: `<slug>` on the branch `blog/<slug>` (AD-2), else null. */
-export function worktreePostOf(branch: string | null): string | null {
-	const slug = branch?.startsWith("blog/") ? branch.slice("blog/".length) : "";
-	return SLUG_RE.test(slug) ? slug : null;
-}
 
 export function readOnlyOf(slug: string, branch: string | null): false | ReadOnly {
 	const worktreePost = worktreePostOf(branch);
@@ -43,6 +44,51 @@ export function assertWritable(slug: string, branch: string | null) {
 	if (readOnly) throw new StudioError(403, readOnlyText(readOnly));
 }
 
+export const bufferPath = (root: string, slug: string) => path.join(root, ".studio", "buffer", `${slug}.json`);
+export const stepPath = (root: string, slug: string) => path.join(root, ".studio", "step", `${slug}.json`);
+
+/** `.studio/step/<slug>.json`: a step change that had nothing to commit (AD-5). */
+export interface StepFile {
+	step: Step;
+	at: string;
+	/** HEAD when the step changed. The file counts only while HEAD is still there. */
+	headSha: string | null;
+}
+
+/** A JSON object from .studio/. Null when it's missing or doesn't read: local state never breaks a post. */
+async function readLocal(file: string): Promise<Record<string, unknown> | null> {
+	try {
+		const data: unknown = JSON.parse(await readFile(file, "utf8"));
+		return data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The unsaved edits in .studio/buffer/, or null. An unreadable buffer counts as none, and stays on disk. */
+export async function readBuffer(root: string, slug: string): Promise<BufferFile | null> {
+	if (!SLUG_RE.test(slug)) return null;
+	const data = await readLocal(bufferPath(root, slug));
+	if (!data || typeof data.base !== "string" || typeof data.savedAt !== "string") return null;
+	const files = data.files;
+	if (files === null || typeof files !== "object" || Array.isArray(files)) return null;
+	const valid = Object.entries(files).every(([name, text]) => (POST_FILES as readonly string[]).includes(name) && typeof text === "string");
+	return valid ? { base: data.base, files: files as PostFiles, savedAt: data.savedAt } : null;
+}
+
+/** The step a change without a commit left behind, unless HEAD has moved since (REQ-09.2). */
+async function waitingStep(root: string, slug: string, head: string | null): Promise<Step | null> {
+	if (!SLUG_RE.test(slug)) return null;
+	const data = await readLocal(stepPath(root, slug));
+	return data && typeof data.step === "string" && isStep(data.step) && data.headSha === head ? data.step : null;
+}
+
+/** sha256 of a post's three files. */
+export const hashOf = (files: PostFiles) =>
+	createHash("sha256")
+		.update(JSON.stringify(POST_FILES.map((name) => files[name] ?? null)))
+		.digest("hex");
+
 /** Every folder name in posts/. */
 async function postFolders(root: string): Promise<string[]> {
 	try {
@@ -55,7 +101,7 @@ async function postFolders(root: string): Promise<string[]> {
 }
 
 interface Folder {
-	files: Partial<Record<PostFile, string>>;
+	files: PostFiles;
 	/** Files that exist but don't read. */
 	unreadable: Partial<Record<PostFile, string>>;
 	/** The newest file's modified time, in ms. */
@@ -174,14 +220,21 @@ function provenanceOf(first: Commit | undefined): Provenance | null {
 	return { kind: first.author === "human" ? "human" : "outside", author: first.gitAuthor, at: first.at };
 }
 
-interface GitFacts {
+interface Repo {
+	/** False outside a git worktree: posts still read, with no branch and no history (REQ-25). */
+	git: boolean;
 	branch: string | null;
+	head: string | null;
 	commits: Commit[];
 	folders: string[];
 }
 
-async function readView(root: string, slug: string, { branch, commits, folders }: GitFacts): Promise<PostView> {
-	const folder = await readFolder(root, slug);
+/** The hash of one post on disk now. */
+export const diskHash = async (root: string, slug: string) => hashOf((await readFolder(root, slug)).files);
+
+async function readView(root: string, slug: string, { git, branch, head, commits, folders }: Repo): Promise<PostView> {
+	const [folder, saved] = await Promise.all([readFolder(root, slug), readBuffer(root, slug)]);
+	const buffer = saved && Object.entries(saved.files).some(([name, text]) => folder.files[name as PostFile] !== text) ? saved : null;
 	const { frontMatterError: parseError, ...content } = parseFolder(slug, folder);
 	// With nothing else wrong, a file beside the main one that doesn't read is the row's error.
 	const unreadable = POST_FILES.find((name) => folder.unreadable[name] !== undefined);
@@ -191,30 +244,30 @@ async function readView(root: string, slug: string, { branch, commits, folders }
 	return {
 		slug,
 		...content,
-		step: stepFromCommits(history) ?? stepFromStage(content.stage),
+		step: (await waitingStep(root, slug, head)) ?? stepFromCommits(history) ?? stepFromStage(content.stage),
 		provenance: provenanceOf(history.at(-1)),
 		updatedAt,
-		readOnly: readOnlyOf(slug, branch),
+		readOnly: git ? readOnlyOf(slug, branch) : { reason: "no-git", branch: null },
 		...(frontMatterError ? { frontMatterError } : {}),
 		files: folder.files,
-		contentHash: createHash("sha256")
-			.update(JSON.stringify(POST_FILES.map((name) => folder.files[name] ?? null)))
-			.digest("hex"),
+		contentHash: hashOf(folder.files),
+		...(buffer ? { buffer } : {}),
 	};
 }
 
-async function gitFacts(folders: string[], git: GitReader): Promise<GitFacts> {
-	const [branch, commits] = await Promise.all([git.currentBranch(), git.commits()]);
-	return { branch, commits, folders };
+async function readRepo(folders: string[], git: GitReader): Promise<Repo> {
+	if ((await git.unavailable()) !== null) return { git: false, branch: null, head: null, commits: [], folders };
+	const [branch, head, commits] = await Promise.all([git.currentBranch(), git.head(), git.commits()]);
+	return { git: true, branch, head, commits, folders };
 }
 
 /** Every folder in posts/: this worktree's post first, then the newest. */
 export async function listPosts(root: string, git: GitReader): Promise<PostRow[]> {
 	const folders = await postFolders(root);
-	const facts = await gitFacts(folders, git);
+	const repo = await readRepo(folders, git);
 	const rows = await Promise.all(
 		folders.map(async (slug): Promise<PostRow> => {
-			const { files: _files, file: _file, frontMatter: _data, body: _body, contentHash: _hash, ...row } = await readView(root, slug, facts);
+			const { files: _files, file: _file, frontMatter: _data, body: _body, contentHash: _hash, buffer: _buffer, ...row } = await readView(root, slug, repo);
 			return row;
 		}),
 	);
@@ -228,5 +281,5 @@ export async function listPosts(root: string, git: GitReader): Promise<PostRow[]
 export async function readPost(root: string, slug: string, git: GitReader): Promise<PostView> {
 	const folders = await postFolders(root);
 	if (!folders.includes(slug)) throw new StudioError(404, `No post folder named "${slug}"`);
-	return readView(root, slug, await gitFacts(folders, git));
+	return readView(root, slug, await readRepo(folders, git));
 }

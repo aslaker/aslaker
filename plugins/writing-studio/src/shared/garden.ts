@@ -35,6 +35,36 @@ export function parseFrontMatter(text: string): { data: Record<string, unknown>;
 	return { data: data as Record<string, unknown>, body: text.slice(m[0].length) };
 }
 
+/** A file's front part and the text the editor shows. Joined, they are the file, byte for byte. */
+export interface FileParts {
+	/** The front matter block and the blank lines below it. Only a byte order mark in a file without front matter. */
+	front: string;
+	text: string;
+}
+
+/**
+ * Splits a file into its front part and its editable text (REQ-35). Without
+ * a `---` block there is no front matter: the whole file is text.
+ */
+export function splitFile(file: string): FileParts {
+	const block = FRONT_MATTER.exec(file)?.[0] ?? /^\uFEFF?/.exec(file)![0];
+	const blank = block.length > 1 ? /^(?:[ \t]*\r?\n)*/.exec(file.slice(block.length))![0] : "";
+	const front = block + blank;
+	return { front, text: file.slice(front.length) };
+}
+
+/**
+ * The file with `text` in place of its editable text. An unchanged text gives
+ * the same bytes. Text added below front matter that had none starts after a
+ * blank line.
+ */
+export function joinFile({ front, text: old }: FileParts, text: string): string {
+	if (old !== "" || text === "" || front.length <= 1) return front + text;
+	const eol = front.includes("\r\n") ? "\r\n" : "\n";
+	const gap = /\n[ \t]*\r?\n$/.test(front) ? "" : front.endsWith("\n") ? eol : eol + eol;
+	return front + gap + text;
+}
+
 /** A front matter field as text. Empty fields (YAML null) are undefined. */
 export function field(data: Record<string, unknown>, key: string): string | undefined {
 	const v = data[key];

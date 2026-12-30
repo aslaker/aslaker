@@ -22,12 +22,14 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 const STAGES: readonly Stage[] = ["seed", "growing", "ready", "published"];
 
-/** An error the middleware answers with `status`. */
+/** An error the middleware answers with `status`, and `code` when the page has to tell two apart. */
 export class StudioError extends Error {
 	status: number;
-	constructor(status: number, message: string) {
+	code?: string;
+	constructor(status: number, message: string, code?: string) {
 		super(message);
 		this.status = status;
+		if (code) this.code = code;
 	}
 }
 

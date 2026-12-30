@@ -13,6 +13,7 @@ import {
 	splitProposal,
 	type ShapedFile,
 } from "../shared/garden.ts";
+import { isStep, type PendingEdits } from "../shared/post.ts";
 import { agentOptions, agentPrompt, runTurn, shapingPrompt, type QueryFn, type TurnResult } from "./agent.ts";
 import {
 	appendTurn,
@@ -45,9 +46,10 @@ import {
 	type Expected,
 	type Lookup,
 } from "./handoff.ts";
-import { createGitReader } from "./git.ts";
+import { createGitPort } from "./git.ts";
 import { listPosts, readPost } from "./post-files.ts";
 import { defaultRun, openDraftPr, type PrStepId, type Runner } from "./pr.ts";
+import { createSaver, type Watcher } from "./saver.ts";
 import {
 	AGENT_IDS,
 	FIELDS,
@@ -141,6 +143,15 @@ function targetFrom(raw: unknown): Target {
 	throw new StudioError(400, `Unknown target ${JSON.stringify(raw)}: send to "all" or one of ${AGENT_IDS.join(", ")}`);
 }
 
+/** The `{ base, files }` of a write. */
+function editsFrom({ base, files }: Record<string, unknown>): PendingEdits {
+	if (typeof base !== "string") throw new StudioError(400, "base has to be the contentHash the edits started from");
+	if (files === null || typeof files !== "object" || Array.isArray(files) || Object.values(files).some((text) => typeof text !== "string")) {
+		throw new StudioError(400, "files has to be an object of file names and their text");
+	}
+	return { base, files: files as PendingEdits["files"] };
+}
+
 const isShaper = (id: Target): id is ShaperId => (SHAPER_IDS as readonly string[]).includes(id);
 
 /** The card fields a shaping turn's body gives. 400 when `card` isn't an object of strings. */
@@ -220,6 +231,14 @@ interface Slot {
  * Routes, all under /__studio:
  *   GET  /posts                      PostRow[]: every folder in posts/, this worktree's post first
  *   GET  /posts/:slug                PostView (404 for an unknown folder)
+ *   PUT  /posts/:slug/buffer {base, files}   keep unsaved edits, and start the 2 minutes to the idle commit (204)
+ *   POST /posts/:slug/save {base, files}     human commit → SaveResult
+ *   POST /posts/:slug/step {base, files, to} commit with the new step, then push → SaveResult
+ *        All three: 403 for another post, 409 with `code` "blocked" (git), "disk-changed" or "moved" (stale base)
+ *   GET  /state                      StudioState: git and the save badge
+ *   GET  /events                     server-sent events, one stream for each tab: see StudioEvent
+ *   POST /sync                       push → StudioState
+ *   POST /retry                      push or open the PR again, if that failed → StudioState
  *   GET  /garden                     garden ideas
  *   GET  /garden/:slug               { slug, text }: the garden file (404 if none)
  *   GET  /drafts                     blog-drafts/ files
@@ -239,6 +258,8 @@ export function createStudioMiddleware({
 	query,
 	fetch: fetchFn = (input, init) => globalThis.fetch(input, init),
 	run = defaultRun,
+	watcher,
+	idleMs,
 }: {
 	root: string;
 	query: QueryFn;
@@ -246,8 +267,13 @@ export function createStudioMiddleware({
 	fetch?: typeof fetch;
 	/** Runs git and gh; tests stub it. */
 	run?: Runner;
+	/** Vite's file watcher, which sees posts change outside the studio. */
+	watcher?: Watcher;
+	/** How long edits stay unchanged before the idle commit; tests shorten it. */
+	idleMs?: number;
 }): StudioHandler {
-	const git = createGitReader(root, run);
+	const git = createGitPort(root, run);
+	const saver = createSaver({ root, git, watcher, idleMs });
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
 	/** The steps of each running hand-off or PR retry; cleared with its slot. */
@@ -712,8 +738,46 @@ export function createStudioMiddleware({
 		sendJson(res, 200, { session, turns: view.turns });
 	}
 
+	async function events(res: ServerResponse) {
+		res.writeHead(200, {
+			"Content-Type": "text/event-stream; charset=utf-8",
+			"Cache-Control": "no-cache, no-transform",
+			Connection: "keep-alive",
+		});
+		res.write(": open\n\n");
+		const stop = saver.subscribe(({ type, data }) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
+		// Keeps a quiet stream from being closed as idle.
+		const beat = setInterval(() => res.write(": beat\n\n"), 25_000);
+		beat.unref();
+		res.on("close", () => {
+			clearInterval(beat);
+			stop();
+		});
+	}
+
+	async function write(req: IncomingMessage, res: ServerResponse, slug: string, action: string) {
+		const body = await readJson(req);
+		const edits = editsFrom(body);
+		if (action === "buffer") {
+			await saver.buffer(slug, edits);
+			res.writeHead(204).end();
+			return;
+		}
+		if (action === "save") return sendJson(res, 200, await saver.save(slug, edits));
+		if (typeof body.to !== "string" || !isStep(body.to)) throw new StudioError(400, "to has to be a step, like \"shape\"");
+		sendJson(res, 200, await saver.step(slug, edits, body.to));
+	}
+
 	async function route(req: IncomingMessage, res: ServerResponse, path: string) {
 		const method = req.method ?? "GET";
+		if (method === "GET" && path === "/state") return sendJson(res, 200, await saver.state({ lookUp: true }));
+		if (method === "GET" && path === "/events") return events(res);
+		if (method === "POST" && (path === "/sync" || path === "/retry")) {
+			req.resume();
+			return sendJson(res, 200, await (path === "/sync" ? saver.sync() : saver.retry()));
+		}
+		const w = /^\/posts\/([^/]+)\/(buffer|save|step)$/.exec(path);
+		if (w && method === (w[2] === "buffer" ? "PUT" : "POST")) return write(req, res, decoded(w[1]!), w[2]!);
 		if (method === "GET" && path === "/posts") return sendJson(res, 200, await listPosts(root, git));
 		const p = /^\/posts\/([^/]+)$/.exec(path);
 		if (method === "GET" && p) return sendJson(res, 200, await readPost(root, decoded(p[1]!), git));
@@ -771,7 +835,7 @@ export function createStudioMiddleware({
 				return;
 			}
 			const status = err instanceof StudioError ? err.status : 500;
-			sendJson(res, status, { error: errorText(err) });
+			sendJson(res, status, { error: errorText(err), ...(err instanceof StudioError && err.code ? { code: err.code } : {}) });
 		});
 	};
 }

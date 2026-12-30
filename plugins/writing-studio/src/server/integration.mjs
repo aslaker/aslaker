@@ -10,6 +10,18 @@ import { fileURLToPath } from "node:url";
 
 const PREFIX = "/__studio";
 
+// Bundled before the page asks for them. Found late, Vite would bundle them on
+// the spot and reload the page to use them.
+const PAGE_PACKAGES = [
+	"@codemirror/commands",
+	"@codemirror/lang-markdown",
+	"@codemirror/language",
+	"@codemirror/state",
+	"@codemirror/view",
+	"@lezer/highlight",
+	"yaml",
+];
+
 /** @returns {import("astro").AstroIntegration} */
 export function writingStudioDev() {
 	return {
@@ -22,7 +34,12 @@ export function writingStudioDev() {
 					entrypoint: fileURLToPath(new URL("../app/studio.astro", import.meta.url)),
 					prerender: false,
 				});
-				updateConfig({ vite: { plugins: [studioVitePlugin(fileURLToPath(config.root))] } });
+				updateConfig({
+					vite: {
+						plugins: [studioVitePlugin(fileURLToPath(config.root))],
+						optimizeDeps: { include: PAGE_PACKAGES },
+					},
+				});
 			},
 		},
 	};
@@ -35,9 +52,10 @@ export function writingStudioDev() {
 function studioVitePlugin(root) {
 	/** @type {Promise<import("./middleware.ts").StudioHandler> | undefined} */
 	let handler;
-	const load = () =>
+	/** @param {import("./saver.ts").Watcher} watcher */
+	const load = (watcher) =>
 		(handler ??= Promise.all([import("./middleware.ts"), import("@anthropic-ai/claude-agent-sdk")]).then(
-			([{ createStudioMiddleware }, { query }]) => createStudioMiddleware({ root, query }),
+			([{ createStudioMiddleware }, { query }]) => createStudioMiddleware({ root, query, watcher }),
 		));
 
 	return {
@@ -49,7 +67,7 @@ function studioVitePlugin(root) {
 			server.middlewares.use((req, res, next) => {
 				const path = (req.url ?? "").split("?")[0] ?? "";
 				if (path !== PREFIX && !path.startsWith(`${PREFIX}/`)) return next();
-				load().then(
+				load(server.watcher).then(
 					(handle) => handle(req, res, next),
 					(err) => {
 						handler = undefined;
