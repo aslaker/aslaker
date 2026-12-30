@@ -315,6 +315,19 @@ describe("history", () => {
 		expect((await repo.row("new")).provenance).toMatchObject({ kind: "agent", author: "duet" });
 	});
 
+	it("reads a Drafter version from before the rename (REQ-42)", async () => {
+		const repo = await makeRepo();
+		await repo.write({ "old/post.md": post("T", "ready", "First text.") });
+		await repo.git("add", "-A");
+		const trailers = ["Studio-Author: agent", "Studio-Agent: drafter", "Studio-Step: draft", "Studio-Post: old"].flatMap((t) => ["--trailer", t]);
+		await repo.git("commit", "-q", "-m", "Draft v1 of old: First draft", ...trailers);
+		await repo.git("mv", "posts/old", "posts/new");
+		await repo.commit(2, ["Studio-Author: agent", "Studio-Agent: start-writing", "Studio-Step: draft", "Studio-Post: new"]);
+
+		const res = await (await serve(repo.root))("/posts/new/versions/1");
+		expect(await res.json()).toMatchObject({ version: { n: 1, note: "First draft" }, text: "First text.\n" });
+	});
+
 	it("doesn't follow a rename to a folder that's still a post", async () => {
 		const repo = await makeRepo();
 		await repo.write({ "old/seed.md": seed("S"), "old/post.md": post("Old") });

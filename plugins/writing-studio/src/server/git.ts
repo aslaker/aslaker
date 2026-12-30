@@ -9,6 +9,7 @@ import { BLOCKED_TEXT, NOT_A_WORKTREE } from "../shared/badge.ts";
 import { POST_FILES, type Step } from "../shared/post.ts";
 import { SLUG_RE, StudioError } from "./files.ts";
 import type { RunResult, Runner } from "./pr.ts";
+import type { AgentId } from "./types.ts";
 
 /** The one post this worktree may write: `<slug>` on the branch `blog/<slug>` (AD-2), else null. */
 export function worktreePostOf(branch: string | null): string | null {
@@ -36,6 +37,10 @@ const onePost = (before: readonly string[], paths: readonly string[] | null) =>
 /** Revisions and refs, none of which can be taken for an option. */
 const revisions = (before: readonly string[], paths: readonly string[] | null) => !paths && before.every((a) => /^[\w./@{}-]+$/.test(a));
 
+/** One post's post.md in one commit, and nothing else of the repo. */
+const postInCommit = (before: readonly string[], paths: readonly string[] | null) =>
+	!paths && before.length === 1 && /^[0-9a-f]{40,64}:posts\/[a-z0-9][a-z0-9-]*\/post\.md$/.test(before[0]!);
+
 /**
  * The commands the studio may run, each with every option it may use. An
  * abbreviation (`--forc`) or a bundle (`-fu`) isn't on the list either. Later
@@ -53,6 +58,8 @@ const RULES: Record<string, Record<string, Rule>> = {
 			prefix: "--format=",
 			operands: revisions,
 		},
+		// A diff driver from Adam's own config must not run on the text.
+		show: { flags: ["--no-textconv"], needs: ["--no-textconv"], operands: postInCommit },
 		status: { flags: ["--porcelain", "--untracked-files=all"], operands: onePost },
 		add: { flags: ["-A"], operands: onePost },
 		commit: { flags: ["--only"], values: ["-m", "--trailer"], needs: ["--only", "-m", "--trailer"], operands: onePost },
@@ -140,6 +147,7 @@ export interface Commit {
 	gitAuthor: string;
 	/** The author date, ISO. */
 	at: string;
+	subject: string;
 	/** Trailer values, "" when missing. The last one wins, as in git. */
 	author: string;
 	agent: string;
@@ -149,13 +157,15 @@ export interface Commit {
 	files: { path: string; from?: string }[];
 }
 
-/** A human save. ST-4 adds agent commits. */
+/** Whose text a commit holds. An agent's also names the setting it ran on: "claude/opus · high". */
+export type CommitAuthor = { kind: "human" } | { kind: "agent"; agent: AgentId; setting: string };
+
 export interface PostCommit {
 	/** Has to be this worktree's post (INV-4). */
 	slug: string;
 	/** New text by file name, inside `posts/<slug>/`. Files that aren't here stay as they are. */
 	files: Record<string, string>;
-	author: { kind: "human" };
+	author: CommitAuthor;
 	step: Step;
 	subject: string;
 }
@@ -174,6 +184,8 @@ export interface GitReader {
 	head(): Promise<string | null>;
 	/** Every non-merge commit on HEAD, newest first. Empty before the first commit. */
 	commits(): Promise<Commit[]>;
+	/** A post.md, by its path from the root, as a commit has it. Null when it isn't there. */
+	show(sha: string, path: string): Promise<string | null>;
 }
 
 export interface GitPort extends GitReader {
@@ -206,6 +218,7 @@ const FORMAT = `%x1E${[
 	"%H",
 	"%an",
 	"%aI",
+	"%s",
 	...["Studio-Author", "Studio-Agent", "Studio-Step", "Studio-Post"].map(trailer),
 ].join("%x1F")}%x1F`;
 
@@ -213,7 +226,7 @@ const failed = (command: string, out: RunResult) =>
 	new Error(`git ${command} exited with code ${out.code}${out.stderr.trim() ? `: ${out.stderr.trim().split("\n")[0]}` : ""}`);
 
 function parseCommit(record: string): Commit {
-	const [sha = "", gitAuthor = "", at = "", author = "", agent = "", step = "", post = "", names = ""] = record.split(FIELD);
+	const [sha = "", gitAuthor = "", at = "", subject = "", author = "", agent = "", step = "", post = "", names = ""] = record.split(FIELD);
 	const last = (values: string) => values.split(VALUE).map((v) => v.trim()).filter(Boolean).at(-1) ?? "";
 	const files = names.split("\n").flatMap((line) => {
 		// "M<tab>path", or "R100<tab>old<tab>new".
@@ -221,7 +234,7 @@ function parseCommit(record: string): Commit {
 		if (!status || !first) return [];
 		return [second === undefined ? { path: first } : { path: second, from: first }];
 	});
-	return { sha, gitAuthor, at, author: last(author).toLowerCase(), agent: last(agent), step: last(step), post: last(post), files };
+	return { sha, gitAuthor, at, subject, author: last(author).toLowerCase(), agent: last(agent), step: last(step), post: last(post), files };
 }
 
 const OFFLINE =
@@ -427,7 +440,12 @@ export function createGitPort(root: string, run: Runner): GitPort {
 			for (const name of names) if (old.get(name) !== c.files[name]) await writeFile(fileOf(name), c.files[name]!);
 			await step("add", ["-A", "--", folder]);
 			if (!(await isDirty(c.slug))) return { noop: true };
-			const trailers = [`Studio-Author: ${c.author.kind}`, `Studio-Step: ${c.step}`, `Studio-Post: ${c.slug}`];
+			const trailers = [
+				`Studio-Author: ${c.author.kind}`,
+				...(c.author.kind === "agent" ? [`Studio-Agent: ${c.author.agent}`, `Studio-Setting: ${c.author.setting}`] : []),
+				`Studio-Step: ${c.step}`,
+				`Studio-Post: ${c.slug}`,
+			];
 			// --only keeps what Adam staged elsewhere out of the commit, and staged.
 			await step("commit", ["--only", ...trailers.flatMap((t) => ["--trailer", t]), "-m", c.subject, "--", folder]);
 		} catch (err) {
@@ -487,6 +505,10 @@ export function createGitPort(root: string, run: Runner): GitPort {
 			const out = await git("log", "--no-merges", "--date-order", "-M", "--name-status", "--no-color", `--format=${FORMAT}`);
 			if (out.code !== 0) throw failed("log", out);
 			return out.stdout.split(RECORD).slice(1).map(parseCommit);
+		},
+		async show(sha, file) {
+			const out = await git("show", "--no-textconv", `${sha}:${file}`);
+			return out.code === 0 ? out.stdout : null;
 		},
 		async state() {
 			const at = await where();

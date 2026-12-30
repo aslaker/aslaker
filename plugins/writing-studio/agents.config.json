@@ -1,0 +1,8 @@
+{
+	"agents": {
+		"drafter": { "provider": "claude", "model": "opus", "effort": "high" },
+		"clio": { "provider": "claude", "model": "sonnet", "effort": "high" },
+		"editor": { "provider": "claude", "model": "sonnet", "effort": "high" },
+		"skeptic": { "provider": "claude", "model": "sonnet", "effort": "high" }
+	}
+}

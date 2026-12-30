@@ -12,21 +12,26 @@ interface Props {
 	label: string;
 	empty: string;
 	source: boolean;
+	/** An agent is writing this text: Adam can read and select it, not change it. */
+	readOnly?: boolean;
 	onChange(text: string): void;
 	/** Tells which editor the toolbar can use. */
 	onActive(view: EditorView, why: "mounted" | "focused" | "gone"): void;
 }
 
+const lockOf = (readOnly = false) => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+
 export function MarkdownEditor(props: Props) {
 	const parent = useRef<HTMLDivElement>(null);
 	const view = useRef<EditorView | null>(null);
 	const look = useRef(new Compartment());
+	const lock = useRef(new Compartment());
 	const latest = useRef(props);
 	latest.current = props;
 
 	// Before the first paint, so the pane never shows empty.
 	useLayoutEffect(() => {
-		const { text, lineSeparator, label, empty, source, onActive } = latest.current;
+		const { text, lineSeparator, label, empty, source, readOnly, onActive } = latest.current;
 		const editor = new EditorView({
 			parent: parent.current!,
 			state: EditorState.create({
@@ -34,6 +39,7 @@ export function MarkdownEditor(props: Props) {
 				extensions: [
 					editorBase(lineSeparator, { label, empty }),
 					look.current.of(lookOf(source)),
+					lock.current.of(lockOf(readOnly)),
 					EditorView.updateListener.of((update) => {
 						if (update.docChanged) latest.current.onChange(update.state.sliceDoc());
 						if (update.focusChanged && update.view.hasFocus) latest.current.onActive(update.view, "focused");
@@ -53,6 +59,9 @@ export function MarkdownEditor(props: Props) {
 	useEffect(() => {
 		view.current?.dispatch({ effects: look.current.reconfigure(lookOf(props.source)) });
 	}, [props.source]);
+	useEffect(() => {
+		view.current?.dispatch({ effects: lock.current.reconfigure(lockOf(props.readOnly)) });
+	}, [props.readOnly]);
 
 	return <div className="ws-cm" ref={parent} />;
 }

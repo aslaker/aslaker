@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
 
+import { FIELDS } from "../server/types.ts";
+import { agentsOf, sendNotice } from "../shared/agents.ts";
 import { cantSave, commitCount, type GitState } from "../shared/badge.ts";
+import { cleanField } from "../shared/garden.ts";
 import {
 	filesOfStep,
+	GATES,
 	lengthText,
 	POST_FILES,
 	readOnlyText,
@@ -14,36 +18,17 @@ import {
 	type PostView,
 	type Step,
 } from "../shared/post.ts";
+import { AgentRail } from "./AgentRail.tsx";
 import { getPost } from "./api.ts";
-import { editedFiles, lineEnding, textOf } from "./editing.ts";
+import { editedFiles, fieldOf, lineEnding, textOf, type Editing } from "./editing.ts";
 import { MarkdownEditor, Toolbar } from "./Editor.tsx";
 import { useGit } from "./git.tsx";
 import { useLeaveGuard, useLoad } from "./hooks.ts";
 import { CopyCommand, CopyStart, FrontMatterError, History, LoadError, ProvenanceLine, TopBar, useBadge } from "./parts.tsx";
+import { ShapeCard } from "./ShapeCard.tsx";
+import { useAgents, type Agents } from "./useAgents.ts";
 import { useEditing, type PostEditing } from "./useEditing.ts";
-
-const AGENTS = ["Drafter", "Clio", "Editor", "Skeptic"];
-
-/** The four agents, all off for now: on a read-only post because of it, on this worktree's until ST-4. */
-function AgentRail({ reason }: { reason: string }) {
-	return (
-		<aside aria-label="Agents" className="ws-rail">
-			<h2>Agents</h2>
-			<div className="ws-agents">
-				{AGENTS.map((name) => (
-					// The tooltip is on the wrapper too: some browsers show none for a disabled button.
-					<span key={name} title={reason}>
-						<button type="button" className="ws-button" disabled title={reason} aria-describedby="ws-agents-reason">
-							<span aria-hidden="true" className={`ws-dot ws-dot--${name.toLowerCase()}`} />
-							{name}
-						</button>
-					</span>
-				))}
-			</div>
-			<p id="ws-agents-reason">{reason}</p>
-		</aside>
-	);
-}
+import { VersionPreview, VersionStrip } from "./VersionStrip.tsx";
 
 /** Where to fix the post's error: the file it names, the file with the bad field, or null for the folder itself. */
 function errorFile({ file, frontMatterError }: PostView): string | null {
@@ -181,14 +166,22 @@ export function moveNote(git: GitState, commits: boolean): string {
 	return [push, commits ? "" : "The step is kept until your next save"].filter(Boolean).join(" · ");
 }
 
-function StepFooter({ post, step, blocked }: { post: PostEditing; step: Step; blocked: boolean }) {
+/** The gate as the page shows it: an emptied title isn't in any file, and still counts (REQ-36.3). */
+const gateOf = (step: Step, editing: Editing) =>
+	step === "shape" && FIELDS.some((f) => !cleanField(fieldOf(editing, f))) ? GATES.shape : unmetGate(step, editedFiles(editing));
+
+/** Who entering Shape sends the post to (REQ-54). "" until the settings are known. */
+const shapeNotice = ({ thread }: Agents) => (thread ? sendNotice(agentsOf("shape"), thread.settings) : "");
+
+function StepFooter({ post, step, blocked, agents }: { post: PostEditing; step: Step; blocked: boolean; agents: Agents }) {
 	const { git } = useGit();
+	const { replying } = agents;
 	const next = STEPS[STEPS.indexOf(step) + 1];
 	if (!next) return null;
 	const { view } = post.editing;
-	const gate = unmetGate(step, editedFiles(post.editing));
+	const gate = gateOf(step, post.editing);
 	const commits = post.dirty || Boolean(git?.dirty) || (view.stage !== null && stageAfter(view.stage, next) !== view.stage);
-	const note = gate ?? (blocked ? "Can't save yet" : git ? moveNote(git, commits) : "");
+	const note = replying ? "You can move on once the agents are done, or stop them" : gate ?? (blocked ? "Can't save yet" : git ? [moveNote(git, commits), next === "shape" && shapeNotice(agents)].filter(Boolean).join(" · ") : "");
 	return (
 		<footer className="ws-footer">
 			<p id="ws-gate">{note}</p>
@@ -196,7 +189,7 @@ function StepFooter({ post, step, blocked }: { post: PostEditing; step: Step; bl
 				type="button"
 				className="ws-button ws-button--primary"
 				aria-describedby="ws-gate"
-				disabled={gate !== null || blocked || post.busy || post.theirs !== null}
+				disabled={gate !== null || blocked || replying || post.busy || post.theirs !== null}
 				onClick={() => void post.step(next)}
 			>
 				Move to {STEP_NAMES[next]} →
@@ -205,11 +198,14 @@ function StepFooter({ post, step, blocked }: { post: PostEditing; step: Step; bl
 	);
 }
 
-function EditPost({ post, step, onRetry }: { post: PostEditing; step: Step; onRetry(): void }) {
+function EditPost({ post, step, agents, onRetry }: { post: PostEditing; step: Step; agents: Agents; onRetry(): void }) {
 	const [active, setActive] = useState<EditorView | null>(null);
 	const [source, setSource] = useState(false);
+	const [opened, setOpened] = useState<number | null>(null);
 	const { editing } = post;
 	const { view } = editing;
+	const version = step === "draft" ? view.versions.find((v) => v.n === opened) : undefined;
+	const locked = agents.locked;
 	const files = filesOfStep(step, view.files);
 	const main = files[0]!;
 	const badge = useBadge({ slug: view.slug, unsaved: post.dirty });
@@ -218,21 +214,22 @@ function EditPost({ post, step, onRetry }: { post: PostEditing; step: Step; onRe
 	}, []);
 	return (
 		<main className="ws-pane">
-			<Toolbar view={active} source={source} onSource={setSource} />
+			<Toolbar view={locked || version ? null : active} source={source} onSource={setSource} />
 			<SaveProblem post={post} unsaved={post.dirty} onRetry={onRetry} />
 			<Conflict post={post} />
+			{step === "draft" && <VersionStrip versions={view.versions} open={version ? opened : null} onOpen={setOpened} drafting={agents.drafting} />}
 			<div className="ws-scroll">
 				<div className="ws-column">
 					<LiveBanner post={view} />
 					<PostError post={view} />
-					{step === "shape" && (
-						<p className="ws-notice">
-							The title, point and audience fields arrive with ST-4. Until then, set them in the front matter of posts/{view.slug}/{main}.
-						</p>
-					)}
 					<PostHeading post={view} />
+					{step === "shape" && <ShapeCard post={post} agents={agents} />}
+					{step === "draft" && !agents.drafting && view.files["post.md"] === undefined && (
+						<p className="ws-notice">No draft yet. Ask the Drafter for v1 in the rail. The seed is below.</p>
+					)}
+					{version && <VersionPreview slug={view.slug} version={version} onClose={() => setOpened(null)} />}
 					{files.map((name) => (
-						<section key={`${name}-${post.generation}`} className="ws-file">
+						<section key={`${name}-${post.generation}`} className="ws-file" hidden={version !== undefined}>
 							{files.length > 1 && <h2 className="ws-mono">{name}</h2>}
 							<MarkdownEditor
 								text={textOf(editing, name)}
@@ -240,6 +237,7 @@ function EditPost({ post, step, onRetry }: { post: PostEditing; step: Step; onRe
 								label={name}
 								empty={`${name} has no text yet.`}
 								source={source}
+								readOnly={locked}
 								onChange={(text) => post.type(name, text)}
 								onActive={onActive}
 							/>
@@ -262,7 +260,7 @@ function EditPost({ post, step, onRetry }: { post: PostEditing; step: Step; onRe
 					Save <span className="ws-mono">⌘S</span>
 				</button>
 			</div>
-			<StepFooter post={post} step={step} blocked={badge !== null && cantSave(badge)} />
+			<StepFooter post={post} step={step} blocked={badge !== null && cantSave(badge)} agents={agents} />
 		</main>
 	);
 }
@@ -292,6 +290,16 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 
 	const editable = writable && (post.dirty || !showsRaw(view));
 	const step = view.step ?? "seed";
+	const agents = useAgents(view.slug, editable ? step : null, post);
+	const { ask } = agents;
+	// Asked once each time this page enters Shape, so a reload never asks again (REQ-36).
+	const { enteredShape } = post;
+	const askedFor = useRef(enteredShape);
+	useEffect(() => {
+		if (askedFor.current === enteredShape) return;
+		askedFor.current = enteredShape;
+		void ask({ opening: true });
+	});
 	useLeaveGuard(editable && post.dirty, post.unkept);
 	const onRetry = () => void (post.dirty || post.error ? post.retry() : refresh());
 	const unsaved = editable ? post.dirty : undefined;
@@ -306,15 +314,20 @@ function OpenPost({ loaded }: { loaded: PostView }) {
 				onSave={editable ? () => void post.save() : undefined}
 				moves={
 					editable
-						? { back: (to) => void post.step(to), busy: post.busy || post.theirs !== null, pushes: pushesOf(git, post.dirty) }
+						? { back: (to) => void post.step(to), busy: post.busy || post.theirs !== null || agents.replying, pushes: pushesOf(git, post.dirty), shapeNotice: shapeNotice(agents) }
 						: undefined
 				}
 			>
 				<History slug={view.slug} />
 			</TopBar>
 			<div className="ws-workspace">
-				{editable ? <EditPost key={step} post={post} step={step} onRetry={onRetry} /> : <ReadOnlyPost post={view} note={post.note} />}
-				<AgentRail reason={view.readOnly && !editable ? readOnlyText(view.readOnly) : "Agents arrive with ST-4"} />
+				{editable ? <EditPost key={step} post={post} step={step} agents={agents} onRetry={onRetry} /> : <ReadOnlyPost post={view} note={post.note} />}
+				<AgentRail
+					agents={agents}
+					step={editable ? step : null}
+					readOnly={editable ? undefined : view.readOnly ? readOnlyText(view.readOnly) : "Fix the post first"}
+					blocked={post.busy || post.theirs !== null}
+				/>
 			</div>
 		</>
 	);

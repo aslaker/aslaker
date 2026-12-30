@@ -6,7 +6,8 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { POST_STAGES, postSchema, type PostStage } from "../../../../src/lib/posts.ts";
-import { cleanField, field, parseFrontMatter } from "../shared/garden.ts";
+import { versionsInGit, type PostVersion } from "../shared/draft.ts";
+import { cleanField, field, parseFrontMatter, splitFile } from "../shared/garden.ts";
 import {
 	isStep,
 	POST_FILES,
@@ -56,7 +57,7 @@ export interface StepFile {
 }
 
 /** A JSON object from .studio/. Null when it's missing or doesn't read: local state never breaks a post. */
-async function readLocal(file: string): Promise<Record<string, unknown> | null> {
+export async function readLocal(file: string): Promise<Record<string, unknown> | null> {
 	try {
 		const data: unknown = JSON.parse(await readFile(file, "utf8"));
 		return data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
@@ -251,6 +252,7 @@ async function readView(root: string, slug: string, { git, branch, head, commits
 		...(frontMatterError ? { frontMatterError } : {}),
 		files: folder.files,
 		contentHash: hashOf(folder.files),
+		versions: versionsInGit(history),
 		...(buffer ? { buffer } : {}),
 	};
 }
@@ -267,7 +269,7 @@ export async function listPosts(root: string, git: GitReader): Promise<PostRow[]
 	const repo = await readRepo(folders, git);
 	const rows = await Promise.all(
 		folders.map(async (slug): Promise<PostRow> => {
-			const { files: _files, file: _file, frontMatter: _data, body: _body, contentHash: _hash, buffer: _buffer, ...row } = await readView(root, slug, repo);
+			const { files: _files, file: _file, frontMatter: _data, body: _body, contentHash: _hash, versions: _versions, buffer: _buffer, ...row } = await readView(root, slug, repo);
 			return row;
 		}),
 	);
@@ -282,4 +284,17 @@ export async function readPost(root: string, slug: string, git: GitReader): Prom
 	const folders = await postFolders(root);
 	if (!folders.includes(slug)) throw new StudioError(404, `No post folder named "${slug}"`);
 	return readView(root, slug, await readRepo(folders, git));
+}
+
+/** The body of one Drafter version (REQ-42). Its commit may have it under the folder's old name. */
+export async function readVersion(root: string, slug: string, n: number, git: GitReader): Promise<{ version: PostVersion; text: string }> {
+	const folders = await postFolders(root);
+	if (!folders.includes(slug)) throw new StudioError(404, `No post folder named "${slug}"`);
+	const { commits } = await readRepo(folders, git);
+	const history = postHistory(slug, commits, folders);
+	const version = versionsInGit(history).find((v) => v.n === n);
+	const file = history.find((c) => c.sha === version?.sha)?.files.find((f) => /^posts\/[^/]+\/post\.md$/.test(f.path));
+	const text = version && file ? await git.show(version.sha, file.path) : null;
+	if (!version || text === null) throw new StudioError(404, `${slug} has no draft v${n}`);
+	return { version, text: splitFile(text).text };
 }

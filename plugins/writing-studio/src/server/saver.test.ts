@@ -455,6 +455,13 @@ describe("the buffer and the idle commit", () => {
 		expect(await local(repo, "buffer")).toEqual(["a.json"]);
 	});
 
+	it("keeps a buffered Shape field that a save doesn't have (REQ-16)", async () => {
+		const { repo, studio } = await setup();
+		await studio.write("buffer", { "seed.md": EDITED.replace("title:", "title: Typed") });
+		await studio.write("save", { "seed.md": EDITED });
+		expect(await local(repo, "buffer")).toEqual(["a.json"]);
+	});
+
 	it("drops the buffer for no edits, and ignores but keeps one it can't read", async () => {
 		const { repo, studio } = await setup();
 		await studio.write("buffer", { "seed.md": EDITED });

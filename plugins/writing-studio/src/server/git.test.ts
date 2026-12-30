@@ -40,6 +40,7 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", [...commit, "--", "posts/a"]],
 		["git", [...push, ref]],
 		["git", ["add", "-A", "--", "posts/a"]],
+		["git", ["show", "--no-textconv", `${"a".repeat(40)}:posts/a/post.md`]],
 		["gh", create],
 		// A title is a value, whatever it says.
 		["gh", [...create.slice(0, -3), "--force", "--body", "B"]],
@@ -72,6 +73,11 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", ["-c", "alias.log=!rm", "log"]],
 		["git", ["symbolic-ref", "HEAD", "refs/heads/main"]],
 		["git", ["log", "--output=x"]],
+		...["HEAD:posts/a/post.md", `${"a".repeat(40)}:.dev.vars`, `${"a".repeat(40)}:posts/a/../../x/post.md`, "a".repeat(40)].map(
+			(object) => ["git", ["show", "--no-textconv", object]] as [string, string[]],
+		),
+		["git", ["show", `${"a".repeat(40)}:posts/a/post.md`]],
+		["git", ["show", "--no-textconv", "--output=x", `${"a".repeat(40)}:posts/a/post.md`]],
 		["git", []],
 		["gh", ["pr", "merge", "97"]],
 		["gh", ["pr", "ready", "97"]],
@@ -119,6 +125,17 @@ describe("commit", () => {
 			},
 		]);
 		expect(await repo.git("status", "--porcelain")).toBe("M  README.md\n?? src/\n");
+	});
+
+	it("labels an agent's commit with the agent and its setting, and reads it back (REQ-37.1, INV-2)", async () => {
+		const { repo, port } = await setup();
+		const author = { kind: "agent", agent: "drafter", setting: "claude/opus · high" } as const;
+		await port.commit(save({ "post.md": "Text\n" }, { author, step: "draft", subject: "Draft v1 of a: First" }));
+		expect((await repo.log())[0]!.trailers).toEqual(["Studio-Author: agent", "Studio-Agent: drafter", "Studio-Setting: claude/opus · high", "Studio-Step: draft", "Studio-Post: a"]);
+		const [commit] = await port.commits();
+		expect(commit).toMatchObject({ subject: "Draft v1 of a: First", author: "agent", agent: "drafter", step: "draft", post: "a" });
+		expect(await port.show(commit!.sha, "posts/a/post.md")).toBe("Text\n");
+		expect(await port.show(commit!.sha, "posts/b/post.md")).toBeNull();
 	});
 
 	it("makes no empty commit (REQ-32)", async () => {

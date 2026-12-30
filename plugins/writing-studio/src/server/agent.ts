@@ -21,9 +21,9 @@ export const READ_TOOLS = ["Read", "Glob", "Skill"];
  */
 export const READ_DENY_RULES = ["Read(./.dev.vars*)", "Read(./.env*)", "Read(./.wrangler/**)"];
 
-const VOICE = `Before you do anything else, load the writing-style skill and follow it: VOICE.md for how Adam writes, LEARNED.md for what his edits have taught, and SAMPLES.md for examples. Where they disagree with the skill's SKILL.md, VOICE.md wins.`;
+export const VOICE = `Before you do anything else, load the writing-style skill and follow it: VOICE.md for how Adam writes, LEARNED.md for what his edits have taught, and SAMPLES.md for examples. Where they disagree with the skill's SKILL.md, VOICE.md wins.`;
 
-const COMMENTER = `Reply to Adam with comments only, in at most 150 words. Never rewrite the post or hand back a new version: the Drafter is the only one who writes it. Quote a phrase when you point at it.
+export const COMMENTER = `Reply to Adam with comments only, in at most 150 words. Never rewrite the post or hand back a new version: the Drafter is the only one who writes it. Quote a phrase when you point at it.
 
 You can read files in this repo but not change them.`;
 
@@ -193,8 +193,45 @@ export const emdashGate = async (toolName: string, input: Record<string, unknown
 };
 
 /**
- * Query options for one panel agent's turn. Locked down: Read, Glob and
- * Skill, secrets unreadable, no MCP, no connectors, no hooks. A shaping
+ * What every studio agent runs under, on the old page and on /studio: Read,
+ * Glob and Skill, secrets unreadable, no MCP, no connectors, no hooks. See
+ * adr-agent-lockdown.md before changing a line.
+ */
+export function lockedOptions({
+	root,
+	model,
+	role,
+	resume,
+	abortController,
+}: {
+	root: string;
+	model: string;
+	role: string;
+	resume?: string;
+	abortController: AbortController;
+}): Options {
+	return {
+		cwd: root,
+		settingSources: ["project"],
+		skills: ["writing-style"],
+		model,
+		strictMcpConfig: true,
+		mcpServers: {},
+		// Hooks off keeps the project's bmad-loop relay hooks from firing for studio agents.
+		settings: { disableClaudeAiConnectors: true, disableAllHooks: true },
+		tools: [...READ_TOOLS],
+		allowedTools: ["Skill"],
+		disallowedTools: [...READ_DENY_RULES],
+		canUseTool: readGate(root),
+		includePartialMessages: true,
+		systemPrompt: { type: "preset", preset: "claude_code", append: role },
+		abortController,
+		...(resume ? { resume } : {}),
+	};
+}
+
+/**
+ * Query options for one panel agent's turn, under lockedOptions. A shaping
  * turn (Clio or the Skeptic only) swaps in the shaping role and keeps the
  * rest.
  */
@@ -213,24 +250,7 @@ export function agentOptions({
 }): Options {
 	const role = shaping ? (SHAPING_ROLES as Partial<Record<AgentId, string>>)[agentId] : AGENTS[agentId].role;
 	if (role === undefined) throw new Error(`${AGENTS[agentId].name} doesn't shape ideas`);
-	return {
-		cwd: root,
-		settingSources: ["project"],
-		skills: ["writing-style"],
-		model: AGENTS[agentId].model,
-		strictMcpConfig: true,
-		mcpServers: {},
-		// Hooks off keeps the project's bmad-loop relay hooks from firing for studio agents.
-		settings: { disableClaudeAiConnectors: true, disableAllHooks: true },
-		tools: [...READ_TOOLS],
-		allowedTools: ["Skill"],
-		disallowedTools: [...READ_DENY_RULES],
-		canUseTool: readGate(root),
-		includePartialMessages: true,
-		systemPrompt: { type: "preset", preset: "claude_code", append: role },
-		abortController,
-		...(resume ? { resume } : {}),
-	};
+	return lockedOptions({ root, model: AGENTS[agentId].model, role, resume, abortController });
 }
 
 const gardenBlock = (gardenText: string) => `<garden-idea>

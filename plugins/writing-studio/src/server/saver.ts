@@ -1,11 +1,12 @@
 // Saves this worktree's post: ⌘S, step changes, the buffer and its idle
 // commit, Sync and Retry, and the watch for changes made outside the studio.
 // It decides what to commit and when to push; the git port does both.
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 
 import { badgeState, type BadgeState, type GitState, type PublishError } from "../shared/badge.ts";
-import { field, parseFrontMatter, setFrontMatterField, splitFile } from "../shared/garden.ts";
+import { fallbackSummary, nextVersion, versionSubject } from "../shared/draft.ts";
+import { field, joinFile, lineEnding, parseFrontMatter, setFrontMatterField, splitFile } from "../shared/garden.ts";
 import {
 	POST_FILES,
 	readOnlyText,
@@ -20,9 +21,12 @@ import {
 	type PostView,
 	type Step,
 } from "../shared/post.ts";
+import { fieldsOf, newPost } from "../shared/shape.ts";
 import { StudioError } from "./files.ts";
-import { assertCanWrite, type CommitResult, type GitPort } from "./git.ts";
+import { assertCanWrite, type CommitAuthor, type CommitResult, type GitPort, type PostCommit } from "./git.ts";
+import { writeLocal } from "./local-files.ts";
 import { assertWritable, bufferPath, diskHash, hashOf, readBuffer, readPost, stepPath, type StepFile } from "./post-files.ts";
+import type { AgentId } from "./types.ts";
 
 /** What `GET /state` answers. The page adds its own unsaved edits to the badge. */
 export interface StudioState {
@@ -35,7 +39,7 @@ export interface StudioState {
 export type StudioEvent =
 	| { type: "state"; data: StudioState }
 	/** A studio commit, whichever tab or timer made it. */
-	| { type: "committed"; data: { slug: string; sha: string; author: "human"; idle: boolean; contentHash: string } }
+	| { type: "committed"; data: { slug: string; sha: string; author: CommitAuthor["kind"]; idle: boolean; contentHash: string } }
 	/** The post changed on disk, and the studio didn't do it. */
 	| { type: "disk-changed"; data: { slug: string; contentHash: string } }
 	| { type: "push"; data: { ok: boolean; error?: PublishError } }
@@ -49,6 +53,23 @@ export interface SaveResult {
 	state: StudioState;
 }
 
+/** A Drafter round to commit. */
+export interface Draft {
+	/** post.md's body when the round started. Another one on disk is never overwritten. */
+	from: string;
+	/** The new body. */
+	body: string;
+	/** What it ran on, as `Studio-Setting` has it. */
+	setting: string;
+	/** The change note. Undefined: the Drafter gave none. Null: Adam stopped it and kept what there was. */
+	note: string | null | undefined;
+}
+
+/** A Drafter commit's version, or `same` when the body already was that text. */
+export type DraftResult = { version: { n: number; note: string; sha: string } } | { same: true };
+
+export const NO_TITLE = "Give the post a title in Shape first";
+
 /** The part of Vite's file watcher this needs. */
 export interface Watcher {
 	on(event: "all", listener: (event: string, file: string) => void): unknown;
@@ -58,6 +79,12 @@ export interface Saver {
 	state(options?: { lookUp?: boolean }): Promise<StudioState>;
 	save(slug: string, edits: PendingEdits): Promise<SaveResult>;
 	step(slug: string, edits: PendingEdits, to: Step): Promise<SaveResult>;
+	/** The human-first gate (INV-3): commits what's unsaved before `agent` runs. No `sha`: nothing was. It pushes nothing; `pushAfter` does. */
+	gate(slug: string, edits: PendingEdits, agent: AgentId): Promise<{ sha?: string; view: PostView }>;
+	/** Commits a Drafter round as the agent's, after anything else that's uncommitted as Adam's. */
+	draft(slug: string, draft: Draft): Promise<DraftResult>;
+	/** After a turn that committed: pushes and opens the PR when there's no open one, as a save does. */
+	pushAfter(): Promise<void>;
 	/** Keeps unsaved edits and restarts the idle timer when they changed. No files, or none that differ, drops the buffer. */
 	buffer(slug: string, edits: PendingEdits): Promise<void>;
 	sync(): Promise<StudioState>;
@@ -76,6 +103,8 @@ function checkNames(slug: string, files: Record<string, string>) {
 	const other = Object.keys(files).find((name) => !(POST_FILES as readonly string[]).includes(name));
 	if (other !== undefined) throw new StudioError(400, `The studio only writes ${POST_FILES.join(", ")} in posts/${slug}/, not "${other}"`);
 }
+
+const gateSubject = (slug: string, agent: AgentId) => `Save ${slug} before ${agent}`;
 
 function prText(view: PostView): { title: string; body: string } {
 	return {
@@ -255,21 +284,58 @@ export function createSaver({
 		slug: string;
 		to?: Step;
 		idle?: boolean;
+		/** Instead of "Save <slug>". */
+		subject?: string;
 		/** Read when it's this change's turn. Null: there's nothing to do anymore. */
 		edits: () => Promise<PendingEdits | null>;
 	}
 
+	type Commit = (c: PostCommit) => Promise<CommitResult>;
+
+	/** Refuses a post this worktree can't commit now, and reads it. Only inside the queue. */
+	async function open(slug: string) {
+		const facts = await git.state();
+		// Git's state first: on a detached HEAD, no post is this worktree's.
+		assertCanWrite(facts);
+		assertWritable(slug, facts.branch);
+		return { facts, view: () => readPost(root, slug, git) };
+	}
+
+	/** Every studio commit of a post: `files` are the post's files from now on. Only inside the queue. */
+	async function record(
+		commit: Commit,
+		{ view, files, step, author, subject, idle = false }: { view: PostView; files: PostFiles; idle?: boolean } & Pick<PostCommit, "step" | "author" | "subject">,
+	): Promise<CommitResult> {
+		const { slug } = view;
+		const changed: PostFiles = {};
+		for (const name of POST_FILES) if (files[name] !== view.files[name]) changed[name] = files[name];
+		const hash = hashOf(files);
+		if (hash !== view.contentHash) written.set(view.contentHash, hash);
+		let result: CommitResult;
+		try {
+			result = await commit({ slug, files: changed as Record<string, string>, author, step, subject });
+		} catch (err) {
+			written.delete(view.contentHash);
+			throw err;
+		}
+		reported.set(slug, hash);
+		// Text that goes back to an older version must not close a circle.
+		written.delete(hash);
+		if ("sha" in result) {
+			await rm(stepPath(root, slug), { force: true });
+			emit({ type: "committed", data: { slug, sha: result.sha, author: author.kind, idle, contentHash: hash } });
+		}
+		return result;
+	}
+
 	/** Commits edits, a stage change or both. A step change with neither leaves the step file instead (REQ-95). */
-	const change = ({ slug, to, idle = false, edits: read }: Change) =>
+	const change = ({ slug, to, idle = false, subject = `Save ${slug}`, edits: read }: Change) =>
 		git.exclusive(async (commit): Promise<{ sha?: string; view: PostView } | null> => {
-			const facts = await git.state();
-			// Git's state first: on a detached HEAD, no post is this worktree's.
-			assertCanWrite(facts);
-			assertWritable(slug, facts.branch);
+			const { facts, view: readView } = await open(slug);
 			const edits = await read();
 			if (!edits) return null;
 			checkNames(slug, edits.files);
-			const view = await readPost(root, slug, git);
+			const view = await readView();
 			assertBase(edits.base, view.contentHash);
 
 			const files: PostFiles = { ...view.files, ...edits.files };
@@ -286,38 +352,52 @@ export function createSaver({
 			}
 
 			const edited = facts.dirty || POST_FILES.some((name) => files[name] !== view.files[name]);
-			raiseStage(files, step, { moved: step !== from, edited });
-			const changed: PostFiles = {};
-			for (const name of POST_FILES) if (files[name] !== view.files[name]) changed[name] = files[name];
-
-			const hash = hashOf(files);
-			if (hash !== view.contentHash) written.set(view.contentHash, hash);
-			let result: CommitResult;
-			try {
-				result = await commit({
-					slug,
-					files: changed as Record<string, string>,
-					author: { kind: "human" },
-					step,
-					subject: idle ? `Save ${slug} (idle)` : `Save ${slug}`,
-				});
-			} catch (err) {
-				written.delete(view.contentHash);
-				throw err;
+			// Leaving Shape, or an edit in it, gives a seed that has a title its post.md (REQ-36.4).
+			if (from === "shape" && files["post.md"] === undefined && (edited || step === "draft")) {
+				const post = newPost(files);
+				if (post !== null) files["post.md"] = post;
 			}
-			reported.set(slug, hash);
-			// Text that goes back to an older version must not close a circle.
-			written.delete(hash);
-
-			if ("sha" in result) {
-				await rm(stepPath(root, slug), { force: true });
-				emit({ type: "committed", data: { slug, sha: result.sha, author: "human", idle, contentHash: hash } });
-			} else if (step !== from) {
+			raiseStage(files, step, { moved: step !== from, edited });
+			const result = await record(commit, { view, files, step, author: { kind: "human" }, subject: idle ? `${subject} (idle)` : subject, idle });
+			if (!("sha" in result) && step !== from) {
 				const waiting: StepFile = { step, at: new Date().toISOString(), headSha: facts.head };
 				await writeLocal(stepPath(root, slug), waiting);
 			}
 			await dropBuffer(slug, files);
 			return { ...("sha" in result ? { sha: result.sha } : {}), view: await readPost(root, slug, git) };
+		});
+
+	/**
+	 * One Drafter round, in one hold of the queue, so nothing lands between the
+	 * check and the commit. Only the body changes: the front part and the line
+	 * endings stay the file's.
+	 */
+	const draft = (slug: string, { from, body, setting, note }: Draft) =>
+		git.exclusive(async (commit): Promise<DraftResult> => {
+			const { facts, view: readView } = await open(slug);
+			let view = await readView();
+			const now = splitFile(view.files["post.md"] ?? "").text;
+			if (now !== from) {
+				throw new StudioError(409, "The post changed while the Drafter was writing, so its draft wasn't saved over it", "disk-changed");
+			}
+			const step = view.step ?? "draft";
+			// Notes or front matter changed meanwhile are Adam's, never part of the agent's commit.
+			if (facts.dirty) {
+				await record(commit, { view, files: view.files, step, author: { kind: "human" }, subject: gateSubject(slug, "drafter") });
+				view = await readView();
+			}
+			const file = view.files["post.md"] ?? newPost(view.files);
+			if (file === null) throw new StudioError(409, NO_TITLE);
+			const parts = splitFile(file);
+			const text = body.trimEnd();
+			if (text === now.replace(/\r\n/g, "\n").trimEnd()) return { same: true };
+			const eol = lineEnding(parts);
+			const files = { ...view.files, "post.md": joinFile(parts, `${text}\n`.replaceAll("\n", eol)) };
+			const n = nextVersion(view.versions);
+			const line = note === null ? null : (note ?? fallbackSummary(now.trim() ? now : undefined, text));
+			const result = await record(commit, { view, files, step, author: { kind: "agent", agent: "drafter", setting }, subject: versionSubject(n, slug, line) });
+			if (!("sha" in result)) return { same: true };
+			return { version: { n, note: line ?? "Stopped", sha: result.sha } };
 		});
 
 	/** Sets the stage a step change (REQ-14) or a Seed save with a real edit (REQ-14.1) calls for, in `files`. */
@@ -338,12 +418,7 @@ export function createSaver({
 	}
 
 	async function saved(kind: "save" | "step", result: { sha?: string; view: PostView }): Promise<SaveResult> {
-		try {
-			await afterCommit(kind);
-		} catch (err) {
-			// The commit is made: whatever fails now must not look like a failed save.
-			console.error(`[writing-studio] couldn't start the push: ${messageOf(err)}`);
-		}
+		await pushAfter(kind);
 		return { ...result, state: await state() };
 	}
 
@@ -364,14 +439,6 @@ export function createSaver({
 		timer.unref();
 		timers.set(slug, timer);
 	};
-
-	/** Whole or not at all, so a crash never leaves half a file. */
-	async function writeLocal(file: string, data: object) {
-		await mkdir(path.dirname(file), { recursive: true });
-		const temp = `${file}.${process.pid}.tmp`;
-		await writeFile(temp, `${JSON.stringify(data, null, "\t")}\n`);
-		await rename(temp, file);
-	}
 
 	/** One buffer write at a time, apart from the git queue: a push must not hold up a buffer. */
 	let bufferTail: Promise<unknown> = Promise.resolve();
@@ -437,6 +504,15 @@ export function createSaver({
 		changing.set(slug, timer);
 	});
 
+	/** Never throws: the commit is made, so whatever fails now must not look like a failed save. */
+	async function pushAfter(kind: "save" | "step" = "save") {
+		try {
+			await afterCommit(kind);
+		} catch (err) {
+			console.error(`[writing-studio] couldn't start the push: ${messageOf(err)}`);
+		}
+	}
+
 	return {
 		state,
 		async save(slug, edits) {
@@ -447,6 +523,18 @@ export function createSaver({
 			await start();
 			return saved("step", (await change({ slug, to, edits: async () => edits }))!);
 		},
+		async gate(slug, edits, agent) {
+			await start();
+			const result = (await change({ slug, subject: gateSubject(slug, agent), edits: async () => edits }))!;
+			if (result.sha) await emitState();
+			return result;
+		},
+		async draft(slug, round) {
+			const result = await draft(slug, round);
+			await emitState();
+			return result;
+		},
+		pushAfter: () => pushAfter(),
 		async buffer(slug, { base, files }) {
 			await start();
 			const facts = await git.state();
@@ -516,10 +604,12 @@ export function createSaver({
 	};
 }
 
-/** True when `files` hold every buffered file's text. The front matter may differ: a commit can move the stage. */
+/** True when `files` hold every buffered file's text and Shape fields. The rest of the front matter may differ: a commit can move the stage. */
 function sameText(buffered: PostFiles, files: PostFiles): boolean {
 	return Object.entries(buffered).every(([name, text]) => {
 		const other = files[name as PostFile];
-		return other !== undefined && splitFile(text).text === splitFile(other).text;
+		if (other === undefined || splitFile(text).text !== splitFile(other).text) return false;
+		// Each file on its own: fieldsOf reads the seed when there's no post.md.
+		return JSON.stringify(fieldsOf({ "seed.md": text })) === JSON.stringify(fieldsOf({ "seed.md": other }));
 	});
 }

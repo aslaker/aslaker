@@ -273,7 +273,8 @@ button.ws-step[aria-disabled='true'] {
 	color: var(--ws-strong);
 	font-size: 12px;
 	font-weight: 400;
-	white-space: nowrap;
+	width: max-content;
+	max-width: 320px;
 	transform: translateX(-50%);
 	visibility: hidden;
 	pointer-events: none;
@@ -819,7 +820,251 @@ button.ws-badge {
 .ws-agents {
 	display: flex;
 	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.ws-app .ws-to-button {
+	height: 26px;
+	padding: 0 8px;
+	font-size: 12px;
+}
+
+.ws-app .ws-to-button[aria-pressed='true'] {
+	border-color: var(--ws-strong);
+}
+
+.ws-setting {
+	font: 400 12px/1.5 var(--ws-code);
+	color: var(--ws-muted);
+	overflow-wrap: anywhere;
+}
+
+.ws-app .ws-setting--bad,
+.ws-rail .ws-problem {
+	color: var(--ws-danger);
+}
+
+.ws-roster {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ws-roster li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+}
+
+.ws-thread {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	min-height: 0;
+	margin: 0 -16px;
+	padding: 12px 16px;
+	overflow: auto;
+	border-block: 1px solid var(--ws-line);
+	list-style: none;
+}
+
+.ws-round,
+.ws-reply {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.ws-reply {
+	align-items: flex-start;
+	gap: 6px;
+}
+
+.ws-reply-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	width: 100%;
+	font-size: 12px;
+	color: var(--ws-muted);
+}
+
+.ws-reply-head .ws-chip {
+	color: var(--ws-body);
+}
+
+.ws-app .ws-reply-head .ws-button {
+	height: 24px;
+	margin-left: auto;
+	padding: 0 8px;
+	font-size: 12px;
+}
+
+.ws-rail .ws-reply-text {
+	width: 100%;
+	font-size: 13px;
+	line-height: 1.55;
+	color: var(--ws-body);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ws-reply-text--draft {
+	max-height: 260px;
+	padding: 8px 10px;
+	overflow: auto;
+	border: 1px solid var(--ws-line-strong);
+	border-radius: 6px;
+	background: var(--ws-base);
+}
+
+.ws-composer {
+	flex: none;
+	display: flex;
+	flex-direction: column;
 	gap: 8px;
+}
+
+.ws-composer > div {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ws-app :is(.ws-composer, .ws-card) textarea {
+	width: 100%;
+	padding: 8px 10px;
+	border: 1px solid var(--ws-line-strong);
+	border-radius: 6px;
+	resize: vertical;
+	field-sizing: content;
+	background: var(--ws-raised);
+	color: var(--ws-strong);
+	font: 400 14px/1.5 Inter, system-ui, sans-serif;
+}
+
+.ws-app .ws-composer textarea {
+	min-height: 72px;
+	max-height: 200px;
+}
+
+/* Shape's card */
+.ws-card {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding: 16px;
+	border: 1px solid var(--ws-line-strong);
+	border-radius: 10px;
+	background: var(--ws-panel);
+	font-size: 14px;
+}
+
+.ws-card-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.ws-card-label {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	font: 600 15px/1.4 var(--ws-heading);
+	color: var(--ws-strong);
+}
+
+.ws-mark {
+	font: 400 12px Inter, system-ui, sans-serif;
+	color: var(--ws-muted);
+}
+
+.ws-proposal {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 4px 0 0 12px;
+	border-left: 2px solid var(--ws-line-strong);
+}
+
+.ws-proposal ul {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ws-proposal li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ws-proposal li .ws-button {
+	flex: none;
+}
+
+.ws-card summary {
+	font-size: 13px;
+	color: var(--ws-muted);
+	cursor: pointer;
+}
+
+.ws-card details p {
+	margin-top: 8px;
+	font-size: 13px;
+}
+
+.ws-app .ws-card pre {
+	margin: 8px 0 0;
+	white-space: pre-wrap;
+}
+
+/* The Drafter's versions */
+.ws-versions {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 24px;
+	overflow-x: auto;
+	border-bottom: 1px solid var(--ws-line);
+}
+
+.ws-version-note {
+	max-width: 200px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-weight: 400;
+}
+
+.ws-app .ws-version[aria-pressed='true'] {
+	border-color: var(--ws-strong);
+}
+
+.ws-writing {
+	font-size: 13px;
+	color: var(--ws-body);
+	white-space: nowrap;
+}
+
+.ws-app .ws-notice > .ws-button {
+	align-self: flex-start;
+}
+
+.ws-app [hidden] {
+	display: none;
 }
 
 .ws-drawer {

@@ -61,7 +61,7 @@ The argument is a slug, a title or words from a seed. It may be empty.
 8. **Hand over.** Tell Adam, briefly:
    - the worktree and branch (`blog/<slug>`), and that the slug is locked
    - the rename PR, if step 2 made one
-   - the studio link: `http://localhost:<port>/studio`. It lists every post in `posts/` with this worktree's post pinned at the top. Adam edits and saves that post there: ⌘S commits it, and the first save pushes the branch and opens the draft PR. The agents, History and Publish aren't in it yet (ST-4 to ST-6 of the git-backed Writing Studio)
+   - the studio link: `http://localhost:<port>/studio`. It lists every post in `posts/` with this worktree's post pinned at the top. Adam edits and saves that post there: ⌘S commits it, and the first save pushes the branch and opens the draft PR. Clio and the Skeptic propose the title, point and audience in Shape, and the Drafter and the panel work in Draft. History and Publish aren't in it yet (ST-5 and ST-6 of the git-backed Writing Studio)
    - the post's stage and where the studio will open it (Seed, Draft or Revise), and whether it needs shaping first (missing title, point or audience)
    - whether `.dev.vars` and `.studio/agents.json` were copied in or skipped
 

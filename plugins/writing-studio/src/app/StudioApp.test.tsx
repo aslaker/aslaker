@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { badgeState, type GitState } from "../shared/badge.ts";
 import type { PostRow, PostView } from "../shared/post.ts";
+import type { AgentId } from "../server/types.ts";
+import type { Reply, Round, SettingResult, ThreadView, TurnEvent } from "../shared/agents.ts";
 import { ignoreContentReload, StudioApp } from "./StudioApp.tsx";
 import { moveNote } from "./Workspace.tsx";
 
@@ -32,6 +34,7 @@ const view = (r: PostRow, extra: Partial<PostView> = {}): PostView => ({
 	frontMatter: null,
 	body: "\nThe body.",
 	contentHash: "0",
+	versions: [],
 	...extra,
 });
 
@@ -41,6 +44,10 @@ let answers: Record<string, Answer>;
 let sent: { method: string; url: string; body: { base?: string; files?: Record<string, string>; to?: string } }[];
 const json = (body: unknown, status = 200) => () => new Response(status === 204 ? null : JSON.stringify(body), { status });
 const writeText = vi.fn();
+
+const onClaude = (model: string): SettingResult => ({ setting: { provider: "claude", model, effort: "high" }, file: "plugins/writing-studio/agents.config.json" });
+const SETTINGS: ThreadView["settings"] = { drafter: onClaude("opus"), clio: onClaude("sonnet"), editor: onClaude("sonnet"), skeptic: onClaude("sonnet") };
+const threadView = (extra: Partial<ThreadView> = {}): ThreadView => ({ rounds: [], settings: SETTINGS, running: false, ...extra });
 
 let at = 0;
 const gitState = (extra: Partial<GitState> = {}): GitState => ({
@@ -92,7 +99,7 @@ beforeEach(() => {
 		"fetch",
 		vi.fn(async (url: string, init?: RequestInit) => {
 			if (init?.method) sent.push({ method: init.method, url: url.replace("/__studio", ""), body: JSON.parse(String(init.body)) });
-			return (answers[url] ?? json({ error: "Not found" }, 404))();
+			return (answers[url] ?? (url.endsWith("/thread") ? json(threadView()) : json({ error: "Not found" }, 404)))();
 		}),
 	);
 	vi.stubGlobal("EventSource", Events);
@@ -457,15 +464,17 @@ describe("steps", () => {
 		await open(seedView());
 		await append("More.");
 		const move = screen.getByRole("button", { name: "Move to Shape →" });
-		await waitFor(() => expect(move).toHaveAccessibleDescription("Pushes 3 commits to PR #97"));
+		await waitFor(() => expect(move).toHaveAccessibleDescription("Pushes 3 commits to PR #97 · Sends this post to Anthropic with your Claude Code login"));
 		fireEvent.click(move);
 		expect(await screen.findByRole("button", { name: "Move to Draft →" })).toBeDisabled();
 		expect(writes("step")[0]!.body).toEqual({ base: `hash of ${SEED}`, files: { "seed.md": `${SEED}More.` }, to: "shape" });
-		expect(screen.getByText(/fields arrive with ST-4/)).toBeInTheDocument();
+		expect(screen.getByRole("textbox", { name: "Title" })).toBeInTheDocument();
 
-		// Back, from the stepper.
+		// Back, from the stepper, once the request entering Shape makes is over.
 		serveSaves("step", { step: "seed", stage: "growing" });
-		fireEvent.click(screen.getByRole("button", { name: /Seed$/ }));
+		const back = screen.getByRole("button", { name: /Seed$/ });
+		await waitFor(() => expect(back).toHaveAttribute("aria-disabled", "false"));
+		fireEvent.click(back);
 		expect(await screen.findByRole("button", { name: "Move to Shape →" })).toBeInTheDocument();
 		expect(writes("step")[1]!.body.to).toBe("seed");
 	});
@@ -477,6 +486,7 @@ describe("steps", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Move to Shape →" }));
 		const alert = await screen.findByRole("alert");
 		serveSaves("step", { step: "shape", stage: "growing" });
+		answers["/__studio/posts/b/turn"] = () => new Response('event: done\ndata: {}\n\n');
 		await waitFor(() => expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled());
 		fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
 		expect(await screen.findByRole("button", { name: "Move to Draft →" })).toBeInTheDocument();
@@ -898,5 +908,454 @@ describe("the badge's Retry", () => {
 		fireEvent.click(within(document.querySelector<HTMLElement>(".ws-badge-wrap")!).getByRole("button", { name: "Retry" }));
 		expect(await badge(/up to date/)).toBeInTheDocument();
 		expect(sent).toEqual([]);
+	});
+});
+
+describe("agents", () => {
+	const POST = "---\ntitle: T\nstage: ready\npoint: P\naudience: A\n---\n\nText\n";
+	const inDraft = (text = POST, extra: Partial<PostView> = {}) =>
+		view(row("b", { title: "T", step: "draft" }), { files: { "post.md": text, "seed.md": SEED }, contentHash: `hash of ${text}`, ...extra });
+	const inShape = (files: Record<string, string> = { "seed.md": SEED }) => view(row("b", { title: null, stage: "growing", step: "shape" }), { files, file: "seed.md", contentHash: JSON.stringify(files) });
+	const high = { provider: "claude", model: "sonnet", effort: "high" } as const;
+	const roundOf = (asked: AgentId[], extra: Partial<Round> = {}): Round => ({ id: "r1", at: daysAgo(0), step: "draft", text: "Tighten it", target: "all", asked, replies: {}, ...extra });
+	const replied = (agent: AgentId, extra: Partial<Reply> = {}): Reply => ({ agent, started: "a", at: daysAgo(0), text: `${agent} text`, outcome: "done", setting: high, ...extra });
+
+	/** Holds `/turn` open; `emit` sends an event on it, and `end` closes it as the server does. */
+	function serveTurn() {
+		let control!: ReadableStreamDefaultController<Uint8Array>;
+		answers["/__studio/posts/b/turn"] = () => new Response(new ReadableStream({ start: (c) => void (control = c) }));
+		const emit = (...events: TurnEvent[]) =>
+			act(async () => {
+				for (const { type, data } of events) control.enqueue(new TextEncoder().encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
+			});
+		const end = async (rounds: Round[]) => {
+			answers["/__studio/posts/b/thread"] = json(threadView({ rounds }));
+			await emit({ type: "done", data: {} });
+			await act(async () => control.close());
+		};
+		/** Drops the connection. */
+		const breakOff = () => act(async () => control.error(new Error("gone")));
+		const close = () => act(async () => control.close());
+		return { emit, end, breakOff, close };
+	}
+	const write = (text: string) => fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: text } });
+	const sendButton = () => screen.getByRole("button", { name: /^Send/ });
+
+	it("shows each setting and the send notice, for the agents asked, and again when the settings change (REQ-49, REQ-50, REQ-54)", async () => {
+		await open(inDraft());
+		expect(await screen.findAllByText("claude/sonnet · high")).toHaveLength(3);
+		expect(screen.getByText("claude/opus · high")).toHaveAttribute("title", "Set in plugins/writing-studio/agents.config.json");
+		const one = "Sends this post to Anthropic with your Claude Code login";
+		expect(screen.getByText(one)).toBeInTheDocument();
+
+		const codex: SettingResult = { setting: { provider: "codex", model: "m", effort: "high" }, file: ".studio/agents.json" };
+		answers["/__studio/posts/b/thread"] = json(threadView({ settings: { ...SETTINGS, skeptic: codex } }));
+		fireEvent.focus(window);
+		expect(await screen.findByText("Sends this post to Anthropic and OpenAI with your Claude Code and Codex logins")).toBeInTheDocument();
+		expect(screen.getByText("codex/m · high")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Clio" }));
+		expect(screen.getByText(one)).toBeInTheDocument();
+	});
+
+	it("sends with ⌘Enter, streams, locks the steps, and says each reply once (REQ-13, REQ-85.2, REQ-86)", async () => {
+		const turn = serveTurn();
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		const message = screen.getByRole("textbox", { name: "Message" });
+		ctrl("Enter");
+		fireEvent.keyDown(message, { key: "Enter", metaKey: true });
+		expect(writes("turn")).toEqual([]);
+		write("Tighten it");
+		fireEvent.keyDown(message, { key: "Enter", metaKey: true });
+		await waitFor(() => expect(writes("turn").map((w) => w.body)).toEqual([{ base: `hash of ${POST}`, files: {}, message: "Tighten it", target: "all" }]));
+		await waitFor(() => expect(message).toHaveValue(""));
+
+		const round = roundOf(["drafter", "clio"], { gate: "a1b2c3d4e5" });
+		await turn.emit(
+			{ type: "round", data: { round, agents: ["drafter", "clio"] } },
+			{ type: "start", data: { agent: "clio", setting: high } },
+			{ type: "delta", data: { agent: "clio", text: "Old" } },
+			{ type: "reset", data: { agent: "clio" } },
+			{ type: "delta", data: { agent: "clio", text: "Too " } },
+			{ type: "delta", data: { agent: "clio", text: "slow" } },
+		);
+		expect(screen.getByText("Too slow")).toBeInTheDocument();
+		expect(screen.getByText(/Saved your edits first/)).toHaveTextContent("Saved your edits first (a1b2c3d)");
+		const log = screen.getByRole("log");
+		expect(log).toBeEmptyDOMElement();
+		expect(screen.getByText("The Drafter is writing v1…")).toBeInTheDocument();
+		expect(editor("post.md").state.readOnly).toBe(true);
+		expect(screen.getByRole("button", { name: "Bold" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeDisabled();
+		const steps = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("button");
+		expect(steps).toHaveLength(5);
+		for (const step of steps) {
+			expect(step).toHaveAttribute("aria-disabled", "true");
+			fireEvent.click(step);
+		}
+		expect(writes("step")).toEqual([]);
+
+		// The Drafter's commit shows without a reload, while Clio goes on (REQ-37).
+		const v1 = { n: 1, sha: "f00dfeed00", at: daysAgo(0), note: "First draft" };
+		answers["/__studio/posts/b"] = json(inDraft(POST.replace("Text", "New text"), { versions: [v1] }));
+		const wrote = replied("drafter", { text: "", version: v1 });
+		// Until the new text is there, the old one stays locked.
+		const fresh = answers["/__studio/posts/b"]!;
+		let arrive!: () => void;
+		const arrived = new Promise<void>((resolve) => (arrive = resolve));
+		answers["/__studio/posts/b"] = async () => {
+			await arrived;
+			return fresh();
+		};
+		await turn.emit({ type: "reply", data: { round: "r1", reply: wrote } });
+		expect(screen.getByText(/Wrote v1: First draft/)).toBeInTheDocument();
+		expect(editor("post.md").state.sliceDoc()).toBe("Text\n");
+		expect(editor("post.md").state.readOnly).toBe(true);
+		await act(async () => arrive());
+		await waitFor(() => expect(editor("post.md").state.sliceDoc()).toBe("New text\n"));
+		await waitFor(() => expect(editor("post.md").state.readOnly).toBe(false));
+		expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeDisabled();
+		await turn.emit({ type: "reply", data: { round: "r1", reply: replied("clio") } });
+		await turn.end([{ ...round, replies: { drafter: wrote, clio: replied("clio") } }]);
+
+		await waitFor(() => expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeEnabled());
+		expect([...log.children].map((p) => p.textContent)).toEqual(["The Drafter wrote v1: First draft", "Clio replied"]);
+		expect(screen.getByRole("button", { name: /v1 First draft/ })).toBeInTheDocument();
+	});
+
+	it("keeps the message when nothing was sent, and asks about the changed files (INV-3)", async () => {
+		await open(inDraft());
+		await append("Mine", "post.md");
+		answers["/__studio/posts/b/turn"] = json({ error: "The file changed outside the studio", code: "disk-changed" }, 409);
+		answers["/__studio/posts/b"] = json(inDraft(POST.replace("Text", "Theirs")));
+		write("Go");
+		fireEvent.click(sendButton());
+		expect(await screen.findByRole("button", { name: "Keep mine" })).toBeInTheDocument();
+		expect(writes("turn")[0]!.body.files).toEqual({ "post.md": `${POST}Mine` });
+		expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Go");
+		expect(sendButton()).toBeDisabled();
+	});
+
+	it("shows a failed turn with Retry, for that agent only (REQ-40, REQ-41)", async () => {
+		const failed = replied("skeptic", { outcome: "error", text: "", error: "Run `npm run proof:codex`" });
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio", "skeptic"], { replies: { clio: replied("clio"), skeptic: failed } })] }));
+		serveTurn();
+		await open(inDraft());
+		const reply = within(await screen.findByRole("group", { name: "Skeptic's reply" }));
+		expect(reply.getByText("npm run proof:codex").tagName).toBe("CODE");
+		expect(screen.getByText("clio text")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry Clio" })).toBeNull();
+		expect(reply.getByRole("button", { name: "Retry Skeptic" })).toHaveAttribute("title", "Sends this post to Anthropic with your Claude Code login");
+		fireEvent.click(reply.getByRole("button", { name: "Retry Skeptic" }));
+		await waitFor(() => expect(writes("turn")[0]!.body).toMatchObject({ retry: { round: "r1", agent: "skeptic" } }));
+	});
+
+	it("stops one reply, and keeps a stopped draft (REQ-39, REQ-39.1)", async () => {
+		const turn = serveTurn();
+		answers["/__studio/posts/b/stop"] = json({ stopped: true });
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		write("Go");
+		fireEvent.click(sendButton());
+		await waitFor(() => expect(writes("turn")).toHaveLength(1));
+		const round = roundOf(["drafter"], { target: "drafter" });
+		await turn.emit({ type: "round", data: { round, agents: ["drafter"] } }, { type: "delta", data: { agent: "drafter", text: "Half a <!-- cha" } });
+		expect(screen.getByRole("group", { name: "The Drafter's text" })).toHaveTextContent(/^Half a$/);
+		fireEvent.click(screen.getByRole("button", { name: "Stop Drafter" }));
+		expect(writes("stop")[0]!.body).toEqual({ agent: "drafter" });
+		const stopped = replied("drafter", { outcome: "stopped", text: "Half a" });
+		await turn.emit({ type: "reply", data: { round: "r1", reply: stopped } });
+		await turn.end([{ ...round, replies: { drafter: stopped } }]);
+
+		const saved = inDraft(POST.replace("Text", "Half a"));
+		answers["/__studio/posts/b/keep-partial"] = () => {
+			answers["/__studio/posts/b"] = json(saved);
+			answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [{ ...round, replies: { drafter: { ...stopped, kept: true } } }] }));
+			return json({ sha: "x", view: saved, state: studioState() })();
+		};
+		const keep = await screen.findByRole("button", { name: "Keep this partial draft" });
+		expect(screen.getByText("Keeping it replaces the post's whole text with this part.")).toBeInTheDocument();
+		await waitFor(() => expect(keep).toBeEnabled());
+		fireEvent.click(keep);
+		await waitFor(() => expect(editor("post.md").state.sliceDoc()).toBe("Half a\n"));
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Keep this partial draft" })).toBeNull());
+	});
+
+	it("shows the kept draft over edits its gate committed, with no false conflict (REQ-39.1, INV-3)", async () => {
+		const stopped = replied("drafter", { outcome: "stopped", text: "Half a" });
+		const round = roundOf(["drafter"], { replies: { drafter: stopped } });
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [round] }));
+		await open(inDraft());
+		await append("Mine", "post.md");
+		answers["/__studio/posts/b/buffer"] = json(null, 204);
+		const saved = inDraft(POST.replace("Text", "Half a"));
+		answers["/__studio/posts/b/keep-partial"] = () => {
+			answers["/__studio/posts/b"] = json(saved);
+			return json({ sha: "x", view: saved, state: studioState() })();
+		};
+		fireEvent.click(await screen.findByRole("button", { name: "Keep this partial draft" }));
+		await waitFor(() => expect(writes("keep-partial").map((w) => w.body.files)).toEqual([{ "post.md": `${POST}Mine` }]));
+		await waitFor(() => expect(editor("post.md").state.sliceDoc()).toBe("Half a\n"));
+		expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+		expect(await badge(/up to date/)).toBeInTheDocument();
+	});
+
+	it("asks for proposals once on entering Shape, and not on a reload (REQ-36)", async () => {
+		serveTurn();
+		serveSaves("step", { step: "shape", stage: "growing" });
+		await open(seedView());
+		await append("More.");
+		fireEvent.click(screen.getByRole("button", { name: "Move to Shape →" }));
+		await waitFor(() => expect(writes("turn").map((w) => w.body)).toEqual([expect.objectContaining({ opening: true })]));
+
+		cleanup();
+		sent = [];
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio"], { step: "shape", opening: true })] }));
+		await open(inShape());
+		await screen.findByText("claude/opus · high");
+		expect(writes("turn")).toEqual([]);
+		expect(screen.queryByRole("button", { name: /for proposals/ })).toBeNull();
+	});
+
+	it("fills a field from a proposal as an unsaved edit, and gates Draft on all three (REQ-36.2, REQ-36.3)", async () => {
+		const proposals = { clio: replied("clio", { proposals: { title: ["One", "Two"] } }), skeptic: replied("skeptic", { proposals: { point: ["P"], audience: ["A"] } }) };
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio", "skeptic"], { step: "shape", replies: proposals })] }));
+		await open(inShape());
+		const move = screen.getByRole("button", { name: "Move to Draft →" });
+		expect(within(await screen.findByRole("group", { name: "Proposed title" })).getByText("claude/sonnet · high")).toBeInTheDocument();
+		for (const text of ["Two", "P", "A"]) {
+			expect(move).toBeDisabled();
+			fireEvent.click(screen.getByRole("button", { name: `Accept: ${text}` }));
+		}
+		expect(move).toBeEnabled();
+		expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Two");
+		expect(screen.getAllByText("updated")).toHaveLength(3);
+		expect(await badge("blog/b · unsaved changes")).toBeInTheDocument();
+		expect(sent.filter((s) => !s.url.endsWith("/buffer"))).toEqual([]);
+
+		fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "" } });
+		expect(screen.getByText("edited by you")).toBeInTheDocument();
+		expect(move).toBeDisabled();
+		expect(move).toHaveAccessibleDescription("Needs a title, point and audience");
+	});
+
+	it("buffers a field edit on its own (REQ-16)", async () => {
+		answers["/__studio/posts/b/buffer"] = json(null, 204);
+		await open(inShape());
+		vi.useFakeTimers();
+		fireEvent.change(screen.getByRole("textbox", { name: "Point" }), { target: { value: "Mine" } });
+		await act(() => vi.advanceTimersByTimeAsync(5100));
+		expect(writes("buffer").map((w) => w.body.files)).toEqual([{ "seed.md": expect.stringMatching(/^point: Mine$/m) }]);
+	});
+
+	it("shows the gate for an emptied title that post.md still has", async () => {
+		await open(inShape({ "post.md": POST, "seed.md": SEED }));
+		const move = screen.getByRole("button", { name: "Move to Draft →" });
+		expect(move).toBeEnabled();
+		fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: " " } });
+		expect(move).toBeDisabled();
+	});
+
+	it("previews a version read-only, with a way back to unsaved text (REQ-42)", async () => {
+		const versions = [{ n: 1, sha: "x", at: "x", note: "First draft" }, { n: 2, sha: "y", at: "x", note: "Shorter" }];
+		answers["/__studio/posts/b/versions/1"] = json({ text: "Old text" });
+		await open(inDraft(POST, { versions }));
+		await append("Mine", "post.md");
+		fireEvent.click(screen.getByRole("button", { name: /v1 First draft/ }));
+		const old = await screen.findByRole("textbox", { name: "post.md, v1" });
+		expect(old).toHaveValue("Old text");
+		expect(old).toHaveAttribute("readonly");
+		fireEvent.click(screen.getByRole("button", { name: "Back to the post" }));
+		expect(editor("post.md").state.sliceDoc()).toBe("Text\nMine");
+	});
+
+	it("shows Move to Revise's gate without a draft (REQ-12.2)", async () => {
+		await open(inDraft(POST.replace("\nText\n", "")));
+		const move = screen.getByRole("button", { name: "Move to Revise →" });
+		expect(move).toBeDisabled();
+		expect(move).toHaveAccessibleDescription("Needs a draft in post.md");
+	});
+
+	it("has no composer in a step without agents, or on a read-only post (REQ-29)", async () => {
+		await open(view(row("b", { stage: "draft", step: "revise" })));
+		expect(screen.getByText("Agents work in Shape and Draft")).toBeInTheDocument();
+		expect(await screen.findByText("claude/opus · high")).toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+		cleanup();
+		await open(view(row("a")));
+		expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+		expect(within(screen.getByRole("complementary", { name: "Agents" })).getByText(REASON)).toBeInTheDocument();
+	});
+
+	it("sends nothing before the settings are there, and clears a load error once they are (REQ-54)", async () => {
+		answers["/__studio/posts/b/thread"] = json({ error: "Thread down" }, 500);
+		await open(inDraft());
+		expect(await screen.findByText("Thread down")).toBeInTheDocument();
+		write("Go");
+		expect(sendButton()).toBeDisabled();
+		fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter", metaKey: true });
+		await act(async () => {});
+		expect(writes("turn")).toEqual([]);
+
+		answers["/__studio/posts/b/thread"] = json(threadView());
+		fireEvent.focus(window);
+		await waitFor(() => expect(sendButton()).toBeEnabled());
+		expect(screen.queryByText("Thread down")).toBeNull();
+
+		// A failed request's error isn't the load's to clear.
+		answers["/__studio/posts/b/turn"] = json({ error: "Not now" }, 500);
+		fireEvent.click(sendButton());
+		expect(await screen.findByText("Not now")).toBeInTheDocument();
+		const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/thread")).length;
+		const before = reads();
+		fireEvent.focus(window);
+		await waitFor(() => expect(reads()).toBeGreaterThan(before));
+		await act(async () => {});
+		expect(screen.getByText("Not now")).toBeInTheDocument();
+	});
+
+	it("keeps text typed while the message was being sent", async () => {
+		let answer!: () => void;
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		answers["/__studio/posts/b/turn"] = async () => {
+			await held;
+			return new Response("event: done\ndata: {}\n\n");
+		};
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		write("Go");
+		fireEvent.click(sendButton());
+		await waitFor(() => expect(writes("turn")).toHaveLength(1));
+		write("Go, and also this");
+		await act(async () => answer());
+		await waitFor(() => expect(sendButton()).toBeEnabled());
+		expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Go, and also this");
+	});
+
+	it("names the company on the way back to Shape (REQ-54)", async () => {
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		expect(screen.getByRole("button", { name: /Shape$/ })).toHaveAccessibleDescription("Back to Shape · Sends this post to Anthropic with your Claude Code login");
+		expect(screen.getByRole("button", { name: /Seed$/ })).toHaveAccessibleDescription("Back to Seed");
+	});
+
+	it("says when the connection breaks off mid-reply, and unlocks the steps", async () => {
+		const turn = serveTurn();
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		write("Go");
+		fireEvent.click(sendButton());
+		await waitFor(() => expect(writes("turn")).toHaveLength(1));
+		await turn.emit({ type: "round", data: { round: roundOf(["clio"]), agents: ["clio"] } }, { type: "delta", data: { agent: "clio", text: "Hal" } });
+		expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeDisabled();
+		await turn.breakOff();
+		expect(await screen.findByText(/The connection closed before the reply ended/)).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeEnabled());
+	});
+
+	it("shows why a turn ended early, and unlocks the steps", async () => {
+		const turn = serveTurn();
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		write("Go");
+		fireEvent.click(sendButton());
+		await waitFor(() => expect(writes("turn")).toHaveLength(1));
+		await turn.emit({ type: "round", data: { round: roundOf(["clio"]), agents: ["clio"] } }, { type: "error", data: { message: "Can't write clio.json" } });
+		await turn.close();
+		expect(await screen.findByText("Can't write clio.json")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeEnabled());
+	});
+
+	it("shows text with a line separator in it", async () => {
+		const turn = serveTurn();
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		write("Go");
+		fireEvent.click(sendButton());
+		await waitFor(() => expect(writes("turn")).toHaveLength(1));
+		await turn.emit({ type: "round", data: { round: roundOf(["clio"], { text: "One\u2028two" }), agents: ["clio"] } }, { type: "delta", data: { agent: "clio", text: "Three\u2029four" } });
+		expect(screen.getByRole("group", { name: "Clio's reply" })).toHaveTextContent("Three\u2029four", { normalizeWhitespace: false });
+		await turn.end([]);
+	});
+
+	it("offers Retry on a turn the dev server never finished, in its own step only (REQ-41)", async () => {
+		const failed = replied("clio", { outcome: "error", text: "", error: "Down" });
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio"], { id: "r0", step: "shape", replies: { clio: failed } }), roundOf(["clio"])] }));
+		serveTurn();
+		await open(inDraft());
+		expect(await screen.findByText("No reply: the dev server went away during this turn.")).toBeInTheDocument();
+		// One button: the failed round is from Shape, and the post is in Draft.
+		fireEvent.click(screen.getByRole("button", { name: "Retry Clio" }));
+		await waitFor(() => expect(writes("turn")[0]!.body).toMatchObject({ retry: { round: "r1", agent: "clio" } }));
+	});
+
+	it("says when Stop didn't go through, and offers it again", async () => {
+		const turn = serveTurn();
+		answers["/__studio/posts/b/stop"] = json({ error: "Stop failed" }, 500);
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		write("Go");
+		fireEvent.click(sendButton());
+		await waitFor(() => expect(writes("turn")).toHaveLength(1));
+		await turn.emit({ type: "round", data: { round: roundOf(["clio"]), agents: ["clio"] } });
+		const stop = screen.getByRole("button", { name: "Stop Clio" });
+		fireEvent.click(stop);
+		expect(stop).toBeDisabled();
+		expect(await screen.findByText("Stop failed")).toBeInTheDocument();
+		expect(stop).toBeEnabled();
+		await turn.end([]);
+	});
+
+	it("says when a version doesn't load", async () => {
+		answers["/__studio/posts/b/versions/1"] = json({ error: "b has no draft v1" }, 404);
+		await open(inDraft(POST, { versions: [{ n: 1, sha: "x", at: "x", note: "First draft" }] }));
+		fireEvent.click(screen.getByRole("button", { name: /v1 First draft/ }));
+		expect(await screen.findByText("Couldn't load v1: b has no draft v1")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Back to the post" }));
+		expect(editor("post.md").state.sliceDoc()).toBe("Text\n");
+	});
+
+	it("offers to ask for proposals in Shape when nobody has", async () => {
+		serveTurn();
+		const codex: SettingResult = { setting: { provider: "codex", model: "m", effort: "high" }, file: ".studio/agents.json" };
+		answers["/__studio/posts/b/thread"] = json(threadView({ settings: { ...SETTINGS, skeptic: codex } }));
+		await open(inShape());
+		const button = await screen.findByRole("button", { name: "Ask Clio and the Skeptic for proposals" });
+		// It asks both, whoever the composer is set to (REQ-54).
+		fireEvent.click(screen.getByRole("button", { name: "Clio" }));
+		expect(button).toHaveAttribute("title", "Sends this post to Anthropic and OpenAI with your Claude Code and Codex logins");
+		fireEvent.click(button);
+		await waitFor(() => expect(writes("turn").map((w) => w.body)).toEqual([expect.objectContaining({ opening: true })]));
+	});
+
+	it("shows a broken setting on that agent's row only (REQ-53)", async () => {
+		const broken: SettingResult = { error: { file: ".studio/agents.json", message: "`.studio/agents.json`: unknown provider 'openai' for the Skeptic. Use claude or codex." } };
+		answers["/__studio/posts/b/thread"] = json(threadView({ settings: { ...SETTINGS, skeptic: broken } }));
+		await open(inDraft());
+		await screen.findByText("claude/opus · high");
+		const rows = within(screen.getByRole("list", { name: "Agent settings" })).getAllByRole("listitem").map((li) => li.textContent);
+		expect(rows).toEqual([
+			"Drafterclaude/opus · high",
+			"Clioclaude/sonnet · high",
+			"Editorclaude/sonnet · high",
+			"Skeptic.studio/agents.json: unknown provider 'openai' for the Skeptic. Use claude or codex.",
+		]);
+	});
+
+	it("shows the commit a retry made of unsaved edits (REQ-43)", async () => {
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio"], { replies: { clio: replied("clio", { gate: "c0ffee1234" }) } })] }));
+		await open(inDraft());
+		const reply = await screen.findByRole("group", { name: "Clio's reply" });
+		expect(reply).toHaveTextContent("Saved your edits first (c0ffee1)");
+	});
+
+	it("waits for a turn it didn't start, then shows its replies", async () => {
+		answers["/__studio/posts/b/thread"] = json(threadView({ running: true, rounds: [roundOf(["clio"])] }));
+		await open(inDraft());
+		expect(await screen.findByText("Replying…")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeDisabled();
+		answers["/__studio/posts/b/thread"] = json(threadView({ rounds: [roundOf(["clio"], { replies: { clio: replied("clio") } })] }));
+		expect(await screen.findByText("clio text", {}, { timeout: 3000 })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Move to Revise →" })).toBeEnabled();
 	});
 });

@@ -12,6 +12,7 @@ import { joinFile, setFrontMatterField, splitFile } from "../shared/garden.ts";
 import { POST_FILES, type PostFiles, type PostView } from "../shared/post.ts";
 import {
 	editedFiles,
+	fieldOf,
 	isDirty,
 	keepEdits,
 	lineEnding,
@@ -20,6 +21,7 @@ import {
 	pendingFiles,
 	receiveView,
 	restoreBuffer,
+	setField,
 	setText,
 	textOf,
 } from "./editing.ts";
@@ -191,6 +193,46 @@ describe("editing state", () => {
 		expect(pendingFiles(fresh.editing)).toEqual(files);
 		expect(restoreBuffer({ ...view, buffer: { base: "old", files, savedAt: "x" } })!.stale).toBe(true);
 		expect(restoreBuffer(view)).toBeNull();
+	});
+
+	describe("Shape's fields", () => {
+		const seed = "---\nstage: growing\ntitle:\npoint:\n---\n\nA";
+		const post = (title: string, stage = "growing") => `---\ntitle: ${title}\nstage: ${stage}\n---\n`;
+
+		it("are unsaved edits, together with the text (REQ-36.2)", () => {
+			let e = setField(openView(viewOf({ "seed.md": seed })), "point", "P");
+			e = setText(e, "seed.md", "AB");
+			expect(pendingFiles(e)).toEqual({ "seed.md": `${seed.replace("point:", "point: P")}B` });
+			e = setField(e, "title", "T");
+			expect(pendingFiles(e)).toEqual({ "seed.md": `${seed}B`, "post.md": "---\ntitle: T\nstage: growing\npoint: P\n---\n" });
+			expect(fieldOf(e, "title")).toBe("T");
+		});
+
+		it("survive a save that ran while Adam typed on, and a buffer", () => {
+			let e = markSent(setField(openView(viewOf({ "seed.md": seed })), "title", "T"));
+			e = setField(e, "title", "Tw");
+			const next = receiveView(e, viewOf({ "seed.md": seed, "post.md": post("T", "ready") }), true)!;
+			expect(pendingFiles(next)).toEqual({ "post.md": post("Tw", "ready") });
+			expect(isDirty(receiveView(setField(e, "title", "T"), viewOf({ "seed.md": seed, "post.md": post("T") }), true)!)).toBe(false);
+
+			const view = viewOf({ "seed.md": seed });
+			const restored = restoreBuffer({ ...view, buffer: { base: view.contentHash, files: { "post.md": post("Kept") }, savedAt: "x" } })!;
+			expect(fieldOf(restored.editing, "title")).toBe("Kept");
+			expect(pendingFiles(restored.editing)).toEqual({ "post.md": post("Kept") });
+		});
+
+		it("conflict with a change from outside", () => {
+			const e = setField(openView(viewOf({ "post.md": post("A") })), "title", "Mine");
+			expect(receiveView(e, viewOf({ "post.md": post("Theirs") }), false)).toBeNull();
+			expect(receiveView(e, viewOf({ "post.md": post("Theirs") }), true)).toBeNull();
+			expect(pendingFiles(keepEdits(e, viewOf({ "post.md": post("Theirs") })))).toEqual({ "post.md": post("Mine") });
+		});
+
+		it("aren't an edit while the title is only emptied", () => {
+			const e = setField(openView(viewOf({ "post.md": post("A") })), "title", "");
+			expect(isDirty(e)).toBe(false);
+			expect(fieldOf(e, "title")).toBe("");
+		});
 	});
 
 	it("knows every post file", () => {

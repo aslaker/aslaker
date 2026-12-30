@@ -65,6 +65,12 @@ export function joinFile({ front, text: old }: FileParts, text: string): string 
 	return front + gap + text;
 }
 
+/** The line ending an editor uses for a file. Only when every ending is CRLF; else `\n`, which keeps mixed endings exact. */
+export function lineEnding({ front, text }: FileParts): "\r\n" | "\n" {
+	const file = front + text;
+	return file.includes("\n") && !/(?:^|[^\r])\n/.test(file) ? "\r\n" : "\n";
+}
+
 /** A front matter field as text. Empty fields (YAML null) are undefined. */
 export function field(data: Record<string, unknown>, key: string): string | undefined {
 	const v = data[key];
@@ -92,13 +98,14 @@ const yamlScalar = (value: string) => stringifyYaml(value, { lineWidth: 0 }).tri
  * Sets a top-level front matter field, leaving every other byte alone. An
  * existing `key:` line (and any indented lines under it) is replaced; a
  * missing one is added just before the closing `---`. An empty value writes
- * a bare `key:`.
+ * a bare `key:`, or `key: <empty>` when `empty` is given: `""` in a post.md,
+ * whose schema refuses YAML's null.
  */
-export function setFrontMatterField(text: string, key: string, value: string): string {
+export function setFrontMatterField(text: string, key: string, value: string, empty = ""): string {
 	const open = /^\uFEFF?---(\r?\n)/.exec(text);
 	if (!open) throw new Error("No front matter: the file has to start with a --- block");
 	const eol = open[1]!;
-	const line = value === "" ? `${key}:${eol}` : `${key}: ${yamlScalar(value)}${eol}`;
+	const line = value === "" ? `${key}:${empty && ` ${empty}`}${eol}` : `${key}: ${yamlScalar(value)}${eol}`;
 	const keyLine = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*:`);
 
 	let pos = open[0].length;
@@ -134,16 +141,14 @@ export function setFrontMatterField(text: string, key: string, value: string): s
 const OPEN = "<proposal>";
 
 /**
- * Splits a shaper's trailing `<proposal>{…}</proposal>` block off its reply.
- * The block must end the text (trailing whitespace is fine); a ```json fence
- * inside it is allowed. When its JSON is an object, the block leaves the
- * reply and the agent's own fields (SHAPER_FIELDS) with non-empty string
- * values, cleaned, become the proposal; no such field, no proposal. When the
- * JSON doesn't parse, the reply is the whole text. While the reply streams,
- * an unclosed trailing `<proposal` is dropped, so the half-written block
- * never shows.
+ * Splits a trailing `<proposal>{…}</proposal>` block off a reply. The block
+ * must end the text (trailing whitespace is fine); a ```json fence inside it
+ * is allowed. `data` is its JSON when that's an object, and the reply is then
+ * the text before the block; else the reply is the whole text. While the
+ * reply streams, an unclosed trailing `<proposal` is dropped, so the
+ * half-written block never shows.
  */
-export function splitProposal(agentId: AgentId, text: string): { reply: string; proposal?: Proposal } {
+export function takeProposal(text: string): { reply: string; data?: Record<string, unknown> } {
 	const close = /<\/proposal>\s*$/.exec(text);
 	if (!close) {
 		const open = text.lastIndexOf("<proposal");
@@ -162,12 +167,21 @@ export function splitProposal(agentId: AgentId, text: string): { reply: string; 
 		return { reply: text };
 	}
 	if (data === null || typeof data !== "object" || Array.isArray(data)) return { reply: text };
+	return { reply: text.slice(0, open).trimEnd(), data: data as Record<string, unknown> };
+}
 
-	const reply = text.slice(0, open).trimEnd();
+/**
+ * Splits a shaper's proposal block off its reply (see takeProposal). The
+ * agent's own fields (SHAPER_FIELDS) with non-empty string values, cleaned,
+ * become the proposal; no such field, no proposal.
+ */
+export function splitProposal(agentId: AgentId, text: string): { reply: string; proposal?: Proposal } {
+	const { reply, data } = takeProposal(text);
+	if (!data) return { reply };
 	const own = (SHAPER_FIELDS as Partial<Record<AgentId, readonly Field[]>>)[agentId] ?? [];
 	const proposal: Proposal = {};
 	for (const f of own) {
-		const v = (data as Record<string, unknown>)[f];
+		const v = data[f];
 		if (typeof v === "string" && cleanField(v)) proposal[f] = cleanField(v);
 	}
 	return Object.keys(proposal).length ? { reply, proposal } : { reply };

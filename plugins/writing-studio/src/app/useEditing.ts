@@ -2,10 +2,10 @@
 // and what to do when the files change underneath.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { SaveResult } from "../server/saver.ts";
-import { POST_FILES, type PostFile, type PostView, type Step } from "../shared/post.ts";
+import type { Field } from "../server/types.ts";
+import { POST_FILES, type PendingEdits, type PostFile, type PostView, type Step } from "../shared/post.ts";
 import { ApiError, bufferPost, getPost, moveStep, savePost } from "./api.ts";
-import { isDirty, keepEdits, markSent, openView, pendingFiles, receiveView, restoreBuffer, setText, textOf, type Editing } from "./editing.ts";
+import { committed, isDirty, keepEdits, markSent, openView, pendingFiles, receiveView, restoreBuffer, setField, setText, textOf, type Editing } from "./editing.ts";
 import { useGit } from "./git.tsx";
 
 const BUFFER_MS = 5000;
@@ -28,7 +28,17 @@ export interface PostEditing {
 	unkept: boolean;
 	/** Changes when the editors have to show another text than the one typed in them. */
 	generation: number;
+	/** Goes up each time this page moves the post to Shape, which is when the agents are asked for proposals. */
+	enteredShape: number;
 	type(name: PostFile, text: string): void;
+	/** Sets one of Shape's fields, typed or accepted. */
+	setField(field: Field, text: string): void;
+	/**
+	 * Sends the unsaved edits with a request that commits them first, as an
+	 * agent's turn does. Null: the files changed, or something else is being
+	 * saved, and the request didn't go through.
+	 */
+	withEdits<T>(request: (edits: PendingEdits) => Promise<T>): Promise<T | null>;
 	save(): Promise<void>;
 	/** Does again what failed: the step change, or else a save. */
 	retry(): Promise<void>;
@@ -37,6 +47,8 @@ export interface PostEditing {
 	loadTheirs(): Promise<void>;
 	/** Reads the post again, as after a change on disk. */
 	reload(): Promise<void>;
+	/** Reads the post again after the studio itself changed it. */
+	refresh(): Promise<void>;
 }
 
 interface State {
@@ -49,6 +61,7 @@ interface State {
 	busy: boolean;
 	unkept: boolean;
 	generation: number;
+	enteredShape: number;
 }
 
 /** A buffer as sendBuffer() compares it. */
@@ -64,6 +77,7 @@ function initial(view: PostView): State {
 		busy: false,
 		unkept: false,
 		generation: 0,
+		enteredShape: 0,
 	};
 }
 
@@ -166,34 +180,49 @@ export function useEditing(view: PostView): PostEditing {
 		[update],
 	);
 
+	const typeField = useCallback(
+		(field: Field, text: string) => {
+			update({ editing: setField(now.current.editing, field, text), note: "" });
+			schedule.current();
+		},
+		[update],
+	);
+
+	/** One request that commits the edits. Null: the disk has another version, and the page took it or asks about it. */
+	const exchange = useCallback(
+		async <T>(request: (edits: PendingEdits) => Promise<T>, again = true): Promise<T | null> => {
+			const { editing } = now.current;
+			const edits = { base: editing.view.contentHash, files: pendingFiles(editing) };
+			update({ editing: markSent(editing) });
+			try {
+				return await request(edits);
+			} catch (err) {
+				if (!(err instanceof ApiError) || (err.code !== "disk-changed" && err.code !== "moved")) throw err;
+				const own = err.code === "moved";
+				// The studio's own idle commit got there first: ask again on top of it.
+				return receive(await getPost(slug), own) && own && again ? exchange(request, false) : null;
+			}
+		},
+		[slug, receive, update],
+	);
+
 	const commit = useCallback(
 		async (to?: Step) => {
 			if (now.current.busy || now.current.theirs) return;
 			update({ busy: true, error: null, failedStep: undefined });
 			clearTimeout(timer.current);
 			timer.current = undefined;
-			const attempt = async (again: boolean): Promise<SaveResult | null> => {
-				const { editing } = now.current;
-				const edits = { base: editing.view.contentHash, files: pendingFiles(editing) };
-				update({ editing: markSent(editing) });
-				try {
-					return await (to ? moveStep(slug, edits, to) : savePost(slug, edits));
-				} catch (err) {
-					if (!(err instanceof ApiError) || (err.code !== "disk-changed" && err.code !== "moved")) throw err;
-					const own = err.code === "moved";
-					// The studio's own idle commit got there first: save again on top of it.
-					return receive(await getPost(slug), own) && own && again ? attempt(false) : null;
-				}
-			};
 			const run = async () => {
 				try {
-					const result = await attempt(true);
+					const from = now.current.editing.view.step;
+					const result = await exchange((edits) => (to ? moveStep(slug, edits, to) : savePost(slug, edits)));
 					if (!result) return;
 					take(result.state);
 					receive(result.view, true);
 					update({ note: result.sha ? `Saved as ${result.sha.slice(0, 7)}` : to ? "" : "Nothing new to save" });
 					// The buffer may hold an older text than the one just saved: replace or drop it.
 					await sendBuffer();
+					if (to === "shape" && from !== "shape") update({ enteredShape: now.current.enteredShape + 1 });
 				} catch (err) {
 					const blocked = err instanceof ApiError && err.code === "blocked";
 					update(blocked ? { error: null } : { error: messageOf(err), failedStep: to });
@@ -207,7 +236,44 @@ export function useEditing(view: PostView): PostEditing {
 			writing.current = writing.current.then(run);
 			await writing.current;
 		},
-		[slug, take, refresh, receive, update, sendBuffer],
+		[slug, take, refresh, receive, update, sendBuffer, exchange],
+	);
+
+	const withEdits = useCallback(
+		async <T>(request: (edits: PendingEdits) => Promise<T>): Promise<T | null> => {
+			if (now.current.busy || now.current.theirs) return null;
+			update({ busy: true, note: "" });
+			clearTimeout(timer.current);
+			timer.current = undefined;
+			const result = writing.current.then(async () => {
+				try {
+					let files: PendingEdits["files"] = {};
+					const answer = await exchange((edits) => {
+						files = edits.files;
+						return request(edits);
+					});
+					// The edits are in a commit now. When this read fails, the "committed" event still brings the view.
+					if (answer !== null) {
+						await getPost(slug).then(
+							(next) => {
+								// An agent's commit may already be on top of them, as when a stopped draft is kept.
+								update({ editing: committed(now.current.editing, files) });
+								receive(next, true);
+							},
+							() => {},
+						);
+						await sendBuffer();
+					}
+					return answer;
+				} finally {
+					update({ busy: false });
+					if (isDirty(now.current.editing)) schedule.current();
+				}
+			});
+			writing.current = result.catch(() => {});
+			return result;
+		},
+		[slug, receive, update, sendBuffer, exchange],
 	);
 
 	/** Reads the post after every write before it, so an old answer never replaces a save's. False when the view wasn't taken. */
@@ -227,6 +293,7 @@ export function useEditing(view: PostView): PostEditing {
 		[slug, receive, update],
 	);
 	const reload = useCallback(async () => void (await read(false)), [read]);
+	const readOwn = useCallback(async () => void (await read(true)), [read]);
 
 	useEffect(() => {
 		const onCommitted = listen("committed", (data) => {
@@ -261,7 +328,7 @@ export function useEditing(view: PostView): PostEditing {
 		};
 	}, [flush]);
 
-	const { editing, theirs, note, error, busy, unkept, generation } = state;
+	const { editing, theirs, note, error, busy, unkept, generation, enteredShape } = state;
 	return {
 		editing,
 		dirty: isDirty(editing),
@@ -271,7 +338,10 @@ export function useEditing(view: PostView): PostEditing {
 		busy,
 		unkept,
 		generation,
+		enteredShape,
 		type,
+		setField: typeField,
+		withEdits,
 		save: () => commit(),
 		retry: () => commit(now.current.failedStep),
 		step: commit,
@@ -289,5 +359,6 @@ export function useEditing(view: PostView): PostEditing {
 			await writing.current;
 		},
 		reload,
+		refresh: readOwn,
 	};
 }

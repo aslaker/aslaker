@@ -61,3 +61,59 @@ export function fallbackSummary(prev: string | undefined, next: string): string 
 	const changed = now.filter((p) => !old.has(p)).length;
 	return `Changed ${changed} of ${now.length} paragraphs`;
 }
+
+/** A Drafter commit of a post, out of its git history. */
+export interface PostVersion {
+	n: number;
+	sha: string;
+	/** ISO date. */
+	at: string;
+	/** The one-line change note, or "Stopped" for a partial draft Adam kept. */
+	note: string;
+}
+
+const VERSION_SUBJECT = /^Draft v(\d{1,6}) of \S+?(?:: (.*)| (\(stopped\)))$/;
+
+export const versionSubject = (n: number, slug: string, note: string | null) =>
+	note === null ? `Draft v${n} of ${slug} (stopped)` : `Draft v${n} of ${slug}: ${note}`;
+
+/** A post's versions, oldest first, from its commits newest first. For a number used twice, the newest commit counts. */
+export function versionsInGit(history: readonly { sha: string; at: string; author: string; agent: string; subject: string }[]): PostVersion[] {
+	const versions = new Map<number, PostVersion>();
+	for (const c of history) {
+		const m = c.author === "agent" && c.agent === "drafter" ? VERSION_SUBJECT.exec(c.subject) : null;
+		if (!m || versions.has(Number(m[1]))) continue;
+		versions.set(Number(m[1]), { n: Number(m[1]), sha: c.sha, at: c.at, note: m[2] ?? "Stopped" });
+	}
+	return [...versions.values()].sort((a, b) => a.n - b.n);
+}
+
+export const nextVersion = (versions: readonly { n: number }[]) => (versions.at(-1)?.n ?? 0) + 1;
+
+const NOTE_MAX = 120;
+
+/** A change note as a commit subject can hold it: one line, no control characters. */
+export function cleanNote(note: string): string {
+	const line = note.replace(/[\s\p{Cc}]+/gu, " ").trim();
+	return line.length > NOTE_MAX ? `${line.slice(0, NOTE_MAX - 1).trimEnd()}…` : line;
+}
+
+/** All of a stopped reply that got no further than its front matter or title. */
+const CUT_OFF = /^\s*(?:-{1,3}|---[ \t]*\n[A-Za-z_][\w-]*(?:[ \t]*:[\s\S]*)?|#)\s*$/;
+
+/**
+ * The Drafter's reply as a post.md body and its change note. It's asked for
+ * the body only, so a front matter block or a `# ` title it adds is dropped.
+ * In a `partial` reply, one that was stopped, either may be cut off halfway.
+ */
+export function draftBody(reply: string, { partial = false } = {}): { body: string; note?: string } {
+	const { post, summary } = splitChangeNote(reply);
+	const body = post
+		.replace(/\r\n?/g, "\n")
+		.replace(/^\s*---[ \t]*\n(?=[A-Za-z_][\w-]*[ \t]*:)[\s\S]*?\n---[ \t]*(?:\n|$)/, "")
+		.replace(partial ? CUT_OFF : "", "")
+		.replace(/^\s*# [^\n]*(?:\n|$)/, "")
+		.replace(/^(?:[ \t]*\n)+/, "")
+		.trimEnd();
+	return { body, ...(summary && cleanNote(summary) ? { note: cleanNote(summary) } : {}) };
+}

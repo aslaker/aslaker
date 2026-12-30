@@ -85,7 +85,8 @@ describe("stages and gates", () => {
 		expect(filesOfStep("seed", both)).toEqual(["seed.md", "notes.md"]);
 		expect(filesOfStep("seed", { "post.md": "" })).toEqual(["post.md"]);
 		expect(filesOfStep("revise", both)).toEqual(["post.md"]);
-		expect(filesOfStep("shape", { "seed.md": "" })).toEqual(["seed.md"]);
+		expect(filesOfStep("shape", both)).toEqual(["seed.md"]);
+		expect(filesOfStep("shape", { "post.md": "" })).toEqual(["post.md"]);
 	});
 
 	it("counts words and reading time as the site does", () => {

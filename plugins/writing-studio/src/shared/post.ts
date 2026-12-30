@@ -2,6 +2,7 @@
 // the types they share, and the pure rules for steps, badges and labels.
 // Browser-safe: no Node imports, and only types from the site.
 import type { PostData, PostStage } from "../../../../src/lib/posts.ts";
+import type { PostVersion } from "./draft.ts";
 import { field, parseFrontMatter, splitFile } from "./garden.ts";
 
 export const STEPS = ["seed", "shape", "draft", "revise", "finish", "publish"] as const;
@@ -106,6 +107,8 @@ export interface PostView extends PostRow {
 	body: string;
 	/** sha256 of `files`, for the disk-conflict checks. */
 	contentHash: string;
+	/** The Drafter's commits, oldest first. */
+	versions: PostVersion[];
 	/** Unsaved edits that differ from the disk. */
 	buffer?: BufferFile;
 }
@@ -149,6 +152,8 @@ export const seedIsEmpty = (files: PostFiles) => !bodyHasText(files[seedFile(fil
 /** The files a step edits, the main one first. */
 export function filesOfStep(step: Step, files: PostFiles): PostFile[] {
 	if (step === "seed" && files["seed.md"] !== undefined) return ["seed.md", "notes.md"];
+	// Shape's own fields are in front matter; its editor stays on the seed they come from.
+	if (step === "shape" && files["seed.md"] !== undefined) return ["seed.md"];
 	return [files["post.md"] !== undefined ? "post.md" : "seed.md"];
 }
 

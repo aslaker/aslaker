@@ -14,6 +14,7 @@ import {
 	type Step,
 } from "../shared/post.ts";
 import { badgeState, cantSave, commitCount, type BadgeState, type GitState } from "../shared/badge.ts";
+import { settingText, type AgentSetting } from "../shared/agents.ts";
 import { useGit } from "./git.tsx";
 import { LIST_URL, linkTo, useShortcuts } from "./hooks.ts";
 
@@ -106,6 +107,18 @@ export function CopyCommand({ command }: { command: string }) {
 		</div>
 	);
 }
+
+/** A message with its `commands` and `files` set as code. */
+export const Coded = ({ children }: { children: string }) => (
+	<>{children.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</>
+);
+
+/** An agent's setting, in mono and never in its color (REQ-50). */
+export const Setting = ({ setting, file }: { setting: AgentSetting; file?: string }) => (
+	<span className="ws-setting" title={file && `Set in ${file}`}>
+		{settingText(setting)}
+	</span>
+);
 
 /** Closes on Escape, and gives focus back to what opened it. */
 function useEscape(open: boolean, close: () => void, trigger: RefObject<HTMLElement | null>) {
@@ -261,6 +274,8 @@ export interface StepMoves {
 	busy: boolean;
 	/** "pushes 2 commits", or "". */
 	pushes: string;
+	/** Where going back to Shape sends the post: its agents are asked again. "" until the settings are known. */
+	shapeNotice: string;
 }
 
 /** Where the post is in the six steps. Done steps go back; future ones only say what they need. */
@@ -293,7 +308,7 @@ function Stepper({ step, moves }: { step: Step | null; moves?: StepMoves }) {
 					);
 				}
 				const back = i < at;
-				const tip = back ? `Back to ${STEP_NAMES[s]}${moves.pushes && ` · ${moves.pushes}`}` : GATES[STEPS[i - 1] as keyof typeof GATES];
+				const tip = back ? [`Back to ${STEP_NAMES[s]}`, moves.pushes, s === "shape" && moves.shapeNotice].filter(Boolean).join(" · ") : GATES[STEPS[i - 1] as keyof typeof GATES];
 				return (
 					<li key={s} className="ws-tip">
 						<button

@@ -2,6 +2,7 @@
 // Only this layer writes files; agents only read.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { isAgent } from "../shared/agents.ts";
 import { fallbackSummary, splitChangeNote, versionsOf } from "../shared/draft.ts";
 import {
 	cleanField,
@@ -15,6 +16,9 @@ import {
 } from "../shared/garden.ts";
 import { isStep, type PendingEdits } from "../shared/post.ts";
 import { agentOptions, agentPrompt, runTurn, shapingPrompt, type QueryFn, type TurnResult } from "./agent.ts";
+import { createClaudeCheck, createClaudeRunner } from "./agents/claude.ts";
+import { codexRunner } from "./agents/codex.ts";
+import { createTurns, requestFrom, type Limits } from "./agents/turns.ts";
 import {
 	appendTurn,
 	createSession,
@@ -47,7 +51,7 @@ import {
 	type Lookup,
 } from "./handoff.ts";
 import { createGitPort } from "./git.ts";
-import { listPosts, readPost } from "./post-files.ts";
+import { listPosts, readPost, readVersion } from "./post-files.ts";
 import { defaultRun, openDraftPr, type PrStepId, type Runner } from "./pr.ts";
 import { createSaver, type Watcher } from "./saver.ts";
 import {
@@ -234,7 +238,14 @@ interface Slot {
  *   PUT  /posts/:slug/buffer {base, files}   keep unsaved edits, and start the 2 minutes to the idle commit (204)
  *   POST /posts/:slug/save {base, files}     human commit → SaveResult
  *   POST /posts/:slug/step {base, files, to} commit with the new step, then push → SaveResult
- *        All three: 403 for another post, 409 with `code` "blocked" (git), "disk-changed" or "moved" (stale base)
+ *   GET  /posts/:slug/thread         ThreadView: the agents' rounds, and each one's setting or its error
+ *   POST /posts/:slug/turn {base, files} plus {message, target}, {retry: {round, agent}} or {opening: true}
+ *                                    commit the edits as human, then ask the agents → server-sent events, see TurnEvent
+ *   POST /posts/:slug/stop {agent?}  stop one agent, or all of them → { stopped }
+ *   POST /posts/:slug/keep-partial {base, files}  commit the draft Adam stopped → SaveResult
+ *   GET  /posts/:slug/versions/:n    { version, text }: post.md's text in Drafter version n
+ *        Those that write: 403 for another post, 409 with `code` "blocked" (git), "disk-changed" or "moved" (stale base).
+ *        409 "busy" while an agent replies, for a turn, keep-partial or step
  *   GET  /state                      StudioState: git and the save badge
  *   GET  /events                     server-sent events, one stream for each tab: see StudioEvent
  *   POST /sync                       push → StudioState
@@ -260,6 +271,7 @@ export function createStudioMiddleware({
 	run = defaultRun,
 	watcher,
 	idleMs,
+	limits,
 }: {
 	root: string;
 	query: QueryFn;
@@ -271,9 +283,20 @@ export function createStudioMiddleware({
 	watcher?: Watcher;
 	/** How long edits stay unchanged before the idle commit; tests shorten it. */
 	idleMs?: number;
+	/** How long a /studio agent's reply may take; tests shorten it. */
+	limits?: Limits;
 }): StudioHandler {
 	const git = createGitPort(root, run);
 	const saver = createSaver({ root, git, watcher, idleMs });
+	const claude = createClaudeCheck(root, query as unknown as Parameters<typeof createClaudeCheck>[1]);
+	const turns = createTurns({
+		root,
+		git,
+		saver,
+		claude,
+		runners: { claude: createClaudeRunner({ root, query, info: claude }), codex: codexRunner },
+		limits,
+	});
 	/** The session's running turn or hand-off, at most one each. */
 	const running = new Map<string, Slot>();
 	/** The steps of each running hand-off or PR retry; cleared with its slot. */
@@ -765,7 +788,36 @@ export function createStudioMiddleware({
 		}
 		if (action === "save") return sendJson(res, 200, await saver.save(slug, edits));
 		if (typeof body.to !== "string" || !isStep(body.to)) throw new StudioError(400, "to has to be a step, like \"shape\"");
-		sendJson(res, 200, await saver.step(slug, edits, body.to));
+		const { to } = body;
+		sendJson(res, 200, await turns.step(slug, () => saver.step(slug, edits, to)));
+	}
+
+	/** The routes of the /studio agents that take a body. */
+	async function agents(req: IncomingMessage, res: ServerResponse, slug: string, action: string) {
+		const body = await readJson(req);
+		if (action === "stop") {
+			if (body.agent !== undefined && !isAgent(body.agent)) throw new StudioError(400, "agent has to be one of the four agents");
+			return sendJson(res, 200, await turns.stop(slug, body.agent));
+		}
+		const edits = editsFrom(body);
+		if (action === "keep-partial") return sendJson(res, 200, await turns.keepPartial(slug, edits));
+		const closed = new AbortController();
+		res.on("close", () => closed.abort());
+		await turns.run(slug, edits, requestFrom(body), {
+			closed: closed.signal,
+			open() {
+				res.writeHead(200, {
+					"Content-Type": "text/event-stream; charset=utf-8",
+					"Cache-Control": "no-cache, no-transform",
+					Connection: "keep-alive",
+				});
+				res.flushHeaders();
+				return ({ type, data }) => {
+					if (!res.writableEnded && !res.destroyed) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+				};
+			},
+		});
+		res.end();
 	}
 
 	async function route(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -778,6 +830,12 @@ export function createStudioMiddleware({
 		}
 		const w = /^\/posts\/([^/]+)\/(buffer|save|step)$/.exec(path);
 		if (w && method === (w[2] === "buffer" ? "PUT" : "POST")) return write(req, res, decoded(w[1]!), w[2]!);
+		const a = /^\/posts\/([^/]+)\/(turn|stop|keep-partial)$/.exec(path);
+		if (a && method === "POST") return agents(req, res, decoded(a[1]!), a[2]!);
+		const t = /^\/posts\/([^/]+)\/thread$/.exec(path);
+		if (t && method === "GET") return sendJson(res, 200, await turns.view(decoded(t[1]!)));
+		const v = /^\/posts\/([^/]+)\/versions\/(\d{1,6})$/.exec(path);
+		if (v && method === "GET") return sendJson(res, 200, await readVersion(root, decoded(v[1]!), Number(v[2]), git));
 		if (method === "GET" && path === "/posts") return sendJson(res, 200, await listPosts(root, git));
 		const p = /^\/posts\/([^/]+)$/.exec(path);
 		if (method === "GET" && p) return sendJson(res, 200, await readPost(root, decoded(p[1]!), git));

@@ -1,9 +1,13 @@
 // The page's editing state, as pure functions: the server's view of the post
-// and, by file, the text the editors show. A whole file is only ever built
+// by file, the text the editors show, and Shape's fields as typed. A whole file is only ever built
 // from the current view's front part plus the edited text, so a stage the
 // server moved is never undone.
-import { joinFile, splitFile, type FileParts } from "../shared/garden.ts";
+import { FIELDS, type Field, type ShapingFields } from "../server/types.ts";
+import { cleanField, joinFile, splitFile, type FileParts } from "../shared/garden.ts";
 import { POST_FILES, type PostFile, type PostFiles, type PostView } from "../shared/post.ts";
+import { fieldsOf, withFields } from "../shared/shape.ts";
+
+export { lineEnding } from "../shared/garden.ts";
 
 type ByFile<T> = Partial<Record<PostFile, T>>;
 
@@ -15,6 +19,9 @@ export interface Editing {
 	texts: ByFile<string>;
 	/** Texts already sent to the server, which may commit them at any time. */
 	sent: ByFile<string[]>;
+	/** Shape's fields as Adam typed or accepted them. */
+	fields: Partial<ShapingFields>;
+	sentFields: Partial<Record<Field, string[]>>;
 }
 
 const NO_FRONT = /^\uFEFF?$/;
@@ -43,21 +50,30 @@ function partsOf(view: PostView, before?: Editing): Editing["parts"] {
 }
 
 /** Editing as it starts from a view, with nothing typed. */
-export const openView = (view: PostView): Editing => ({ view, parts: partsOf(view), texts: {}, sent: {} });
+export const openView = (view: PostView): Editing => ({ view, parts: partsOf(view), texts: {}, sent: {}, fields: {}, sentFields: {} });
 
 /** The text in a file's editor. */
 export const textOf = ({ parts, texts }: Editing, name: PostFile) => texts[name] ?? parts[name].text;
 
 export const setText = (editing: Editing, name: PostFile, text: string): Editing => ({ ...editing, texts: { ...editing.texts, [name]: text } });
 
-/** The whole text of every file that has unsaved edits. */
+/** A Shape field as its input shows it. */
+export const fieldOf = ({ view, fields }: Editing, f: Field) => fields[f] ?? fieldsOf(view.files)[f];
+
+export const setField = (editing: Editing, f: Field, text: string): Editing => ({ ...editing, fields: { ...editing.fields, [f]: text } });
+
+/** The whole text of every file that has unsaved edits, typed in an editor or in Shape's fields. */
 export function pendingFiles(editing: Editing): PostFiles {
+	const { view, parts, texts } = editing;
 	const files: PostFiles = {};
+	const all: PostFiles = {};
 	for (const name of POST_FILES) {
-		const text = editing.texts[name];
-		if (text !== undefined && text !== editing.parts[name].text) files[name] = joinFile(editing.parts[name], text);
+		const text = texts[name];
+		if (text !== undefined && text !== parts[name].text) files[name] = joinFile(parts[name], text);
+		const file = files[name] ?? parts[name].front + parts[name].text;
+		if (file || view.files[name] !== undefined) all[name] = file;
 	}
-	return files;
+	return { ...files, ...withFields(all, editing.fields) };
 }
 
 export const isDirty = (editing: Editing) => Object.keys(pendingFiles(editing)).length > 0;
@@ -68,14 +84,13 @@ export const editedFiles = (editing: Editing): PostFiles => ({ ...editing.view.f
 /** Notes that the server has these edits. */
 export function markSent(editing: Editing): Editing {
 	const sent = { ...editing.sent };
-	for (const name of Object.keys(pendingFiles(editing)) as PostFile[]) sent[name] = [...(sent[name] ?? []), editing.texts[name]!];
-	return { ...editing, sent };
-}
-
-/** The line ending the editor uses. Only when every ending is CRLF; else `\n`, which keeps mixed endings exact. */
-export function lineEnding({ front, text }: FileParts): "\r\n" | "\n" {
-	const file = front + text;
-	return file.includes("\n") && !/(?:^|[^\r])\n/.test(file) ? "\r\n" : "\n";
+	for (const name of Object.keys(pendingFiles(editing)) as PostFile[]) {
+		const text = editing.texts[name];
+		if (text !== undefined) sent[name] = [...(sent[name] ?? []), text];
+	}
+	const sentFields = { ...editing.sentFields };
+	for (const f of FIELDS) if (editing.fields[f] !== undefined) sentFields[f] = [...(sentFields[f] ?? []), cleanField(editing.fields[f])];
+	return { ...editing, sent, sentFields };
 }
 
 /** The unsaved edits an earlier visit left in the buffer. `stale`: the disk changed since. */
@@ -86,12 +101,25 @@ export function restoreBuffer(view: PostView): { editing: Editing; stale: boolea
 		const file = view.buffer.files[name];
 		if (file !== undefined) editing.texts[name] = splitFile(file).text;
 	}
+	const [disk, kept] = [fieldsOf(view.files), fieldsOf({ ...view.files, ...view.buffer.files })];
+	for (const f of FIELDS) if (kept[f] !== disk[f]) editing.fields[f] = kept[f];
 	if (!isDirty(editing)) return null;
 	return { editing: markSent(editing), stale: view.buffer.base !== view.contentHash };
 }
 
 /** My edits on top of another version of the disk. */
-export const keepEdits = (editing: Editing, view: PostView): Editing => ({ view, parts: partsOf(view, editing), texts: editing.texts, sent: {} });
+export const keepEdits = (editing: Editing, view: PostView): Editing => ({
+	view,
+	parts: partsOf(view, editing),
+	texts: editing.texts,
+	sent: {},
+	fields: editing.fields,
+	sentFields: {},
+});
+
+/** The edits in `files` are in a commit now, so they're not unsaved anymore, even when a later commit replaced them. No hash is known for this version. */
+export const committed = (editing: Editing, files: PostFiles): Editing =>
+	keepEdits(editing, { ...editing.view, files: { ...editing.view.files, ...files }, contentHash: "" });
 
 /**
  * Takes a new view of the disk. `own` says the studio wrote it, for example an
@@ -112,5 +140,9 @@ export function receiveView(editing: Editing, view: PostView, own: boolean): Edi
 		const text = next.parts[name].text;
 		return text === editing.parts[name].text || text === editing.texts[name] || editing.sent[name]?.includes(text);
 	});
-	return mine ? next : null;
+	const [before, disk] = [fieldsOf(editing.view.files), fieldsOf(view.files)];
+	const myFields = FIELDS.every(
+		(f) => editing.fields[f] === undefined || [before[f], cleanField(editing.fields[f]), ...(editing.sentFields[f] ?? [])].includes(disk[f]),
+	);
+	return mine && myFields ? next : null;
 }
