@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>git log --graph: editing adamslaker.dev content (brainstorm, 2026-12-26)</title>
+<style>
+:root{
+  --z950:#09090b;--z900:#18181b;--z850:#1f1f23;--z800:#27272a;--z700:#3f3f46;--z600:#52525b;--z500:#71717a;--z400:#a1a1aa;--z300:#d4d4d8;--z200:#e4e4e7;--z100:#f4f4f5;
+  --lime:#a3e635;--lime-d:#65a30d;--emer:#34d399;--emer-d:#059669;--amber:#fbbf24;--rose:#fb7185;--sky:#7dd3fc;
+  --human:var(--lime);--coach:var(--emer);
+  --head:"Space Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --body:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--z950);color:var(--z200);font:16px/1.6 var(--body);
+  background-image:radial-gradient(1200px 600px at 85% -10%,rgba(163,230,53,.07),transparent 60%),radial-gradient(900px 500px at -10% 30%,rgba(52,211,153,.05),transparent 60%);}
+a{color:var(--lime)}
+code,.mono{font-family:var(--mono)}
+h1,h2,h3{font-family:var(--head);letter-spacing:-.02em;line-height:1.15;margin:0}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ---------- sticky stage bar ---------- */
+.stagebar{position:sticky;top:0;z-index:20;background:rgba(9,9,11,.82);backdrop-filter:blur(8px);border-bottom:1px solid var(--z800)}
+.stagebar .wrap{display:flex;align-items:center;gap:18px;height:52px;font:13px var(--mono);color:var(--z400)}
+.stagebar .file{color:var(--z300);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stages{display:flex;gap:6px;margin-left:auto;align-items:center}
+.stages span{padding:3px 10px;border:1px solid var(--z700);border-radius:999px;color:var(--z500);transition:all .4s}
+.stages span.on{color:var(--z950);background:var(--lime);border-color:var(--lime)}
+.stages span.past{color:var(--lime);border-color:var(--lime-d)}
+.stages i{color:var(--z600);font-style:normal}
+@media (max-width:640px){.stagebar .file{display:none}.stages{margin-left:0}}
+
+/* ---------- hero ---------- */
+.hero{padding:72px 0 40px}
+.term{background:var(--z900);border:1px solid var(--z800);border-radius:12px;overflow:hidden;box-shadow:0 30px 80px -40px rgba(163,230,53,.25)}
+.term .bar{display:flex;gap:7px;padding:10px 14px;border-bottom:1px solid var(--z800);background:var(--z850)}
+.term .bar b{width:11px;height:11px;border-radius:50%;background:var(--z700)}
+.term .bar em{margin-left:10px;font:12px var(--mono);color:var(--z500);font-style:normal}
+.term pre{margin:0;padding:18px 20px;font:13.5px/1.7 var(--mono);color:var(--z300);white-space:pre-wrap;word-break:break-word}
+.term .p{color:var(--lime)} .term .k{color:var(--z500)} .term .v{color:var(--emer)} .term .s{color:var(--amber)}
+.caret{display:inline-block;width:.55em;height:1.1em;vertical-align:-.2em;background:var(--lime);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.hero h1{font-size:clamp(34px,5.4vw,60px);margin:44px 0 14px;max-width:16ch}
+.hero h1 .strike{color:var(--z500);text-decoration:line-through;text-decoration-color:var(--rose);text-decoration-thickness:3px}
+.hero h1 .acc{color:var(--lime)}
+.lede{font-size:18px;color:var(--z400);max-width:62ch}
+.stats{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.stat{border:1px solid var(--z800);background:var(--z900);border-radius:10px;padding:10px 14px;min-width:120px}
+.stat b{display:block;font:600 26px var(--head);color:var(--z100)}
+.stat span{font:12px var(--mono);color:var(--z500)}
+.stat.h b{color:var(--human)} .stat.c b{color:var(--coach)}
+
+/* ---------- legend & filters ---------- */
+.legend{margin:34px 0 0;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;font:12.5px var(--mono);color:var(--z400)}
+.dot{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:6px}
+.dot.h{background:var(--human);border-radius:50%}
+.dot.c{border:2px solid var(--coach);transform:rotate(45deg);width:10px;height:10px;margin-right:8px}
+.dot.n{border:2px dashed var(--z500);border-radius:50%}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.filters button{font:12.5px var(--mono);color:var(--z300);background:var(--z900);border:1px solid var(--z700);padding:6px 12px;border-radius:8px;cursor:pointer}
+.filters button[aria-pressed="true"]{background:var(--lime);color:var(--z950);border-color:var(--lime)}
+.filters button:focus-visible{outline:2px solid var(--emer);outline-offset:2px}
+
+/* ---------- section / branch ---------- */
+section.branch{padding:80px 0 30px;position:relative}
+.bhead{display:flex;gap:16px;align-items:flex-start;margin-bottom:26px}
+.btag{font:12px var(--mono);padding:4px 10px;border-radius:6px;border:1px solid currentColor;white-space:nowrap;margin-top:6px}
+.bhead h2{font-size:clamp(26px,3.4vw,38px)}
+.bhead p{margin:8px 0 0;color:var(--z400);max-width:64ch}
+.c-jtbd{--lane:#a3e635}.c-ar{--lane:#34d399}.c-cp{--lane:#7dd3fc}.c-ma{--lane:#c4b5fd}.c-pmi{--lane:#fbbf24}.c-mos{--lane:#fb923c}.c-syn{--lane:#f4f4f5}
+.branch .btag{color:var(--lane)}
+
+/* commit list */
+.log{list-style:none;margin:26px 0 0;padding:0;position:relative}
+.log::before{content:"";position:absolute;left:15px;top:6px;bottom:6px;width:2px;background:linear-gradient(var(--lane),color-mix(in srgb,var(--lane) 30%,transparent))}
+.cm{position:relative;padding:9px 0 9px 46px;display:grid;grid-template-columns:auto 1fr;gap:2px 12px}
+.cm .node{position:absolute;left:9px;top:16px;width:14px;height:14px}
+.cm.h .node{background:var(--human);border-radius:50%;box-shadow:0 0 0 4px var(--z950)}
+.cm.c .node{left:10px;width:12px;height:12px;border:2px solid var(--coach);background:var(--z950);transform:rotate(45deg);box-shadow:0 0 0 3px var(--z950)}
+.cm.n .node{border:2px dashed var(--z500);border-radius:50%;background:var(--z950)}
+.cm.decision .node{box-shadow:0 0 0 4px var(--z950),0 0 0 6px var(--human)}
+.cm .meta{grid-column:1/-1;font:12px var(--mono);color:var(--z500);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.cm .ln{color:var(--z600)}
+.cm .who{font-weight:600}
+.cm.h .who{color:var(--human)} .cm.c .who{color:var(--coach)} .cm.n .who{color:var(--z400)}
+.kind{padding:0 7px;border-radius:4px;border:1px solid var(--z700);color:var(--z400)}
+.kind.decision{color:var(--z950);background:var(--human);border-color:var(--human)}
+.kind.question{color:var(--amber);border-color:#92400e}
+.kind.insight{color:var(--sky);border-color:#075985}
+.cm .msg{grid-column:1/-1;color:var(--z200);max-width:76ch}
+.cm.decision .msg{color:var(--z100);font-weight:500}
+.cm.hide{display:none}
+.cm .ref{font:11.5px var(--mono);color:var(--z500);margin-left:4px}
+
+/* reveal */
+.rv{opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s ease}
+.rv[data-shown]{opacity:1;transform:none}
+
+/* ---------- cards ---------- */
+.card{background:var(--z900);border:1px solid var(--z800);border-radius:14px;padding:20px 22px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+@media (max-width:820px){.grid2,.grid3{grid-template-columns:1fr}}
+.eyebrow{font:12px var(--mono);color:var(--z500);text-transform:uppercase;letter-spacing:.08em}
+
+/* JTBD jobs */
+.job{position:relative;overflow:hidden}
+.job h3{font-size:22px;margin:8px 0 10px}
+.job .num{position:absolute;right:16px;top:6px;font:700 72px var(--head);color:var(--z800);line-height:1}
+.job p{margin:0;color:var(--z400)}
+.tension{margin-top:16px;border:1px dashed #92400e;border-radius:12px;padding:14px 18px;color:var(--z300);display:flex;gap:12px;align-items:flex-start}
+.tension b{color:var(--amber);font:600 12px var(--mono);white-space:nowrap;padding-top:3px}
+
+/* AR flip */
+.flip{perspective:1200px;cursor:pointer;min-height:210px}
+.flip-in{position:relative;width:100%;min-height:210px;transition:transform .8s cubic-bezier(.2,.7,.2,1);transform-style:preserve-3d}
+.flip[aria-pressed="true"] .flip-in{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;border-radius:14px;padding:22px 24px;border:1px solid var(--z800);background:var(--z900);display:flex;flex-direction:column;justify-content:center}
+.face.back{transform:rotateY(180deg);border-color:var(--emer-d);background:linear-gradient(160deg,#06291f,var(--z900))}
+.face q{font:600 clamp(20px,2.4vw,26px)/1.3 var(--head);quotes:"\201C" "\201D"}
+.face small{margin-top:14px;font:12px var(--mono);color:var(--z500)}
+.flip:focus-visible{outline:2px solid var(--emer);outline-offset:4px;border-radius:14px}
+.twist{margin-top:16px}
+.twist .arrow{font:12px var(--mono);color:var(--z500);margin:0 0 10px}
+.twist q{font:600 20px/1.35 var(--head);color:var(--lime)}
+.replace{margin-top:18px}
+.replace table{width:100%;border-collapse:collapse;font-size:14.5px}
+.replace th,.replace td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--z800);vertical-align:top}
+.replace th{font:12px var(--mono);color:var(--z500);font-weight:400}
+.replace td:first-child{font-family:var(--mono);color:var(--human);white-space:nowrap}
+.replace td:last-child{color:var(--z300)}
+
+/* CP pollination */
+.pollen{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:12px;align-items:center}
+.pollen .card{text-align:center}
+.pollen .card b{display:block;font:600 17px var(--head);margin-bottom:4px}
+.pollen .card span{font-size:13.5px;color:var(--z400)}
+.pollen .ar{font:20px var(--mono);color:var(--sky)}
+@media (max-width:820px){.pollen{grid-template-columns:1fr}.pollen .ar{transform:rotate(90deg);text-align:center}}
+
+/* MA matrix */
+.matrix{display:grid;grid-template-columns:200px 1fr;border:1px solid var(--z800);border-radius:14px;overflow:hidden}
+.matrix > div{padding:14px 16px;border-bottom:1px solid var(--z800)}
+.matrix .dim{background:var(--z900);font:600 14px var(--head);color:var(--z100)}
+.matrix .dim small{display:block;font:11.5px var(--mono);color:var(--z500);font-weight:400;margin-top:3px}
+.matrix .opts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--z950)}
+.matrix > div:nth-last-child(-n+2){border-bottom:0}
+.chip{font-size:13.5px;padding:6px 11px;border-radius:8px;border:1px solid var(--z700);color:var(--z300);background:var(--z900)}
+.chip.dec{border-color:var(--human);color:var(--z100);box-shadow:inset 3px 0 0 var(--human)}
+.chip.pro{border-color:var(--emer-d);box-shadow:inset 3px 0 0 var(--coach)}
+.chip.end{border-color:#a78bfa;color:var(--z100);box-shadow:inset 3px 0 0 #a78bfa}
+.chip.old{color:var(--z500);text-decoration:line-through;text-decoration-color:var(--z600)}
+.chip.wont{color:var(--z500);border-style:dashed}
+.chip .t{font:10.5px var(--mono);color:var(--z500);margin-left:6px;text-decoration:none;display:inline-block}
+.matrix .opts .to{font:12px var(--mono);color:var(--z600)}
+@media (max-width:720px){.matrix{grid-template-columns:1fr}.matrix > div:nth-last-child(2){border-bottom:1px solid var(--z800)}}
+.chipkey{display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0 0;font:12px var(--mono);color:var(--z500)}
+.chipkey span::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px;border-radius:2px;background:var(--k)}
+.trailers{margin-top:22px}
+.trailers pre{margin:0;font:13px/1.65 var(--mono);color:var(--z300);background:var(--z900);border:1px solid var(--z800);border-radius:12px;padding:16px 18px;overflow-x:auto}
+.trailers .y{color:var(--amber)} .trailers .h{color:var(--human)} .trailers .a{color:var(--coach)} .trailers .d{color:var(--z500)}
+
+/* PMI */
+.pmi .card h3{font-size:20px;display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.pmi .sym{font:700 26px var(--mono);width:36px;height:36px;display:grid;place-items:center;border-radius:8px}
+.pmi .plus .sym{background:rgba(163,230,53,.12);color:var(--lime)}
+.pmi .minus .sym{background:rgba(251,113,133,.12);color:var(--rose)}
+.pmi .int .sym{background:rgba(125,211,252,.12);color:var(--sky)}
+.pmi ul{margin:0;padding-left:18px;color:var(--z300);font-size:14.5px}
+.pmi li{margin:6px 0}
+.pmi li.u{list-style:none;margin-left:-18px;padding:8px 10px;border-radius:8px;background:rgba(163,230,53,.07);border:1px solid rgba(163,230,53,.25)}
+.pmi li.u::before{content:"Adam added: ";font:600 12px var(--mono);color:var(--human)}
+
+/* ---------- climax ---------- */
+.climax{padding:110px 0 40px;background:linear-gradient(180deg,transparent,rgba(163,230,53,.04) 30%,transparent)}
+.climax h2{font-size:clamp(32px,5vw,56px)}
+.climax .sub{color:var(--z400);max-width:62ch;margin-top:12px}
+.mergegraph{margin:36px 0 10px;width:100%;height:auto;display:block}
+.mergegraph text{font-family:var(--mono);font-size:12px;fill:var(--z400)}
+.mergegraph .lbl{fill:var(--z200)}
+.mergegraph path{fill:none;stroke-width:3;stroke-linecap:round}
+.mergegraph .draw{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);transition:stroke-dashoffset 1.8s ease}
+.mergegraph.go .draw{stroke-dashoffset:0}
+.tagpill{font:600 13px var(--mono)}
+.decisions{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:24px}
+@media (max-width:820px){.decisions{grid-template-columns:1fr}}
+.dcard{position:relative;background:var(--z900);border:1px solid var(--z800);border-radius:14px;padding:18px 20px 18px 20px}
+.dcard.hero-d{grid-column:1/-1;border-color:var(--lime-d);background:linear-gradient(135deg,rgba(163,230,53,.10),var(--z900) 55%);padding:28px 28px}
+.dcard.hero-d h3{font-size:clamp(24px,3vw,34px);margin:10px 0}
+.dcard h3{font-size:19px;margin:10px 0 6px}
+.dcard p{margin:0;color:var(--z400);font-size:14.5px}
+.state{display:inline-flex;align-items:center;gap:7px;font:600 12px var(--mono);padding:4px 10px;border-radius:999px}
+.state.merged{background:var(--lime);color:var(--z950)}
+.state.closed{background:rgba(251,113,133,.14);color:var(--rose);border:1px solid rgba(251,113,133,.35)}
+.state.dropped{background:var(--z800);color:var(--z300)}
+.state.parked{background:rgba(251,191,36,.12);color:var(--amber);border:1px solid rgba(251,191,36,.3)}
+.carry{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
+.carry li{font:12px var(--mono);padding:3px 9px;border-radius:6px;border:1px solid var(--emer-d);color:var(--emer)}
+.who-sign{position:absolute;right:16px;top:16px;font:11.5px var(--mono);color:var(--human)}
+
+/* slices roadmap */
+.road{margin-top:46px;position:relative;display:grid;grid-template-columns:1fr 150px 1fr 1fr;gap:14px;align-items:stretch}
+@media (max-width:900px){.road{grid-template-columns:1fr}}
+.slice{background:var(--z900);border:1px solid var(--z800);border-radius:14px;padding:18px 18px;position:relative}
+.slice .n{font:700 44px var(--head);color:var(--lime);line-height:1}
+.slice h3{font-size:18px;margin:8px 0 8px}
+.slice ul{margin:0;padding-left:18px;color:var(--z300);font-size:14px}
+.gate{border:1px dashed var(--emer);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:center;text-align:center;background:rgba(52,211,153,.05)}
+.gate b{font:600 13px var(--mono);color:var(--emer);display:block;margin-bottom:6px}
+.gate span{font-size:13px;color:var(--z300)}
+.wont{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:13px var(--mono);color:var(--z500)}
+.wont s{color:var(--z400);border:1px dashed var(--z700);padding:4px 10px;border-radius:8px;text-decoration-color:var(--z600)}
+.openq{margin-top:16px;border-left:3px solid var(--amber);padding:10px 16px;background:rgba(251,191,36,.05);border-radius:0 10px 10px 0;color:var(--z300);font-size:14.5px}
+.openq b{font:600 12px var(--mono);color:var(--amber);display:block;margin-bottom:2px}
+
+/* synthesis */
+.root{margin-top:90px}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:22px;position:relative}
+@media (max-width:820px){.themes{grid-template-columns:1fr}}
+.theme{background:var(--z900);border:1px solid var(--z800);border-radius:14px;padding:20px;text-align:center}
+.theme .ic{font:700 13px var(--mono);color:var(--human);letter-spacing:.06em}
+.theme h3{font-size:20px;margin:8px 0 0}
+.binder{margin:-2px auto 0;max-width:780px;text-align:center;padding:26px 24px 22px;border:1px solid var(--emer-d);border-top:0;border-radius:0 0 16px 16px;background:linear-gradient(180deg,rgba(52,211,153,.08),transparent)}
+.binder .eyebrow{color:var(--emer)}
+.binder p{margin:8px 0 0;font:600 clamp(18px,2.2vw,22px)/1.4 var(--head);color:var(--z100)}
+.conn{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:28px}
+@media (max-width:820px){.conn{grid-template-columns:1fr}}
+.conn .card{border-left:3px solid var(--coach)}
+.conn .card .eyebrow{color:var(--coach)}
+.conn .card p{margin:6px 0 0;color:var(--z300);font-size:14.5px}
+.rootcause{margin-top:14px;border-left-color:var(--lime)!important}
+.rootcause .eyebrow{color:var(--lime)!important}
+
+footer{padding:90px 0 70px;color:var(--z500);font-size:14px}
+footer .post{font:600 clamp(22px,3vw,30px) var(--head);color:var(--z100);margin:10px 0 8px}
+footer .post::before{content:"seed  ";font:12px var(--mono);color:var(--lime);vertical-align:middle;padding:3px 8px;border:1px solid var(--lime-d);border-radius:6px;margin-right:8px}
+footer .end{margin-top:40px;font:12.5px var(--mono);color:var(--z600)}
+
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .rv{opacity:1;transform:none}
+  .mergegraph .draw{stroke-dashoffset:0}
+  .caret{display:none}
+}
+</style>
+</head>
+<body>
+
+<div class="stagebar" role="navigation" aria-label="Session stage">
+  <div class="wrap">
+    <span class="file">_bmad-output/brainstorm-edit-production-content-locally/ideas.md</span>
+    <div class="stages" aria-live="polite">
+      <span id="st-seed" class="on">seed</span><i>&rarr;</i>
+      <span id="st-draft">draft</span><i>&rarr;</i>
+      <span id="st-pub">published</span>
+    </div>
+  </div>
+</div>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="term" aria-label="Session frontmatter">
+      <div class="bar"><b></b><b></b><b></b><em>ideas.md &mdash; frontmatter</em></div>
+<pre><span class="p">$</span> head -7 ideas.md
+<span class="k">---</span>
+<span class="k">topic:</span>   <span class="v">Editing adamslaker.dev production content from the laptop (mainly via the local Writing Studio)</span>
+<span class="k">goal:</span>    <span class="v">Widen options beyond part B, proxy portal, subdomain passkey, magic link, Claude Code+MCP, real admin only; pick a direction; decide fate of PRs #86 and #90</span>
+<span class="k">mode:</span>    <span class="v">partner</span>
+<span class="k">created:</span> <span class="v">2026-12-26T13:45</span>
+<span class="k">status:</span>  <span class="s">complete</span>
+<span class="k">---</span>
+<span class="p">$</span> <span id="typed"></span><span class="caret" aria-hidden="true"></span></pre>
+    </div>
+
+    <h1>How do I edit <span class="strike">production</span> <span class="acc">my own posts</span> from my laptop?</h1>
+    <p class="lede">A keepsake of one brainstorming session, drawn as a commit history. It opened asking how the local Writing Studio could reach into the production EmDash. It closed by removing EmDash from adamslaker.dev and making the studio standalone and backed by git.</p>
+
+    <div class="stats" id="stats" aria-label="Session counts"></div>
+
+    <div class="legend" aria-label="Legend">
+      <span><span class="dot h"></span>Adam (user), like <code>Studio-Author: human</code></span>
+      <span><span class="dot c"></span>coach, like <code>Studio-Author: agent</code></span>
+      <span><span class="dot n"></span>session marker</span>
+      <span><code>ideas.md:N</code> = the line in the log</span>
+    </div>
+    <div class="filters" role="group" aria-label="Filter commits">
+      <button type="button" data-f="all" aria-pressed="true">git log</button>
+      <button type="button" data-f="h" aria-pressed="false">--author=adam</button>
+      <button type="button" data-f="c" aria-pressed="false">--author=coach</button>
+      <button type="button" data-f="decision" aria-pressed="false">--grep=decision</button>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<!-- ================= JTBD ================= -->
+<section class="branch c-jtbd" id="jtbd" data-stage="seed">
+  <div class="wrap">
+    <div class="bhead rv">
+      <span class="btag">branch: jtbd</span>
+      <div>
+        <h2>Job to Be Done</h2>
+        <p>The coach picked four techniques: Job to Be Done, Assumption Reversal, Cross-Pollination and Morphological Analysis. The first asked what the editing is actually for. Two jobs came out of it, and they pulled in opposite directions.</p>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card job rv"><span class="num">1</span>
+        <div class="eyebrow">job one, from Adam</div>
+        <h3>Write and edit on my own machine</h3>
+        <p>The real job isn't editing production. It's a one-person site, so the job is writing and editing on the laptop. He keeps the production admin for mobile access, but he'll likely never use it.</p>
+      </div>
+      <div class="card job rv"><span class="num">2</span>
+        <div class="eyebrow">job two, from Adam</div>
+        <h3>A low-risk lab for EmDash</h3>
+        <p>The site is a testbed for learning EmDash for other sites that need a real CMS, and for exploring the custom plugin ecosystem. On client sites, the client writes in the production admin (the planned LocalTech Labs $49/mo tier).</p>
+      </div>
+    </div>
+    <div class="tension rv"><b>coach: tension</b><span>Ripping EmDash out of production makes writing easier but kills the lab. Client sites will need the production-admin experience he'd be removing.</span></div>
+    <ol class="log" data-sec="jtbd"></ol>
+  </div>
+</section>
+
+<!-- ================= AR ================= -->
+<section class="branch c-ar" id="ar" data-stage="seed">
+  <div class="wrap">
+    <div class="bhead rv">
+      <span class="btag">branch: reversal</span>
+      <div>
+        <h2>Assumption Reversal</h2>
+        <p>Adam named the assumption and the coach turned it over. Then the session turned it over again, the other way.</p>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="flip rv" role="button" tabindex="0" aria-pressed="false" aria-label="Flip the assumption card">
+        <div class="flip-in">
+          <div class="face"><div class="eyebrow">assumption, from Adam</div><q>EmDash has to work with my workflow.</q><small>click or press Enter to reverse</small></div>
+          <div class="face back"><div class="eyebrow" style="color:var(--emer)">reversal, from the coach</div><q>The workflow bends to EmDash's grain instead.</q><small>The studio is only a drafting room that hands off. Everything after hand-off happens in the production admin. #86 and part B become unnecessary; #90 is the whole bridge.</small></div>
+        </div>
+      </div>
+      <div class="card twist rv">
+        <p class="arrow">then Adam reversed the other way &darr;</p>
+        <q>Scrap EmDash on adamslaker.dev. Build a standalone Writing Studio from the plugin's principles that reads and writes posts locally and opens PRs when done.</q>
+        <p style="color:var(--z400);font-size:14.5px;margin:12px 0 0">Verdict: EmDash is proven as a CMS, and a bad fit here. He can deploy so quickly that his own site doesn't need one.</p>
+      </div>
+    </div>
+
+    <div class="card replace rv">
+      <div class="eyebrow">what must be replaced, from Adam &middot; how, from the coach</div>
+      <table>
+        <thead><tr><th>EmDash gave us</th><th>replacement the coach proposed</th></tr></thead>
+        <tbody>
+          <tr><td>revision history</td><td>Git history for free: the studio shows a post's commits as its revisions, with a diff view</td></tr>
+          <tr><td>tags</td><td>A frontmatter array, with a controlled list file (e.g. <code>content/tags.json</code>) the studio autocompletes from; tag pages generated at build</td></tr>
+          <tr><td>rich editor</td><td>A Markdown-native WYSIWYG (Milkdown/Tiptap with a Markdown serializer), so there's no Portable Text round-trip problem at all</td></tr>
+          <tr><td>image uploads + resizing</td><td>Taken to Cross-Pollination, below</td></tr>
+          <tr><td>scheduling (later)</td><td>Not used now. Later: <code>publishAt</code> frontmatter plus PR auto-merge or a daily GitHub Actions rebuild</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ol class="log" data-sec="ar"></ol>
+  </div>
+</section>
+
+<!-- ================= CP ================= -->
+<section class="branch c-cp" id="cp" data-stage="seed">
+  <div class="wrap">
+    <div class="bhead rv">
+      <span class="btag">branch: cross-pollination</span>
+      <div>
+        <h2>Cross-Pollination, on images and media</h2>
+        <p>The shortest branch: two commits, and the problem was settled.</p>
+      </div>
+    </div>
+    <div class="pollen rv">
+      <div class="card"><b>Studio upload</b><span>to the existing <code>MEDIA</code> bucket, with an R2 token Adam creates and keeps in <code>.dev.vars</code></span></div>
+      <div class="ar" aria-hidden="true">&rarr;</div>
+      <div class="card"><b>R2 originals</b><span>kept long-term in R2 (Adam's call)</span></div>
+      <div class="ar" aria-hidden="true">&rarr;</div>
+      <div class="card"><b>Posts link to them</b><span>Cloudflare image transforms make the card and share sizes</span></div>
+    </div>
+    <ol class="log" data-sec="cp"></ol>
+  </div>
+</section>
+
+<!-- ================= MA ================= -->
+<section class="branch c-ma" id="ma" data-stage="seed">
+  <div class="wrap">
+    <div class="bhead rv">
+      <span class="btag">branch: morphology</span>
+      <div>
+        <h2>Morphological Analysis: the shape of the standalone studio</h2>
+        <p>The longest branch. Each row is one dimension of the studio and the options raised for it. The publish row rewrote itself four times. It ended at the idea that made separate draft and final files unnecessary: one post file, plus commits labeled agent or human.</p>
+      </div>
+    </div>
+
+    <div class="matrix rv" role="table" aria-label="Morphological matrix">
+      <div class="dim" role="rowheader">Where it runs<small>ideas.md:54, 59</small></div>
+      <div class="opts" role="cell">
+        <span class="chip dec">dev-only page in this Astro app<span class="t">Adam</span></span>
+        <span class="chip pro">core as a framework-agnostic package + thin Astro integration under <code>astro dev</code><span class="t">coach</span></span>
+        <span class="chip wont">its own app later<span class="t">won't (for now)</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Post storage<small>ideas.md:55, 58, 60</small></div>
+      <div class="opts" role="cell">
+        <span class="chip dec">a folder per post: notes, seed, draft, final&hellip;<span class="t">Adam</span></span>
+        <span class="chip pro">replaces <code>digital-garden/</code>, <code>blog-drafts/</code>, <code>blog-finals/</code><span class="t">coach</span></span>
+        <span class="chip pro">site renders only folders whose stage is published<span class="t">coach</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Draft PR<small>ideas.md:56</small></div>
+      <div class="opts" role="cell">
+        <span class="chip dec">opens on first save; can merge before final; draft is just a stage in the seed lifecycle<span class="t">Adam</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Working state<small>ideas.md:57</small></div>
+      <div class="opts" role="cell">
+        <span class="chip dec">gitignored <code>.writing-studio/</code><span class="t">Adam</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Publish and learning<small>ideas.md:61&ndash;68</small></div>
+      <div class="opts" role="cell">
+        <span class="chip old">Save &rarr; draft.md, Publish &rarr; final.md<span class="t">Adam, flagged</span></span><span class="to">&rarr;</span>
+        <span class="chip old">split by author: agents write draft.md, Adam writes post.md<span class="t">coach</span></span><span class="to">&rarr;</span>
+        <span class="chip old">no final.md; tag the publish commit<span class="t">coach</span></span><span class="to">&rarr;</span>
+        <span class="chip end">one post.md + commits labeled agent or human<span class="t">Adam + coach</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Commit rhythm<small>ideas.md:66, 67, 70</small></div>
+      <div class="opts" role="cell">
+        <span class="chip dec">explicit process steps in the UI (writing, drafting&hellip;)<span class="t">Adam</span></span>
+        <span class="chip dec">every save is a commit<span class="t">Adam</span></span>
+        <span class="chip pro">push to the PR on step change or Sync<span class="t">coach</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Attribution<small>ideas.md:69, 72&ndash;74, 89</small></div>
+      <div class="opts" role="cell">
+        <span class="chip pro">git trailers on each studio commit<span class="t">coach</span></span>
+        <span class="chip pro">never mix, by construction<span class="t">coach</span></span>
+        <span class="chip wont">Studio-Author: mixed + git-notes map<span class="t">won't</span></span>
+      </div>
+
+      <div class="dim" role="rowheader">Commit scope<small>ideas.md:76&ndash;78</small></div>
+      <div class="opts" role="cell">
+        <span class="chip pro">path-scoped to <code>posts/&lt;slug&gt;/</code><span class="t">coach</span></span>
+        <span class="chip pro">agent-start gate auto-commits human edits first<span class="t">coach</span></span>
+        <span class="chip pro">site fixes via normal commits (finish-writing)<span class="t">coach</span></span>
+      </div>
+    </div>
+    <div class="chipkey" aria-hidden="true">
+      <span style="--k:var(--human)">Adam's decision or idea</span>
+      <span style="--k:var(--coach)">coach's proposal</span>
+      <span style="--k:#a78bfa">where the thread ended</span>
+      <span style="--k:var(--z600)">superseded or won't</span>
+    </div>
+
+    <div class="trailers rv">
+      <div class="eyebrow" style="margin-bottom:8px">the proposed "never mix" sequence, sketched with the proposed trailers (an illustration, not real commits)</div>
+<pre><span class="y">*</span> <span class="d">tweak after the agent pass</span>
+<span class="y">|</span>     Studio-Author: <span class="h">human</span>
+<span class="y">|</span>     Studio-Step: drafting
+<span class="y">*</span> <span class="d">agent output, as proposed</span>
+<span class="y">|</span>     Studio-Author: <span class="a">agent</span>
+<span class="y">|</span>     Studio-Step: drafting
+<span class="y">|</span>     Studio-Agent: drafter
+<span class="y">*</span> <span class="d">pending human edits, committed before any agent runs</span>
+      Studio-Author: <span class="h">human</span>
+      Studio-Step: writing
+
+<span class="d"># "accepted with edits" becomes two readable commits.
+# the learning signal: any human commit that follows an agent commit,
+# at every stage and on every revision.</span></pre>
+    </div>
+    <ol class="log" data-sec="ma"></ol>
+  </div>
+</section>
+
+<!-- ================= PMI ================= -->
+<section class="branch c-pmi" id="pmi" data-stage="draft">
+  <div class="wrap">
+    <div class="bhead rv">
+      <span class="btag">converge: PMI</span>
+      <div>
+        <h2>Converging, part one: PMI on direction A</h2>
+        <p>Direction A: a standalone, git-backed studio with EmDash removed. The coach weighed it as Plus, Minus and Interesting, and Adam added one Plus of his own.</p>
+      </div>
+    </div>
+    <div class="grid3 pmi">
+      <div class="card plus rv"><h3><span class="sym">+</span>Plus</h3><ul>
+        <li>No passkey or localhost problem, and no production tokens</li>
+        <li>Posts reviewed in PRs</li>
+        <li>Revisions for free</li>
+        <li>A simpler learning loop</li>
+        <li>Fewer runtime parts</li>
+        <li class="u">Far easier to build in public: anyone can view each post's whole seed &rarr; draft &rarr; final lifecycle (maybe even the agents' learnings) in the digital garden</li>
+      </ul></div>
+      <div class="card minus rv"><h3><span class="sym">&minus;</span>Minus</h3><ul>
+        <li>The studio must leave EmDash plugin hosting</li>
+        <li>Rewrite of the worker, blog, RSS, the .md route and the cron</li>
+        <li>Migrate 2 posts and their images</li>
+        <li>Lose the $49-tier lab here</li>
+        <li>Part of #90 wasted</li>
+      </ul></div>
+      <div class="card int rv"><h3><span class="sym">?</span>Interesting</h3><ul>
+        <li>The studio as a LocalTech Labs product</li>
+        <li>A "removed the CMS" post</li>
+        <li>A demo site, optional</li>
+        <li>Coach, building on Adam's Plus: each published post links to "How this post was written", showing its seed, agent vs human commits, and what the agents learned</li>
+      </ul></div>
+    </div>
+    <ol class="log" data-sec="pmi"></ol>
+  </div>
+</section>
+
+<!-- ================= MoSCoW ================= -->
+<section class="branch c-mos" id="mos" data-stage="draft">
+  <div class="wrap">
+    <div class="bhead rv">
+      <span class="btag">converge: MoSCoW</span>
+      <div>
+        <h2>Converging, part two: MoSCoW for the first slice</h2>
+        <p>Adam accepted the coach's proposal as it stood. The slices are drawn as a roadmap at the end of the page.</p>
+      </div>
+    </div>
+    <ol class="log" data-sec="mos"></ol>
+  </div>
+</section>
+
+<!-- ================= CLIMAX ================= -->
+<section class="climax" id="merge" data-stage="published">
+  <div class="wrap">
+    <div class="eyebrow rv" style="color:var(--lime)">git merge --no-ff &nbsp;&middot;&nbsp; stage: published</div>
+    <h2 class="rv">Direction A, merged.</h2>
+    <p class="sub rv">Four divergent branches, two converging passes, one decision. Every decision here is Adam's.</p>
+
+    <svg class="mergegraph" id="mg" viewBox="0 0 1000 240" role="img" aria-label="Commit graph: branches jtbd, reversal, cross-pollination and morphology merge into converge, which merges into main tagged direction-A">
+      <path d="M40 120 H960" stroke="#3f3f46"/>
+      <path class="draw" d="M80 120 C140 120 150 30 220 30 H520 C580 30 590 120 640 120" stroke="#a3e635"/>
+      <path class="draw" d="M120 120 C180 120 190 75 250 75 H520 C580 75 590 120 640 120" stroke="#34d399"/>
+      <path class="draw" d="M160 120 C220 120 230 165 290 165 H520 C580 165 590 120 640 120" stroke="#7dd3fc"/>
+      <path class="draw" d="M200 120 C260 120 270 210 330 210 H520 C580 210 590 120 640 120" stroke="#c4b5fd"/>
+      <path class="draw" d="M640 120 H860" stroke="#fbbf24"/>
+      <text x="230" y="22" class="lbl">jtbd</text>
+      <text x="260" y="67" class="lbl">reversal</text>
+      <text x="300" y="157" class="lbl">cross-pollination</text>
+      <text x="340" y="202" class="lbl">morphology</text>
+      <circle cx="40" cy="120" r="7" fill="#09090b" stroke="#71717a" stroke-width="2" stroke-dasharray="3 2"/>
+      <text x="22" y="146">brief</text>
+      <circle cx="640" cy="120" r="8" fill="#fbbf24"/>
+      <text x="610" y="146">PMI</text>
+      <circle cx="750" cy="120" r="8" fill="#fb923c"/>
+      <text x="718" y="146">MoSCoW</text>
+      <circle cx="880" cy="120" r="13" fill="#a3e635"/>
+      <circle cx="880" cy="120" r="20" fill="none" stroke="#a3e635" stroke-opacity=".4" stroke-width="2"/>
+      <rect x="836" y="56" width="116" height="26" rx="13" fill="#a3e635"/>
+      <text x="894" y="74" text-anchor="middle" class="tagpill" fill="#09090b" style="fill:#09090b">direction-A</text>
+      <text x="852" y="160">main</text>
+    </svg>
+
+    <div class="decisions">
+      <div class="dcard hero-d rv">
+        <span class="state merged">&#10003; committed</span><span class="who-sign">Adam &middot; ideas.md:83</span>
+        <h3>Remove EmDash from adamslaker.dev. Build a standalone, git-backed Writing Studio.</h3>
+        <p>Posts become repo Markdown, one file with a stage field like the garden. Publishing means merging the PR, Cloudflare deploys on merge, and the site has no CMS at runtime.</p>
+      </div>
+      <div class="dcard rv">
+        <span class="state closed">&#10005; close unmerged</span><span class="who-sign">Adam &middot; :84</span>
+        <h3>PR #86 &mdash; <code>dev:prod</code></h3>
+        <p>Unnecessary once writing never reaches into production.</p>
+      </div>
+      <div class="dcard rv">
+        <span class="state closed">&#10005; close</span><span class="who-sign">Adam &middot; :85</span>
+        <h3>PR #90 &mdash; studio production target</h3>
+        <p>Closed. Three of its parts are carried into the new studio by hand:</p>
+        <ul class="carry"><li>target display</li><li>Drafts tab</li><li>PR opening</li></ul>
+      </div>
+      <div class="dcard rv">
+        <span class="state dropped">&minus; dropped</span><span class="who-sign">Adam &middot; :86</span>
+        <h3>Part B</h3>
+        <p>Live editing of production from the studio. Removed from <code>deferred-work.md</code>.</p>
+      </div>
+      <div class="dcard rv">
+        <span class="state parked">&#10074;&#10074; parked</span><span class="who-sign">Adam &middot; :87</span>
+        <h3>The EmDash lab, on a demo client site</h3>
+        <p>Parked until the first $49 client.</p>
+      </div>
+    </div>
+
+    <div class="road" aria-label="Slices roadmap">
+      <div class="slice rv"><div class="n">1</div><h3>The site runs on post files</h3><ul><li>Blog pages built from repo Markdown</li></ul></div>
+      <div class="gate rv"><b>design gate</b><span>Before or at the start of slice 2: design and prototype the studio UX with Sally (<code>bmad-agent-ux-designer</code>) and Claude Design</span></div>
+      <div class="slice rv"><div class="n">2</div><h3>The standalone studio</h3><ul><li>Direction A: git-backed, reads and writes posts locally</li></ul></div>
+      <div class="slice rv"><div class="n">3</div><h3>Remove EmDash, and more</h3><ul><li>Remove EmDash</li><li>Garden migration</li><li>Lifecycle page</li><li>Tags</li><li>Scheduling</li></ul></div>
+    </div>
+    <div class="wont rv"><span>won't:</span><s>demo site</s><s>standalone app</s><s>git-notes attribution</s></div>
+    <div class="openq rv"><b>open question for the slice 2 design session</b>The studio's step flow (writing &rarr; drafting &rarr; &hellip; &rarr; publish), and what agents and Adam each do at every step.</div>
+
+    <!-- synthesis -->
+    <div class="root">
+      <div class="eyebrow rv">synthesis</div>
+      <h2 class="rv" style="font-size:clamp(28px,4vw,44px);margin-top:8px">Why it held together</h2>
+      <div class="themes">
+        <div class="theme rv"><div class="ic">THEME 1 &middot; ADAM</div><h3>Building in public</h3></div>
+        <div class="theme rv"><div class="ic">THEME 2 &middot; ADAM</div><h3>Using the subscriptions he has locally</h3></div>
+        <div class="theme rv"><div class="ic">THEME 3 &middot; ADAM</div><h3>Giving agents as much context as possible to learn his writing</h3></div>
+      </div>
+      <div class="binder rv">
+        <div class="eyebrow">coach: one mechanism serves all three</div>
+        <p>Labeled commits are public by default, need no server, and are the richest learning context: who changed what, at which step.</p>
+      </div>
+      <div class="conn">
+        <div class="card rootcause rv" style="grid-column:1/-1">
+          <div class="eyebrow">coach: the hidden root constraint</div>
+          <p style="font-size:16px;color:var(--z100)">The local subscription. Studio agents run on the local Claude Code login, so writing has to happen on the laptop. That's why every option that reached into production (#86, the proxy, part B) felt wrong.</p>
+        </div>
+        <div class="card rv"><div class="eyebrow">coach: what survived</div><p>The early need to list production posts to check out survives as the studio's post list. Now it's just a read of <code>posts/</code>.</p></div>
+        <div class="card rv"><div class="eyebrow">coach: a tension to keep</div><p>Clients won't have a local subscription, so a client-facing studio would need API billing or a hosted EmDash. That keeps the $49 tier on a real CMS.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="branch c-syn" id="syn" data-stage="published" style="padding-top:40px">
+  <div class="wrap">
+    <div class="bhead rv"><span class="btag">log: synthesis</span><div><h2 style="font-size:24px">The synthesis entries, as logged</h2></div></div>
+    <ol class="log" data-sec="syn"></ol>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="eyebrow">a post this session could seed (coach's idea)</div>
+    <div class="post">"I built a CMS plugin, then removed the CMS"</div>
+    <p>The build-in-public payoff of the experiment.</p>
+    <p class="end">brainstorm &middot; partner mode &middot; created 2026-12-26T13:45 &middot; status: complete &middot; source: ideas.md</p>
+  </div>
+</footer>
+
+<script>
+(function(){
+  // [line, section, who: h|c|n, kind, text]
+  var L = [
+    [9,"jtbd","n","direction","Context from the brief: _bmad-output/brainstorm-brief-emdash-editing.md"],
+    [10,"jtbd","c","direction","Coach chose 4 techniques: Job to Be Done, Assumption Reversal, Cross-Pollination, Morphological Analysis"],
+    [12,"jtbd","h","insight","The real job isn't editing production: it's writing and editing on his own machine, since it's a one-person site"],
+    [13,"jtbd","h","insight","Production EmDash admin is kept for mobile access, but he'll likely never use it; he prefers the Writing Studio, which runs locally"],
+    [14,"jtbd","h","idea","EmDash runs only locally; drafts and published posts are saved to the repo, and the deployed site reads them from there"],
+    [15,"jtbd","c","idea","Publish = commit: local EmDash exports each post as Markdown + frontmatter into content/posts/, and the deployed site builds blog pages from those files (Astro content collection), with no D1 content in production"],
+    [16,"jtbd","c","idea","Scheduled posts without the Worker cron: a publishAt in frontmatter, filtered at build, plus a daily GitHub Actions rebuild"],
+    [17,"jtbd","h","decision","Drafts can be public in the repo: building in public, so seeds, drafts and posts are all visible on purpose"],
+    [18,"jtbd","c","idea","One file per post moves through stages like the digital garden: seed -> draft -> published is just a frontmatter field, so the garden and blog become one pipeline"],
+    [19,"jtbd","c","idea","Public drafts as a feature: a /blog/drafts or 'in progress' page renders drafts from the repo, with a banner"],
+    [20,"jtbd","h","insight","Second job: the site is a low-risk testbed for learning EmDash so he could use it on other sites that need a real CMS, and for exploring the custom plugin ecosystem"],
+    [21,"jtbd","c","insight","Tension: ripping EmDash out of production makes writing easier but kills the lab; client sites will need the production-admin experience he'd be removing"],
+    [22,"jtbd","c","idea","Git-sync plugin: a native EmDash plugin that mirrors posts to repo Markdown on save/publish, so the lab produces a reusable plugin and the repo becomes the content record"],
+    [23,"jtbd","c","idea","Treat the friction itself as lab output: write up 'what editing EmDash from a laptop is like' as a blog post or upstream issue/PR"],
+    [24,"jtbd","h","insight","On client sites the client writes in the production admin so Adam doesn't manage content; LocalTech Labs plans $29/mo (basic + maintenance) and $49/mo (CMS, client maintains own content)"],
+    [25,"jtbd","c","insight","So the lab must rehearse the $49 tier: a non-technical client using production EmDash admin, often on a phone; Adam's own laptop-studio workflow is a different job"],
+    [26,"jtbd","c","idea","Split roles on adamslaker.dev: Adam-as-author writes locally (studio), Adam-as-client-stand-in uses the production admin for small edits on mobile, to dogfood the $49 tier"],
+    [27,"jtbd","c","idea","Studio hands off to production as a draft (PR #90 path), then final review/publish happens in production admin, exactly like a client would"],
+    [29,"ar","h","insight","Assumption: EmDash has to work with my workflow"],
+    [30,"ar","c","idea","Reversal: the workflow bends to EmDash's grain instead; the studio is only a drafting room that hands off, and everything after hand-off happens in the production admin"],
+    [31,"ar","c","idea","Under that reversal, PR #86 (dev:prod) and part B (live edit of production from studio) both become unnecessary; #90 is the whole bridge"],
+    [32,"ar","h","decision","All editing beyond small edits happens in the studio, including revisions to posts already in production; small edits can happen in the production admin"],
+    [33,"ar","c","insight","So the studio needs a way back in from production (pull a production post into a session): the core of part B, but maybe lighter than live editing"],
+    [34,"ar","c","idea","Check-out / check-in: pull a production post into a session, push back as a draft revision; refuse the push if production changed since check-out (compare revision id)"],
+    [35,"ar","c","idea","'Open in Studio' button: a tiny production-side plugin action on the post editor that deep-links to the localhost studio with the post id"],
+    [36,"ar","h","decision","A temporary copy during a check-out is fine; 'never copy' meant no permanent second copy"],
+    [37,"ar","h","idea","The studio needs a local list of production items available to edit, to pick one to check out"],
+    [38,"ar","c","idea","Grow #90's Drafts tab into a 'Production' tab listing every post (drafts + published) from the target EmDash, each with a Check out button"],
+    [39,"ar","c","idea","List row badges: status, last updated, 'checked out in session X', and a round-trip warning for posts whose body wouldn't survive Markdown <-> Portable Text"],
+    [40,"ar","h","insight","EmDash is proven to him as a CMS; he doesn't need it for his own site because he can deploy so quickly"],
+    [41,"ar","h","idea","Scrap EmDash on adamslaker.dev; build a standalone Writing Studio from the plugin's principles that reads and writes posts locally and opens PRs when done"],
+    [42,"ar","c","idea","Posts become repo Markdown (one file, stage field like the garden); publish = merge the PR; Cloudflare deploy on merge; no CMS at runtime"],
+    [43,"ar","c","idea","Move the EmDash lab to a dedicated demo/sandbox site (e.g. a fake LocalTech Labs client) to keep rehearsing the $49 tier"],
+    [44,"ar","c","idea","Write the verdict up as a post: 'I built a CMS plugin, then removed the CMS'"],
+    [45,"ar","h","decision","Must replace: image uploads + resizing, tags, revision history, rich editor. Scheduled publishing not used now but may be wanted later"],
+    [46,"ar","c","idea","Revision history = git history for free; the studio shows a post's commits as its revisions, with diff view"],
+    [47,"ar","c","idea","Tags = frontmatter array with a controlled list file (e.g. content/tags.json); tag pages generated at build"],
+    [48,"ar","c","idea","Rich editor = a Markdown-native WYSIWYG (Milkdown/Tiptap with Markdown serializer), so no Portable Text round-trip problem"],
+    [49,"ar","c","idea","Scheduling later = publishAt frontmatter + PR auto-merge or a daily GitHub Actions rebuild"],
+    [51,"cp","h","decision","Images: keep originals in R2 long-term storage; posts reference them by link"],
+    [52,"cp","c","idea","Studio uploads to the existing MEDIA bucket with an R2 token Adam keeps in .dev.vars; Cloudflare image transforms handle card/share sizes"],
+    [54,"ma","h","decision","Studio runs as a dev-only page in this Astro app, properly encapsulated so it can be pulled out as its own app later"],
+    [55,"ma","h","decision","Folder per post holding notes, original seed, draft, final, etc., so agents can learn from the draft-to-final delta"],
+    [56,"ma","h","decision","Draft PR opens on first save and can be merged before final; draft is just a stage in the seed lifecycle"],
+    [57,"ma","h","decision","Panel/session working state lives in a gitignored .writing-studio/ folder"],
+    [58,"ma","c","idea","Post folder replaces digital-garden/, blog-drafts/ and blog-finals/: seed.md, draft.md, final.md, notes.md; learn-blog-finals diffs draft.md vs final.md in place"],
+    [59,"ma","c","idea","Encapsulation: studio core as a framework-agnostic package (server + React UI) with a thin Astro integration that injects the route only under astro dev; check-no-studio keeps it out of builds"],
+    [60,"ma","c","idea","Site renders only folders whose stage is published; earlier stages merge safely and stay invisible, or appear on an optional in-progress page"],
+    [61,"ma","h","idea","final.md is created only by Publish; each Save updates draft.md, each Publish updates final.md (flagged: feels not quite right)"],
+    [62,"ma","c","insight","Flaw: if Publish copies draft.md to final.md, the learning delta is zero; the delta that teaches is agent-written vs human-published"],
+    [63,"ma","c","idea","Split by author, not by button: draft.md written only by agents, Adam's Saves go to post.md, Publish snapshots post.md to final.md"],
+    [64,"ma","c","idea","Leaner variant: no final.md; the published version is post.md at the publish commit (tag it)"],
+    [65,"ma","n","question","After a post is live, does a re-publish's learning diff compare against the latest agent draft or the previous final?"],
+    [66,"ma","h","idea","The studio UI has explicit process steps (a writing step, then a drafting step) and the process evolves through them"],
+    [67,"ma","h","idea","Every save is a commit; agents learn from the change history, with each change labeled agent or human"],
+    [68,"ma","c","insight","Labeled history makes draft.md/final.md unnecessary: one post.md plus commits; the signal is any human commit that follows an agent commit (answers the re-publish question)"],
+    [69,"ma","c","idea","Git trailers on each studio commit: Studio-Author: agent|human, Studio-Step, Studio-Agent; learning skills read them with git log"],
+    [70,"ma","c","idea","Save = local commit; push to the draft PR on step change or explicit Sync, so the PR timeline reads as steps, not autosaves"],
+    [71,"ma","h","question","Commits may be both agent and human; how is attribution handled?"],
+    [72,"ma","c","idea","Never mix by construction: commit pending human edits before any agent runs; agent output lands as its own commit; human tweaks after it are a new commit"],
+    [73,"ma","c","idea","Accepting a suggestion = agent commit as proposed, then a human commit for any tweak"],
+    [74,"ma","c","idea","Fallback for true mixes: Studio-Author: mixed plus a per-range attribution map in git notes (or a sidecar)"],
+    [75,"ma","h","insight","Mixed commits arise mainly from human edits after an agent pass, or from uncommitted human changes when an agent starts"],
+    [76,"ma","c","idea","Studio commits are path-scoped to posts/<slug>/ only (git commit -- <path>); unrelated work in the tree can't leak in"],
+    [77,"ma","c","idea","Agent-start gate: unsaved changes in posts/<slug>/ are auto-committed as human before the agent runs; agents may only write inside the post folder"],
+    [78,"ma","c","idea","Code or site fixes found while writing go through normal commits (finish-writing); one post per worktree (start-writing) keeps them apart"],
+    [80,"pmi","c","insight","PMI on direction A: Plus, Minus and Interesting, as drawn above"],
+    [81,"pmi","h","insight","Plus: far easier to build in public; anyone can view each post's whole seed -> draft -> final lifecycle"],
+    [82,"pmi","c","idea","Render the lifecycle on the site: each published post links 'How this post was written'"],
+    [83,"pmi","h","decision","Direction A committed: remove EmDash from adamslaker.dev; build a standalone, git-backed Writing Studio"],
+    [84,"pmi","h","decision","PR #86 (dev:prod): close unmerged"],
+    [85,"pmi","h","decision","PR #90 (studio production target): close; carry target display, Drafts tab and PR opening into the new studio by hand"],
+    [86,"pmi","h","decision","Part B: drop from deferred-work.md"],
+    [87,"pmi","h","decision","EmDash lab on a demo client site: parked until the first $49 client"],
+    [89,"mos","h","decision","MoSCoW accepted as proposed: slice 1 = site runs on post files; slice 2 = standalone studio; slice 3 = remove EmDash, garden migration, lifecycle page, tags, scheduling; won't: demo site, standalone app, git-notes attribution"],
+    [90,"mos","h","decision","Before or at the start of slice 2: design and prototype the studio UX with the UX agent (Sally, bmad-agent-ux-designer) and Claude Design"],
+    [91,"mos","n","question","Follow-up for the slice 2 design session: the studio's step flow (writing -> drafting -> ... -> publish) and what agents vs Adam do in each"],
+    [92,"syn","h","insight","Themes: building in public; making use of the subscriptions he has locally; giving agents as much context as possible to learn his writing"],
+    [93,"syn","c","insight","Local subscription was the hidden root constraint: studio agents run on the local Claude Code login, so writing has to happen on the laptop"],
+    [94,"syn","c","insight","Labeled commits serve all three themes in one mechanism: public by default, need no server, the richest learning context"],
+    [95,"syn","c","insight","The early 'list production posts to check out' need survives as the studio's post list, now just a read of posts/"],
+    [96,"syn","c","insight","Tension for the LocalTech Labs product idea: clients won't have a local subscription, so a client-facing studio would need API billing or hosted EmDash"]
+  ];
+  var WHO = {h:"adam",c:"coach",n:"session"};
+  function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+  var lists = {};
+  document.querySelectorAll("ol.log").forEach(function(ol){lists[ol.dataset.sec]=ol;});
+  L.forEach(function(e){
+    var li=document.createElement("li");
+    li.className="cm rv "+e[2]+" "+e[3];
+    li.dataset.who=e[2]; li.dataset.kind=e[3];
+    var link = (e[0]===68)?' <span class="ref">answers ideas.md:65</span>':(e[0]===72?' <span class="ref">answers ideas.md:71</span>':"");
+    li.innerHTML='<span class="node" aria-hidden="true"></span><div class="meta"><span class="ln">ideas.md:'+e[0]+'</span><span class="who">'+WHO[e[2]]+'</span><span class="kind '+e[3]+'">'+e[3]+'</span>'+link+'</div><div class="msg">'+esc(e[4])+'</div>';
+    lists[e[1]].appendChild(li);
+  });
+
+  // stats
+  var c={h:0,c:0,dec:0,q:0};
+  L.forEach(function(e){if(e[2]==="h")c.h++;if(e[2]==="c")c.c++;if(e[3]==="decision")c.dec++;if(e[3]==="question")c.q++;});
+  document.getElementById("stats").innerHTML=
+    '<div class="stat"><b>'+L.length+'</b><span>entries</span></div>'+
+    '<div class="stat h"><b>'+c.h+'</b><span>from Adam</span></div>'+
+    '<div class="stat c"><b>'+c.c+'</b><span>from the coach</span></div>'+
+    '<div class="stat h"><b>'+c.dec+'</b><span>decisions (all Adam)</span></div>'+
+    '<div class="stat"><b>'+c.q+'</b><span>questions</span></div>'+
+    '<div class="stat"><b>4 + 2</b><span>techniques + converging</span></div>';
+
+  // filters
+  var btns=document.querySelectorAll(".filters button");
+  btns.forEach(function(b){b.addEventListener("click",function(){
+    btns.forEach(function(x){x.setAttribute("aria-pressed",x===b?"true":"false");});
+    var f=b.dataset.f;
+    document.querySelectorAll(".cm").forEach(function(li){
+      var show = f==="all" || li.dataset.who===f || li.dataset.kind===f;
+      li.classList.toggle("hide",!show);
+    });
+  });});
+
+  // flip card
+  var flip=document.querySelector(".flip");
+  function tog(){flip.setAttribute("aria-pressed",flip.getAttribute("aria-pressed")==="true"?"false":"true");}
+  flip.addEventListener("click",tog);
+  flip.addEventListener("keydown",function(ev){if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();tog();}});
+
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // merge graph path lengths
+  var mg=document.getElementById("mg");
+  mg.querySelectorAll(".draw").forEach(function(p){p.style.setProperty("--len",Math.ceil(p.getTotalLength()));});
+
+  // typed command
+  var cmd="git log --graph --reverse -- ideas.md";
+  var t=document.getElementById("typed");
+  if(reduce){t.textContent=cmd;}else{var i=0;(function step(){t.textContent=cmd.slice(0,i++);if(i<=cmd.length)setTimeout(step,45);})();}
+
+  // reveal + stage bar
+  var rv=document.querySelectorAll(".rv");
+  if(reduce||!("IntersectionObserver" in window)){
+    rv.forEach(function(el){el.setAttribute("data-shown","");});
+    mg.classList.add("go");
+  }else{
+    var io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){en.target.setAttribute("data-shown","");io.unobserve(en.target);}});},{rootMargin:"0px 0px -8% 0px"});
+    rv.forEach(function(el){io.observe(el);});
+    var mo=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){mg.classList.add("go");mo.disconnect();}});},{threshold:.4});
+    mo.observe(mg);
+  }
+  var order=["seed","draft","published"], ids={seed:"st-seed",draft:"st-draft",published:"st-pub"};
+  var secs=document.querySelectorAll("[data-stage]");
+  function setStage(s){var k=order.indexOf(s);order.forEach(function(o,j){var el=document.getElementById(ids[o]);el.className=j===k?"on":(j<k?"past":"");});}
+  function onScroll(){var cur="seed";secs.forEach(function(s){if(s.getBoundingClientRect().top<window.innerHeight*0.45)cur=s.dataset.stage;});setStage(cur);}
+  window.addEventListener("scroll",onScroll,{passive:true});onScroll();
+})();
+</script>
+</body>
+</html>
