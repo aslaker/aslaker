@@ -1,8 +1,9 @@
 // Test helpers for the /studio agents: a stand-in for the Agent SDK's query(),
 // and the routes over HTTP on a real temporary repo. No model, no GitHub.
-import { readFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { AccountInfo, ModelInfo, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -91,18 +92,25 @@ export function fakeClaude() {
 }
 export type FakeClaude = ReturnType<typeof fakeClaude>;
 
-/** A Codex that no proof covers, on every OS. Nothing starts, and no real stamp is read. */
-const UNPROVEN_CODEX: Omit<CodexOptions, "root"> = {
+/**
+ * A Codex that no proof covers, on every OS. Nothing starts, and no real stamp is read.
+ * `bin` holds a stub `codex` so the install lookup never depends on the host's PATH.
+ */
+const unprovenCodex = (bin: string): Omit<CodexOptions, "root"> => ({
 	platform: "darwin",
+	env: { PATH: bin },
 	home: "/nonexistent",
 	check: { version: async () => "codex-cli 0.0.1", models: async () => [] },
 	voice: async () => "The voice.",
 	macos: async () => "0.0",
-};
+});
 
 export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options: Partial<Omit<Parameters<typeof createStudioMiddleware>[0], "root" | "query">> = {}) {
 	await repo.write("plugins/writing-studio/agents.config.json", await readFile(DEFAULTS_PATH, "utf8"));
-	const handle = createStudioMiddleware({ root: repo.root, query: claude.query, run: repo.run, codex: UNPROVEN_CODEX, ...options });
+	const bin = await mkdtemp(path.join(tmpdir(), "ws-codex-bin-"));
+	await writeFile(path.join(bin, "codex"), "#!/bin/sh\nexit 1\n");
+	await chmod(path.join(bin, "codex"), 0o755);
+	const handle = createStudioMiddleware({ root: repo.root, query: claude.query, run: repo.run, codex: unprovenCodex(bin), ...options });
 	const server = createServer((req, res) => handle(req, res, () => res.end()));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/__studio`;
@@ -160,6 +168,9 @@ export async function serveAgents(repo: StudioRepo, claude: FakeClaude, options:
 				if (body.git.pushing) throw new Error("still pushing");
 			}, { timeout: 15_000, interval: 50 });
 		},
-		close: () => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))),
+		close: async () => {
+			await new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve())));
+			await rm(bin, { recursive: true, force: true });
+		},
 	};
 }
