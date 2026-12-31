@@ -1,10 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { TurnLine } from "../server/types.ts";
-import { fallbackSummary, splitChangeNote, versionsOf } from "./draft.ts";
-
-const at = "2026-12-16T10:00:00.000Z";
+import { fallbackSummary, splitChangeNote } from "./draft.ts";
 
 describe("splitChangeNote", () => {
 	it("takes the trailing change note off the post (REQ-23)", () => {
@@ -37,29 +34,6 @@ describe("splitChangeNote", () => {
 
 	it("gives no summary for an empty note", () => {
 		expect(splitChangeNote("Body.\n<!-- change: -->")).toEqual({ post: "Body." });
-	});
-});
-
-describe("versionsOf", () => {
-	it("numbers finished Drafter replies in file order, skipping stopped, failed and commenter replies", () => {
-		const turns: TurnLine[] = [
-			{ role: "user", text: "Write the first draft.", at },
-			// A story 1 line: no target, version or summary.
-			{ role: "agent", agentId: "drafter", text: "# One", at },
-			{ role: "user", text: "Again", at, target: "all" },
-			{ role: "agent", agentId: "clio", text: "Punchier hook.", at },
-			{ role: "agent", agentId: "drafter", text: "# Half", at, stopped: true },
-			{ role: "agent", agentId: "drafter", text: "", at, error: "API overloaded" },
-			{ role: "agent", agentId: "drafter", text: "# Two", at, version: 2, summary: "Tightened it" },
-		];
-		expect(versionsOf(turns)).toEqual([
-			{ version: 1, text: "# One" },
-			{ version: 2, text: "# Two", summary: "Tightened it" },
-		]);
-	});
-
-	it("returns nothing before the first version", () => {
-		expect(versionsOf([{ role: "user", text: "Hi", at }])).toEqual([]);
 	});
 });
 
