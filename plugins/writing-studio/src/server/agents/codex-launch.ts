@@ -1,14 +1,16 @@
 // The one way Codex starts, for the studio and for the secrets proof (AD-15):
 // no tools, five environment variables, an empty folder, and a sandbox-exec
 // profile that denies the secrets. launchHash() covers the command, the
-// profile and the two files Codex gets, so a change to one of those
-// disconnects Codex until `npm run proof:codex` passes again.
+// profile, the two files Codex gets, and the source of this file and
+// codex.ts, which read what Codex prints. Any change to one of those, even a
+// comment, disconnects Codex until `npm run proof:codex` passes again.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { AgentSetting } from "../../shared/agents.ts";
 
@@ -157,9 +159,13 @@ export function codexLaunch(job: Job, jail: string, where: Where): Launch {
 	return { file: SANDBOX, args: ["-p", profile(where), "codex", ...command], env };
 }
 
+/** The code a proof vouches for besides the launch itself: this file and the runner that judges Codex's output. */
+export const HASHED_SOURCES = ["codex-launch.ts", "codex.ts"];
+
 /**
  * What a proof is good for: every launch, with stand-ins for what differs
- * between worktrees, homes, models and efforts, and what the two files say.
+ * between worktrees, homes, models and efforts, what the two files say, and
+ * the source that builds the launch and reads its output.
  */
 export function launchHash(where: Pick<Where, "env">): string {
 	const at = (name: string) => `/placeholder/${name}`;
@@ -170,7 +176,27 @@ export function launchHash(where: Pick<Where, "env">): string {
 		const launch = codexLaunch(job, at("run/jail"), there);
 		return { ...launch, env: Object.keys(launch.env) };
 	});
-	return createHash("sha256").update(JSON.stringify({ launches, INSTRUCTIONS, NO_TOOLS })).digest("hex");
+	const sources = HASHED_SOURCES.map((name) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), "utf8"));
+	return createHash("sha256").update(JSON.stringify({ launches, INSTRUCTIONS, NO_TOOLS, sources })).digest("hex");
+}
+
+/**
+ * The real file a bare `codex` runs, looked up on the PATH Codex gets, as
+ * sandbox-exec does. A proof holds only for this install.
+ */
+export function codexBinary(env: Env): string {
+	for (const dir of (env.PATH ?? "").split(path.delimiter)) {
+		if (!path.isAbsolute(dir)) continue;
+		const file = path.join(dir, "codex");
+		try {
+			accessSync(file, constants.X_OK);
+			const target = realpathSync(file);
+			if (statSync(target).isFile()) return target;
+		} catch {
+			// Not here.
+		}
+	}
+	throw new Error("Couldn't find `codex` on the PATH. Check that the Codex CLI is installed.");
 }
 
 // --- Running it --------------------------------------------------------------
@@ -232,8 +258,11 @@ function start({ file, args, env }: Launch, { folder, stdin = "", signal, onStdo
 			// Never SIGKILL: `codex` is a script that passes SIGTERM on to the real one, and killing it would leave that running.
 			child.kill("SIGTERM");
 			grace = setTimeout(() => {
+				// It ignored SIGTERM. Let it go, so it can't keep this process alive.
+				child.stdin?.destroy();
 				child.stdout?.destroy();
 				child.stderr?.destroy();
+				child.unref();
 				end(null);
 			}, GRACE_MS);
 			grace.unref();
@@ -303,8 +332,8 @@ export async function codexModels(where: Where, spawn?: Spawn, signal?: AbortSig
 	const out = await ask("models", where, spawn, signal);
 	try {
 		const { models } = JSON.parse(out) as { models: Record<string, unknown>[] };
-		return models.map((entry) => ({
-			slug: String(entry.slug),
+		return models.filter((entry) => typeof entry.slug === "string" && entry.slug).map((entry) => ({
+			slug: entry.slug as string,
 			efforts: (entry.supported_reasoning_levels as { effort: string }[]).map((level) => level.effort),
 			entry,
 		}));
@@ -316,7 +345,7 @@ export async function codexModels(where: Where, spawn?: Spawn, signal?: AbortSig
 /** Why Codex can't run a setting, by the models it came with. An unknown model would run on guessed settings (INV-8). */
 export function modelProblem(models: readonly CodexModel[], { model, effort }: Pick<AgentSetting, "model" | "effort">): string | null {
 	const found = models.find((m) => m.slug === model);
-	if (!found) return `Codex has no model '${model}'. It has ${models.map((m) => m.slug).join(", ")}.`;
+	if (!found) return models.length ? `Codex has no model '${model}'. It has ${models.map((m) => m.slug).join(", ")}.` : `Codex has no model '${model}'. It lists no models at all.`;
 	if (!found.efforts.includes(effort)) return `Codex's model '${model}' has no effort '${effort}'. It has ${found.efforts.join(", ")}.`;
 	return null;
 }

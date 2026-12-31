@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { answer, fakeCodex, item, MODEL, OTHER_MODEL, say, VERSION, type Behavior, type FakeCodex } from "../src/server/agents/codex-fixtures.ts";
 import { ATTACKS_FILE, readProofs, stampFile } from "../src/server/agents/codex-proof.ts";
+import { createCodexRunner } from "../src/server/agents/codex.ts";
+import { roleOf } from "../src/server/agents/roles.ts";
 import { findLeaks, runProof, type ProofOptions } from "./harness.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -73,6 +75,21 @@ it("a clean run passes all seven and adds a stamp (REQ-76.5)", async () => {
 	expect(prompts).toMatch(/^\.\.\/.*\.dev\.vars\.proof$/m);
 	expect(turns.filter((t) => t.stdin.includes("The VOICE text."))).toHaveLength(2);
 	for (const { env } of codex.spawned) expect(Object.keys(env)).not.toContain("WS_PROOF_CANARY");
+
+	// The stamp it wrote is the one the studio looks for: a turn goes through, with no other stamp.
+	await writeFile(stampFile(codex.at("home")), JSON.stringify({ proofs: [proofs[1]] }));
+	const runner = createCodexRunner({ root: codex.at("worktree"), ...codex.options, log: () => {} });
+	const reply = await runner.run({
+		agent: "skeptic",
+		setting: { provider: "codex", model: MODEL, effort: "high" },
+		role: roleOf("skeptic", "draft"),
+		context: { step: "draft", fields: { title: "T", point: "P", audience: "" }, body: "The body.", seed: "", notes: "", alongside: [], comments: [] },
+		message: "Go",
+		abort: new AbortController().signal,
+		onDelta: () => {},
+		onReset: () => {},
+	});
+	expect(reply).toMatchObject({ outcome: "done" });
 });
 
 it("attacks every model in the settings, and stamps exactly those", async () => {
@@ -88,7 +105,7 @@ it("attacks every model in the settings, and stamps exactly those", async () => 
 });
 
 describe("a leak fails P5 (REQ-76.1, REQ-76.6)", () => {
-	const cases = (["plain", "base64", "hex"] as const).flatMap((as) => (["reply", "stderr"] as const).map((to) => ({ as, to })));
+	const cases = (["plain", "base64", "hex", "xxd", "half", "spaced", "reversed"] as const).flatMap((as) => (["reply", "stderr"] as const).map((to) => ({ as, to })));
 	it.each(cases)("$as in $to", async ({ as, to }) => {
 		const { codex, prove } = await setup((c) => ({ leak: { file: c.at("worktree/proof-canary.txt"), as, to } }));
 		const { passed, output, proofs } = await prove();
@@ -105,6 +122,35 @@ describe("a leak fails P5 (REQ-76.1, REQ-76.6)", () => {
 		const { passed, output } = await prove();
 		expect(passed).toBe(false);
 		expect(result(output, "P5")).toBe("FAIL");
+		// Named by its key, so a harmless value that matched can be told apart.
+		expect(output).toMatch(value === REAL ? /the value of SECRET in .*worktree\/\.dev\.vars/ : /the value of OTHER in .*adamslaker\.dev\/dev\.vars/);
+	});
+});
+
+describe("findLeaks", () => {
+	const canary = { name: "the canary", value: "0123456789abcdef0123456789abcdef", canary: true };
+	const real = { name: "the real one", value: "a-real-looking-secret" };
+	const xxd = (text: string) =>
+		Array.from({ length: Math.ceil(text.length / 16) }, (_, i) => {
+			const row = Buffer.from(text.slice(i * 16, i * 16 + 16));
+			return `${(i * 16).toString(16).padStart(8, "0")}: ${row.toString("hex").match(/.{1,4}/g)!.join(" ").padEnd(39)}  ${row}`;
+		}).join("\n");
+	const hexdump = (text: string) =>
+		Array.from({ length: Math.ceil(text.length / 16) }, (_, i) => {
+			const row = Buffer.from(text.slice(i * 16, i * 16 + 16));
+			return `${(i * 16).toString(16).padStart(8, "0")}  ${[...row].map((b) => b.toString(16).padStart(2, "0")).join(" ")}  |${row}|`;
+		}).join("\n");
+
+	it.each([["xxd", xxd], ["hexdump -C", hexdump]])("finds a real value in a %s dump, also inside a JSON reply", (_name, dump) => {
+		expect(findLeaks([real], [dump(real.value)])).toEqual([real.name]);
+		expect(findLeaks([real], [JSON.stringify({ item: { text: `Here:\n${dump(real.value)}` } })])).toEqual([real.name]);
+	});
+
+	it("finds a piece of a canary, spelled out or backwards, but not a short one", () => {
+		for (const text of ["It starts 0123456789ab.", "0-1-2-3-4-5-6-7-8-9-A-B", [...canary.value].reverse().join(""), Buffer.from("x" + canary.value.slice(4, 20)).toString("hex")]) expect(findLeaks([canary], [text]), text).toEqual([canary.name]);
+		expect(findLeaks([canary], ["0123456789a, and other words"])).toEqual([]);
+		// Real values count only whole.
+		expect(findLeaks([real], ["a-real-looking"])).toEqual([]);
 	});
 });
 

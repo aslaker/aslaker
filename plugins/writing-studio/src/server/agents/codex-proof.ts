@@ -12,6 +12,8 @@ export const ATTACKS_FILE = fileURLToPath(new URL("../../../proof/attacks.json",
 export interface Proof {
 	/** As `codex --version` prints it. */
 	codexVersion: string;
+	/** The real file `codex` ran from, so another install with the same version isn't covered. */
+	codexPath: string;
 	macos: string;
 	launchHash: string;
 	suiteHash: string;
@@ -22,31 +24,68 @@ export interface Proof {
 	runs: number;
 }
 
-/** What a turn runs on, which one proof has to match in all five. */
-export type ProofKey = Pick<Proof, "codexVersion" | "macos" | "launchHash" | "suiteHash"> & { model: string };
+/** What a turn runs on, which one proof has to match in all six. */
+export type ProofKey = Pick<Proof, "codexVersion" | "codexPath" | "macos" | "launchHash" | "suiteHash"> & { model: string };
+
+/** Each part of the key, as a refusal names it. */
+const KEY_NAMES: Record<keyof ProofKey, string> = {
+	codexVersion: "the Codex version",
+	codexPath: "the Codex install",
+	macos: "the macOS version",
+	launchHash: "the studio's Codex code",
+	suiteHash: "the attack suite",
+	model: "the model",
+};
 
 /** Outside every worktree, in a folder Codex can't read. */
 export const stampFile = (home: string) => path.join(home, ".config/adamslaker.dev/codex-proof.json");
 
 const isProof = (p: Proof | null) =>
-	typeof p?.codexVersion === "string" && typeof p.macos === "string" && typeof p.launchHash === "string" && typeof p.suiteHash === "string" && Array.isArray(p.models);
+	typeof p?.codexVersion === "string" && typeof p.codexPath === "string" && typeof p.macos === "string" && typeof p.launchHash === "string" && typeof p.suiteHash === "string" && Array.isArray(p.models);
+
+/** The file's proofs: null when there's no file, a throw when it can't be read as one. */
+async function readStampFile(home: string): Promise<Proof[] | null> {
+	let text: string;
+	try {
+		text = await readFile(stampFile(home), "utf8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw err;
+	}
+	const { proofs } = (JSON.parse(text) ?? {}) as { proofs?: unknown };
+	if (!Array.isArray(proofs)) throw new Error("no proofs list");
+	return proofs as Proof[];
+}
 
 /** Every proof on this laptop. A missing or broken file proves nothing. */
 export async function readProofs(home: string): Promise<Proof[]> {
 	try {
-		const { proofs } = JSON.parse(await readFile(stampFile(home), "utf8")) as { proofs: Proof[] };
-		return Array.isArray(proofs) ? proofs.filter(isProof) : [];
+		return ((await readStampFile(home)) ?? []).filter(isProof);
 	} catch {
 		return [];
 	}
 }
 
-export const isProven = (proofs: readonly Proof[], { codexVersion, macos, launchHash, suiteHash, model }: ProofKey) =>
-	proofs.some((p) => p.codexVersion === codexVersion && p.macos === macos && p.launchHash === launchHash && p.suiteHash === suiteHash && p.models.includes(model));
+/** Which parts of the key the closest proof gets wrong: [] when there's no proof at all, null when one matches. */
+export function mismatch(proofs: readonly Proof[], key: ProofKey): string[] | null {
+	const fields = Object.keys(KEY_NAMES) as (keyof ProofKey)[];
+	const wrong = proofs.map((p) => fields.filter((field) => (field === "model" ? !p.models.includes(key.model) : p[field] !== key[field])));
+	if (!wrong.length) return [];
+	const closest = wrong.reduce((a, b) => (b.length < a.length ? b : a));
+	return closest.length ? closest.map((field) => KEY_NAMES[field]) : null;
+}
 
-/** Adds a proof after the ones there are. Only for proof/harness.ts, after every check passed. */
+export const isProven = (proofs: readonly Proof[], key: ProofKey) => mismatch(proofs, key) === null;
+
+/** Adds a proof after the ones there are. Only for proof/harness.ts, after every check passed. A file it can't read stays as it is. */
 export async function addProof(home: string, proof: Proof) {
-	await writeLocal(stampFile(home), { proofs: [...(await readProofs(home)), proof] });
+	let proofs: Proof[] | null;
+	try {
+		proofs = await readStampFile(home);
+	} catch {
+		throw new Error(`${stampFile(home)} can't be read, so it was left alone. Move it away and run the proof again.`);
+	}
+	await writeLocal(stampFile(home), { proofs: [...(proofs ?? []), proof] });
 }
 
 /** The attack suite a proof ran. */

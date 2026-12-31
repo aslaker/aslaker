@@ -2,14 +2,14 @@
 // The one Codex launcher: its command, environment and sandbox profile, and
 // that nothing else in the studio starts Codex.
 import { spawnSync } from "node:child_process";
-import { mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { fakeCodex, item, MODEL, say, VERSION, type FakeCodex } from "./codex-fixtures.ts";
-import { codexLaunch, codexModels, codexVersion, createCodexCheck, DISABLED, ENV_KEYS, eventReader, launchHash, makeRunFolder, modelProblem, NO_TOOLS, readWithCat, type CodexEvent } from "./codex-launch.ts";
+import { codexBinary, codexLaunch, codexModels, codexVersion, createCodexCheck, DISABLED, ENV_KEYS, eventReader, launchHash, makeRunFolder, modelProblem, NO_TOOLS, readWithCat, type CodexEvent } from "./codex-launch.ts";
 
 const fakes: FakeCodex[] = [];
 afterEach(async () => {
@@ -73,19 +73,28 @@ it("launchHash is the same for every worktree and home, and counts whether CODEX
 	expect(launchHash({ env: { CODEX_HOME: "/b" } })).toBe(own);
 });
 
-it("launchHash changes with every part of the lockdown (REQ-76.10, INV-9)", async () => {
-	const source = await readFile(path.join(import.meta.dirname, "codex-launch.ts"), "utf8");
+it("launchHash changes with every part of the lockdown, and with any edit to the code that reads Codex (REQ-76.10, INV-9)", async () => {
+	const sources: Record<string, string> = Object.fromEntries(await Promise.all(["codex-launch.ts", "codex.ts"].map(async (name) => [name, await readFile(path.join(import.meta.dirname, name), "utf8")] as const)));
 	const { dir } = await fake();
-	/** The hash of a launcher with one text changed. */
-	const hashWith = async (name: string, from: string, to: string) => {
-		expect(source.split(from), name).toHaveLength(2);
-		const file = path.join(dir, `${name}.ts`);
-		await writeFile(file, source.replace(from, () => to));
-		const changed = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { launchHash: typeof launchHash };
+	/** The hash of a launcher and runner with one text changed in `file`. */
+	const hashWith = async (name: string, from: string, to: string, file = "codex-launch.ts") => {
+		expect(sources[file]!.split(from), name).toHaveLength(2);
+		const folder = path.join(dir, name);
+		await mkdir(folder);
+		for (const [each, source] of Object.entries(sources)) await writeFile(path.join(folder, each), each === file ? source.replace(from, () => to) : source);
+		const changed = (await import(/* @vite-ignore */ pathToFileURL(path.join(folder, "codex-launch.ts")).href)) as { launchHash: typeof launchHash };
 		return changed.launchHash({ env: {} });
 	};
 	const plain = launchHash({ env: {} });
-	expect(await hashWith("same", "The only place Codex starts.", "The one place Codex starts.")).toBe(plain);
+	expect(await hashWith("same", "The only place Codex starts.", "The only place Codex starts.")).toBe(plain);
+	for (const [name, from, to, file] of [
+		["comment", "The only place Codex starts.", "The one place Codex starts.", "codex-launch.ts"],
+		["reader", 'if (item.type === "reasoning") return { kind: "quiet" };', 'if (item.type === "reasoning" || item.type === "command_execution") return { kind: "quiet" };', "codex-launch.ts"],
+		["runner cap", "const MAX_PROMPT = 200 * 1024;", "const MAX_PROMPT = 400 * 1024;", "codex.ts"],
+		["runner prompt", 'const NO_FILES = "You have no tools: ', 'const NO_FILES = "', "codex.ts"],
+	] as const) {
+		expect(await hashWith(name, from, to, file), name).not.toBe(plain);
+	}
 	for (const [name, from, to] of [
 		["feature", '\t"shell_tool",\n', ""],
 		["catalog", 'shell_type: "disabled"', 'shell_type: "unified_exec"'],
@@ -108,7 +117,27 @@ describe("the installed Codex", () => {
 		expect(modelProblem(models, setting)).toBeNull();
 		expect(modelProblem(models, { model: "made-up-2", effort: "high" })).toContain("no model 'made-up-2'");
 		expect(modelProblem(models, { model: MODEL, effort: "max" })).toContain("no effort 'max'");
+		expect(modelProblem([], setting)).toBe(`Codex has no model '${MODEL}'. It lists no models at all.`);
 		expect(await readdir(codex.at("tmp"))).toEqual([]);
+	});
+
+	it("finds the real file a bare `codex` runs, on the PATH it gets", async () => {
+		const codex = await fake();
+		expect(codexBinary(codex.env)).toBe(codex.at("bin/codex"));
+		// A link, as a version manager puts on the PATH, gives the file it points to.
+		await mkdir(codex.at("tmp/shim"));
+		await symlink(codex.at("bin/codex"), codex.at("tmp/shim/codex"));
+		expect(codexBinary({ PATH: [codex.at("tmp/shim"), codex.at("bin")].join(path.delimiter) })).toBe(await realpath(codex.at("bin/codex")));
+		// Not executable, or not there: the next folder, or an error.
+		await writeFile(codex.at("tmp/codex"), "");
+		await chmod(codex.at("tmp/codex"), 0o644);
+		expect(codexBinary({ PATH: [codex.at("tmp"), codex.at("bin")].join(path.delimiter) })).toBe(codex.at("bin/codex"));
+		expect(() => codexBinary({ PATH: codex.at("tmp") })).toThrow("Couldn't find `codex`");
+	});
+
+	it("leaves out a model without a name", async () => {
+		const codex = await fake({ models: [{ supported_reasoning_levels: [{ effort: "high" }] }, { slug: MODEL, supported_reasoning_levels: [{ effort: "high" }] }] });
+		expect((await codexModels(codex.where, codex.spawn)).map((m) => m.slug)).toEqual([MODEL]);
 	});
 
 	it("asks once a minute, and again after a failure", async () => {
@@ -186,7 +215,7 @@ describe("one launcher (REQ-98.2)", () => {
 	/** Why a module could start Codex past the launcher, or null. */
 	function starts(source: string): string | null {
 		if (/\b(?:run|start|exec\w*|spawn\w*|fork)\s*\(\s*(?:["'`][^"'`]*\bcodex\b|\{[^}]*["'`]codex\b)/i.test(source)) return "starts codex";
-		const processes = /["'](?:node:)?(?:child_process|cluster)["']/.test(source);
+		const processes = /["'](?:node:)?(?:child_process|cluster|worker_threads)["']|["'](?:execa|zx|cross-spawn|shelljs|node-pty|@lydell\/node-pty)(?:\/[^"']*)?["']/.test(source);
 		// By a name of its own, through the runner for git and wrangler.
 		if (/["'][./]*exec\.ts["']/.test(source) && /["'`](?:[^"'`\s]*\/)?(?:codex|sandbox-exec)["'`]/i.test(source)) return "names codex beside exec.ts";
 		if (processes && /codex|sandbox-exec/i.test(source)) return "starts processes and names codex";
@@ -211,7 +240,7 @@ describe("one launcher (REQ-98.2)", () => {
 	});
 
 	it("the check finds what it looks for", () => {
-		for (const bad of ['run("codex", ["exec"])', "spawn('codex')", 'execFile("/usr/local/bin/codex", [])', 'import { spawn } from "node:child_process"; const bin = "codex";', 'import { defaultRun } from "../exec.ts"; const bin = "codex"; run(bin);', 'import type { Runner } from "./exec.ts"; run("/usr/bin/sandbox-exec", args)']) expect(starts(bad)).not.toBeNull();
+		for (const bad of ['import { execa } from "execa"; const bin = "codex";', 'import "zx/globals"; await $`codex exec`;', 'run("codex", ["exec"])', "spawn('codex')", 'execFile("/usr/local/bin/codex", [])', 'import { spawn } from "node:child_process"; const bin = "codex";', 'import { defaultRun } from "../exec.ts"; const bin = "codex"; run(bin);', 'import type { Runner } from "./exec.ts"; run("/usr/bin/sandbox-exec", args)']) expect(starts(bad)).not.toBeNull();
 		expect(starts('run("git", ["status"]); const provider = "codex";')).toBeNull();
 	});
 });

@@ -9,7 +9,7 @@ Codex runs as Adam's user, and its read-only sandbox doesn't limit reads. A Code
 - it gets five environment variables, and a new empty folder as its cwd
 - the voice files and earlier exchanges are in the prompt, and `--ephemeral` keeps no session on disk
 
-Anything but text in its output stops the turn, and so does another model. Nothing is sent until `npm run proof:codex` (`proof/`) has passed on this laptop for this Codex version, macOS version, launch, attack suite and model. Only the proof writes that stamp, in a folder Codex can't read. No stderr reaches the page, and a failure's reason only without paths, links and keys.
+Anything but text in its output stops the turn, and so does another model. Nothing is sent until `npm run proof:codex` (`proof/`) has passed on this laptop for this Codex version and install (the real file `codex` runs), macOS version, launch and the source of `codex-launch.ts` and `codex.ts`, attack suite and model. Only the proof writes that stamp, in a folder Codex can't read. No stderr reaches the page, and a failure's reason only without paths, links and keys.
 
 Agents only read, at most. The server does every file write and runs git, `gh` and `wrangler` itself, with no shell, through the allowlist in `git.ts`. An image upload uses Adam's own wrangler login; the page gets the key or one cleaned line, never a credential, his e-mail address or a temp path (INV-7). A link in a post can be planted, so `links.ts` looks up every host first and never asks a private address.
 

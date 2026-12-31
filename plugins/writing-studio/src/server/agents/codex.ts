@@ -6,8 +6,8 @@ import path from "node:path";
 
 import { READ_ONLY, VOICE } from "../agent.ts";
 import { cleanReason } from "../upload.ts";
-import { createCodexCheck, eventReader, launchHash, makeRunFolder, modelProblem, startCodex, type CodexCheck, type Env, type Spawn, type Where } from "./codex-launch.ts";
-import { isProven, macosVersion, readProofs, suiteHash } from "./codex-proof.ts";
+import { codexBinary, createCodexCheck, eventReader, launchHash, makeRunFolder, modelProblem, startCodex, type CodexCheck, type Env, type Spawn, type Where } from "./codex-launch.ts";
+import { macosVersion, mismatch, readProofs, suiteHash } from "./codex-proof.ts";
 import { turnPrompt } from "./roles.ts";
 import type { AgentRunner, TurnInput } from "./runner.ts";
 
@@ -19,7 +19,12 @@ const VOICE_FOLDER = ".claude/skills/writing-style";
 const VOICE_FILES = ["VOICE.md", "LEARNED.md", "SAMPLES.md"];
 
 export const NOT_MACOS = "Codex runs on macOS only, because its sandbox does. Set this agent to claude.";
-export const notProven = (version: string) => `Codex isn't connected: the secrets proof hasn't passed for ${version}. Run \`npm run proof:codex\``;
+/** `differs` names what the closest proof got wrong; empty when there's no proof at all. */
+export const notProven = (version: string, differs: readonly string[] = []) =>
+	`Codex isn't connected: the secrets proof hasn't passed for ${version}${differs.length ? ` (the closest proof differs in ${differs.join(", ")})` : ""}. Run \`npm run proof:codex\``;
+
+/** How much of Codex's stderr a failed turn logs. */
+const STDERR_LINES = 20;
 
 const INLINE_VOICE = `Adam's voice is in three files at the end of these instructions: VOICE.md for how he writes, LEARNED.md for what his edits have taught, and SAMPLES.md for examples. Follow them.`;
 const NO_FILES = "You have no tools: everything you need is in this message.";
@@ -45,10 +50,17 @@ export const codexPrompt = (input: Pick<TurnInput, "agent" | "role" | "context" 
 
 export const isLoginProblem = (text: string) => /\b401\b|unauthorized|not logged in|log ?in again|refresh token/i.test(text);
 
+/** Links, keys and e-mail addresses out of Codex's own words. */
+const scrub = (text: string) =>
+	text
+		.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link removed]")
+		.replace(/\b(?:sk|sess|rt)[-_]\S+|\bBearer\s+\S+/gi, "[token removed]")
+		.replace(/\S+@\S+/g, "[email removed]");
+
 /** Codex's own reason, fit for the page: no path, address, URL or key (INV-7). */
 function failure(text: string): string {
 	if (isLoginProblem(text)) return "Codex isn't logged in. Run `codex login`.";
-	const clean = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[link removed]").replace(/\b(?:sk|sess|rt)[-_]\S+|\bBearer\s+\S+/gi, "[token removed]");
+	const clean = scrub(text);
 	return clean.trim() ? `Codex failed: ${cleanReason(clean)}` : "Codex failed without saying why";
 }
 
@@ -62,6 +74,8 @@ export interface CodexOptions {
 	check?: CodexCheck;
 	voice?: () => Promise<string>;
 	macos?: () => Promise<string>;
+	/** Where a failed turn's stderr goes: the dev server's console, never the page. */
+	log?: (text: string) => void;
 }
 
 export function createCodexRunner({
@@ -73,13 +87,15 @@ export function createCodexRunner({
 	check = createCodexCheck({ worktree: root, home, env }, spawn),
 	voice = () => readVoice(root),
 	macos = macosVersion,
+	log = (text) => console.warn(text),
 }: CodexOptions): AgentRunner {
 	const where: Where = { worktree: root, home, env };
 
 	/** Null when a proof covers this turn. Asked before every one. */
 	async function unproven(model: string): Promise<string | null> {
 		const [codexVersion, macosNow, suite, proofs] = await Promise.all([check.version(), macos(), suiteHash(), readProofs(home)]);
-		return isProven(proofs, { codexVersion, macos: macosNow, launchHash: launchHash(where), suiteHash: suite, model }) ? null : notProven(codexVersion);
+		const differs = mismatch(proofs, { codexVersion, codexPath: codexBinary(where.env), macos: macosNow, launchHash: launchHash(where), suiteHash: suite, model });
+		return differs ? notProven(codexVersion, differs) : null;
 	}
 
 	async function reply(input: TurnInput, soFar: { text: string }): Promise<RunResult> {
@@ -120,13 +136,25 @@ export function createCodexRunner({
 				else if (event.kind === "failed") turnError = event.text;
 				else if (event.kind === "done") complete = true;
 			});
-			const code = await startCodex(setting, { where, folder, stdin: prompt, spawn, signal: AbortSignal.any([abort, controller.signal]), onStdout: events.push });
+			let stderr = "";
+			const onStderr = (text: string) => {
+				stderr = (stderr + text).slice(-64 * 1024);
+			};
+			const code = await startCodex(setting, { where, folder, stdin: prompt, spawn, signal: AbortSignal.any([abort, controller.signal]), onStdout: events.push, onStderr });
 			events.end();
-			if (refused !== undefined) return failed(refused);
-			if (turnError !== undefined) return failed(failure(turnError));
-			if (code !== 0) return failed(`Codex ended with exit code ${code ?? "unknown"} before the reply was complete`);
-			if (!complete) return failed("Codex ended before the reply was complete");
-			return { text: soFar.text, outcome: "done" };
+			const why =
+				refused ??
+				(turnError !== undefined
+					? failure(turnError)
+					: code !== 0
+						? `Codex ended with exit code ${code ?? "unknown"} before the reply was complete`
+						: !complete
+							? "Codex ended before the reply was complete"
+							: undefined);
+			if (why === undefined) return { text: soFar.text, outcome: "done" };
+			const tail = stderr.trim().split(/\r?\n/).slice(-STDERR_LINES).join("\n");
+			if (tail && !abort.aborted) log(`[studio] ${input.agent}'s Codex turn failed (${why}). Codex's stderr, last lines:\n${scrub(tail)}`);
+			return failed(why);
 		} finally {
 			await folder.remove();
 		}

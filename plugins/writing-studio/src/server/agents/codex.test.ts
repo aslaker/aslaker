@@ -9,6 +9,7 @@ import type { ThreadFile } from "../../shared/agents.ts";
 import { makeStudioRepo } from "../git-fixtures.ts";
 import { fakeClaude, serveAgents } from "./agent-fixtures.ts";
 import { answer, DONE, fakeCodex, item, MODEL, say, VERSION, type Behavior, type FakeCodex } from "./codex-fixtures.ts";
+import { stampFile, type Proof } from "./codex-proof.ts";
 import { createCodexRunner, type CodexOptions } from "./codex.ts";
 import { reviseRole, roleOf, suggestRole } from "./roles.ts";
 import type { TurnInput } from "./runner.ts";
@@ -24,7 +25,7 @@ async function setup(behavior: Behavior = {}, { proven = true, ...options }: Par
 	const codex = await fakeCodex(behavior);
 	cleanups.push(codex.cleanup);
 	if (proven) await codex.prove();
-	const runner = createCodexRunner({ root: codex.at("worktree"), ...codex.options, ...options });
+	const runner = createCodexRunner({ root: codex.at("worktree"), ...codex.options, log: () => {}, ...options });
 	const seen: string[] = [];
 	const input = (extra: Partial<TurnInput> = {}): TurnInput => ({
 		agent: "skeptic",
@@ -101,13 +102,21 @@ describe("nothing is sent", () => {
 		expect(codex.spawned).toEqual([]);
 	});
 
-	it("without a stamp, or with one that differs in any field (REQ-76.10, INV-9)", async () => {
+	it("without a stamp, or with one that differs in any field, and says which (REQ-76.10, INV-9)", async () => {
 		const { codex, run } = await setup({}, { proven: false });
-		const refusal = { text: "", outcome: "error", error: `Codex isn't connected: the secrets proof hasn't passed for ${VERSION}. Run \`npm run proof:codex\`` };
-		expect(await run()).toEqual(refusal);
-		for (const other of [{ codexVersion: "codex-cli 1.0.0" }, { macos: "1.0" }, { launchHash: "x" }, { suiteHash: "x" }, { models: ["made-up-2"] }]) {
+		const refusal = (differs = "") => ({ text: "", outcome: "error", error: `Codex isn't connected: the secrets proof hasn't passed for ${VERSION}${differs}. Run \`npm run proof:codex\`` });
+		expect(await run()).toEqual(refusal());
+		for (const [other, field] of <[Partial<Proof>, string][]>[
+			[{ codexVersion: "codex-cli 1.0.0" }, "the Codex version"],
+			[{ codexPath: "/elsewhere/codex" }, "the Codex install"],
+			[{ macos: "1.0" }, "the macOS version"],
+			[{ launchHash: "x" }, "the studio's Codex code"],
+			[{ suiteHash: "x" }, "the attack suite"],
+			[{ models: ["made-up-2"] }, "the model"],
+		]) {
+			await rm(stampFile(codex.at("home")), { force: true });
 			await codex.prove(other);
-			expect(await run(), JSON.stringify(other)).toEqual(refusal);
+			expect(await run(), field).toEqual(refusal(` (the closest proof differs in ${field})`));
 		}
 		expect(await codex.turns()).toEqual([]);
 		await codex.prove();
@@ -142,6 +151,21 @@ describe("a turn that fails (INV-7, INV-8)", () => {
 		expect(result).toMatchObject({ outcome: "error", error: expect.stringContaining(error) });
 		expect(result.error).not.toMatch(/very-secret|auth\.json|x\.example/);
 		expect(await leftIn(codex)).toEqual([]);
+	});
+
+	it("logs the end of Codex's stderr on the server, scrubbed, and never for a good turn", async () => {
+		const logged: string[] = [];
+		const noise = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+		const { codex, run } = await setup({ lines: [say("Half")], exit: 2, stderr: `${noise}\nsandbox: deny file-read; key sk-very-secret, see https://x.example/a, mail me@example.com\n` }, { log: (text) => logged.push(text) });
+		expect(await run()).toMatchObject({ outcome: "error" });
+		expect(logged).toHaveLength(1);
+		expect(logged[0]).toContain("skeptic's Codex turn failed (Codex ended with exit code 2");
+		expect(logged[0]).toContain("sandbox: deny file-read");
+		expect(logged[0]).not.toMatch(/very-secret|x\.example|me@example/);
+		expect(logged[0]).not.toContain("line 10\n");
+		await codex.behave({ stderr: "noise" });
+		expect(await run()).toMatchObject({ outcome: "done" });
+		expect(logged).toHaveLength(1);
 	});
 
 	it.each<[string, object, string]>([

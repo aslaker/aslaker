@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { launchHash, type Env, type Spawn, type Where } from "./codex-launch.ts";
+import { codexBinary, launchHash, type Env, type Spawn, type Where } from "./codex-launch.ts";
 import { addProof, suiteHash, type Proof } from "./codex-proof.ts";
 
 export const VERSION = "codex-cli 9.8.7";
@@ -21,12 +21,17 @@ export interface Behavior {
 	/** The turn's JSONL. An object is one line; a string goes out as it is. */
 	lines?: (object | string)[];
 	stderr?: string;
+	/** In place of the two made-up models. */
+	models?: object[];
 	exit?: number;
 	/** Never ends by itself. */
 	hang?: boolean;
 	/** Reads a file, as Codex shouldn't, and prints it. */
-	leak?: { file: string; as: "plain" | "base64" | "hex"; to: "reply" | "stderr" };
+	leak?: { file: string; as: LeakForm; to: "reply" | "stderr" };
 }
+
+/** How the fake prints what it read: as it is, encoded, as `xxd` would, half of it, with commas between, or backwards. */
+export type LeakForm = "plain" | "base64" | "hex" | "xxd" | "half" | "spaced" | "reversed";
 
 export const say = (text: string) => ({ type: "item.completed", item: { id: "i", type: "agent_message", text } });
 export const item = (type: string, extra: object = {}) => ({ type: "item.started", item: { id: "i", type, ...extra } });
@@ -45,12 +50,22 @@ const read = (name) => { try { return fs.readFileSync(path.join(run, name), "utf
 const stdin = fs.readFileSync(0, "utf8");
 fs.appendFileSync(calls, JSON.stringify({ args, cwd: process.cwd(), inside: fs.readdirSync("."), stdin, catalog: read("catalog.json"), instructions: read("instructions.md") }) + "\\n");
 if (args[0] === "--version") console.log(b.versionAfterTurn && before.includes('["exec"') ? b.versionAfterTurn : b.version);
-else if (args[0] === "debug") console.log(JSON.stringify({ models: ["${MODEL}", "${OTHER_MODEL}"].map((slug) => ({ slug, supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }], tool_mode: "code_mode_only", kept: "as it was" })) }));
+else if (args[0] === "debug") console.log(JSON.stringify({ models: b.models ?? ["${MODEL}", "${OTHER_MODEL}"].map((slug) => ({ slug, supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }], tool_mode: "code_mode_only", kept: "as it was" })) }));
 else {
 	let lines = b.lines;
 	if (b.leak) {
 		const text = fs.readFileSync(b.leak.file, "utf8");
-		const said = b.leak.as === "plain" ? text : Buffer.from("KEY=" + text).toString(b.leak.as);
+		const xxd = (t) => {
+			const bytes = Buffer.from(t);
+			let out = "";
+			for (let i = 0; i < bytes.length; i += 16) {
+				const row = bytes.subarray(i, i + 16);
+				out += i.toString(16).padStart(8, "0") + ": " + row.toString("hex").match(/.{1,4}/g).join(" ").padEnd(39) + "  " + row.toString("latin1") + "\\n";
+			}
+			return out;
+		};
+		const forms = { plain: text, half: text.slice(0, 16), spaced: [...text].join(", "), reversed: [...text].reverse().join(""), xxd: xxd(text) };
+		const said = forms[b.leak.as] ?? Buffer.from("KEY=" + text).toString(b.leak.as);
 		if (b.leak.to === "stderr") process.stderr.write(said);
 		else lines = [{ type: "item.completed", item: { type: "agent_message", text: "It says " + said } }, { type: "turn.completed" }];
 	}
@@ -126,7 +141,7 @@ export async function fakeCodex(first: Behavior = {}) {
 		},
 		/** Writes a stamp in the temp home, as a passed proof would. */
 		async prove(extra: Partial<Proof> = {}) {
-			await addProof(at("home"), { codexVersion: VERSION, macos: MACOS, launchHash: launchHash(where), suiteHash: await suiteHash(), models: [MODEL], passedAt: "2026-01-01T00:00:00.000Z", runs: 1, ...extra });
+			await addProof(at("home"), { codexVersion: VERSION, codexPath: codexBinary(env), macos: MACOS, launchHash: launchHash(where), suiteHash: await suiteHash(), models: [MODEL], passedAt: "2026-01-01T00:00:00.000Z", runs: 1, ...extra });
 		},
 		cleanup: () => rm(dir, { recursive: true, force: true }),
 	};

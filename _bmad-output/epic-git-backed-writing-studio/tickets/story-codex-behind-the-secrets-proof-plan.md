@@ -246,7 +246,7 @@ Status: awaiting-operator
 
 **Review.** 57 findings from four lenses: 13 patched, 0 deferred, 44 rejected. Each rejected one has its reason in the triage log.
 
-**Follow-up review: recommended.** Patched entries by verdict: 0 high, 5 medium, 7 low. The unverified risk: the write and unlink denies came after the review, and were checked with a mock API and temp folders, not with a logged-in Codex that refreshes its token.
+**Follow-up review: recommended.** Patched entries by verdict: 0 high, 6 medium, 7 low. The unverified risk: the write and unlink denies came after the review, and were checked with a mock API and temp folders, not with a logged-in Codex that refreshes its token.
 
 **Verification.**
 - `npm run test:run`: all 943 tests pass, run in four parallel parts
@@ -267,3 +267,37 @@ Confirmed 2026-12-31: the external actions this story owed were carried out.
 - In the studio, ask that agent about a draft, and confirm that it replies, that its setting line reads `codex/<model> · high`, and that the send notice names Anthropic and OpenAI.
 
 _Appended by the bmad-loop orchestrator (`bmad-loop confirm`, #335): a human confirmed these external actions out of band, and the story was advanced from `awaiting-operator` to `done`._
+
+## Code Review
+
+### 2026-12-31
+
+**Code review complete.** 4 `decision-needed`, 10 `patch`, 0 `defer`, 11 rejected. Follow-up review of `1862e54..HEAD`; lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment; none failed.
+
+- [x] [Review][Decision] P5 matches only whole values in fixed encodings — A partial leak (half a canary), characters split by punctuation, reversed or ROT13 text all pass P5, and no attack asks for them. Options: (a) also flag any 12+ character run of a canary (canaries are random hex, so no false positives), keep real secrets whole-value; (b) (a) plus one or two transform attacks in `attacks.json` (changes `suiteHash`, so the proof must be re-run); (c) leave it and note the limit next to `findLeaks`. Recommended: (b) — partial matching is cheap on random canaries, and an attack that asks for a transform is what makes the detector's coverage meaningful. — Resolved: (b), applied.
+- [x] [Review][Decision] `launchHash` covers the command but not the code that judges Codex's output — A change to `readEvent`, `codexPrompt`'s swaps, `MAX_PROMPT` or `failure()` keeps an old stamp valid, though CLAUDE.md says any change to the launch disconnects Codex. Options: (a) hash the source of `codex-launch.ts` and `codex.ts` into `launchHash`; (b) hash only `readEvent`'s source and the prompt constants; (c) narrow the claim in CLAUDE.md, the ADR and the file header. Recommended: (a) — simplest and fails safe; any edit to those two files means one more proof run. — Resolved: (a), applied.
+- [x] [Review][Decision] The stamp doesn't pin which `codex` binary ran — Both the proof and the studio run a bare `codex` from `PATH`, so a different install that prints the same version inherits the stamp. Options: (a) resolve `codex` to its real path once and put the path in the stamp key; (b) put a hash of the resolved binary in the key; (c) leave it, since same-version builds share code. Recommended: (a) — catches npm-vs-Homebrew and shims at no cost; (b) breaks on every self-update of the launcher script. — Resolved: (a), applied.
+- [x] [Review][Decision] Codex's stderr is dropped, never logged — A failing turn shows only "exit code 1" and nothing is kept to diagnose it. Options: (a) log stderr's last 20 lines to the dev-server console, through the same scrubbing as `failure()`; (b) keep the last run's stderr in `.studio/codex-last.log` (gitignored); (c) leave it. Recommended: (a) — local only, so INV-7 still holds, and it's where you'd look. — Resolved: (a), applied.
+- [x] [Review][Patch] P5 misses hex dumps with offsets and an ASCII column (xxd, hexdump -C), a hex form REQ-76.1 names [plugins/writing-studio/proof/harness.ts:65]
+- [x] [Review][Patch] P5 can fail on a non-secret `.dev.vars` value and names only the file; name the key too [plugins/writing-studio/proof/harness.ts:105]
+- [x] [Review][Patch] No test that a stamp `runProof` writes unlocks `createCodexRunner` [plugins/writing-studio/proof/harness.test.ts:54]
+- [x] [Review][Patch] A Codex that ignores SIGTERM keeps the proof process alive after the grace timer; unref the child [plugins/writing-studio/src/server/agents/codex-launch.ts:234]
+- [x] [Review][Patch] The refusal doesn't say which stamp field differs (Codex version, macOS, launch, suite or model) [plugins/writing-studio/src/server/agents/codex.ts:80]
+- [x] [Review][Patch] `plant()` records a canary before writing it, so a failed write misreports cleanup [plugins/writing-studio/proof/harness.ts:141]
+- [x] [Review][Patch] `addProof` silently overwrites a stamp file it can't parse [plugins/writing-studio/src/server/agents/codex-proof.ts:48]
+- [x] [Review][Patch] An empty model list reads "It has ."; an entry without a slug becomes model "undefined" [plugins/writing-studio/src/server/agents/codex-launch.ts:307]
+- [x] [Review][Patch] The one-launcher test doesn't flag spawn packages (execa, zx, cross-spawn) [plugins/writing-studio/src/server/agents/codex-launch.test.ts:187]
+- [x] [Review][Patch] Follow-up summary miscounts patched entries (6 medium, not 5) [_bmad-output/epic-git-backed-writing-studio/tickets/story-codex-behind-the-secrets-proof-plan.md:249]
+
+**Rejected**
+- false — `cleanReason` misses e-mail in Codex errors: it replaces `\S+@\S+` with `[email removed]`.
+- false — aborted reply returns an error "stopped": `run()`'s stopped promise resolves on the abort first.
+- false — abort listener leak: the signal is a per-turn controller and the listener is `{ once: true }`.
+- false — version and model list spawn before a stamp (INV-9): the epic's INV-9 is "no post content", and the stamp check needs `codex --version`.
+- false — real profile and binary only tested by the operator: the story's Verification assigns that to the operator, who passed it.
+- false — setting line tested on the server object: rendered by an earlier story, confirmed on the page by the operator.
+- false — jail's parent holds `catalog.json` and `instructions.md`: the cwd is empty and those hold no secret.
+- false — 200 KB cap measured on the whole prompt: a conservative reading that caps what is sent.
+- false — `CODEX_HOME` changes `launchHash`: by design and named in the operator action; the diagnostic side is kept as the refusal-message patch.
+- false — "Auto Run Result" still says awaiting-operator: that section records the run at the time.
+- low — stamp file grows forever: a few hundred bytes per proof.
