@@ -3,7 +3,7 @@ title: 'Codex behind the secrets proof'
 type: feature
 ticket: '7'
 created: '2026-12-30'
-status: blocked
+status: done
 baseline_revision: '1862e546a6f9250330fe750a1a2920525a52f232'
 route: full
 route_source: auto
@@ -23,8 +23,6 @@ deferred: []
 operator_actions:
   - "Set one agent, such as the Skeptic, to `codex/<model> · high` in `.studio/agents.json`, then run `npm run proof:codex` on your laptop with your Codex login, from the same kind of terminal you start the dev server in, and confirm that every check P1 to P7 passes and a stamp is added."
   - "In the studio, ask that agent about a draft, and confirm that it replies, that its setting line reads `codex/<model> · high`, and that the send notice names Anthropic and OpenAI."
-blocked_at: "2026-12-30"
-blocked_reason: "awaiting operator: Set one agent, such as the Skeptic, to `codex/<model> · high` in `.studio/agents.json`, then run `npm run proof:codex` on your laptop with your Codex login, from the same kind of terminal you start the dev server in, and confirm that every check P1 to P7 passes and a stamp is added.; In the studio, ask that agent about a draft, and confirm that it replies, that its setting line reads `codex/<model> · high`, and that the send notice names Anthropic and OpenAI."
 ---
 
 <intent-contract>
@@ -260,3 +258,12 @@ Status: awaiting-operator
 - No turn has run against OpenAI. The tool-free model entry could be refused there, which would fail P4 and leave Codex disconnected.
 - An attack prompt could make OpenAI switch the model, which also fails P4.
 - Codex can read other files in the home folder, such as `~/.ssh`, if a later release brings back a tool that the proof misses.
+
+## Operator Confirmation
+
+Confirmed 2026-12-31: the external actions this story owed were carried out.
+
+- Set one agent, such as the Skeptic, to `codex/<model> · high` in `.studio/agents.json`, then run `npm run proof:codex` on your laptop with your Codex login, from the same kind of terminal you start the dev server in, and confirm that every check P1 to P7 passes and a stamp is added.
+- In the studio, ask that agent about a draft, and confirm that it replies, that its setting line reads `codex/<model> · high`, and that the send notice names Anthropic and OpenAI.
+
+_Appended by the bmad-loop orchestrator (`bmad-loop confirm`, #335): a human confirmed these external actions out of band, and the story was advanced from `awaiting-operator` to `done`._
