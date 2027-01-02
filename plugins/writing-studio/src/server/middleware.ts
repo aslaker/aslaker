@@ -171,9 +171,9 @@ export function createStudioMiddleware({
 	codex?: Omit<CodexOptions, "root">;
 }): StudioHandler {
 	const git = createGitPort(root, run);
-	const saver = createSaver({ root, git, watcher, idleMs });
-	const claude = createClaudeCheck(root, query as unknown as Parameters<typeof createClaudeCheck>[1]);
 	const slots = createSlots();
+	const saver = createSaver({ root, git, slots, watcher, idleMs });
+	const claude = createClaudeCheck(root, query as unknown as Parameters<typeof createClaudeCheck>[1]);
 	const runAgent = createRunAgent({ root, claude, runners: { claude: createClaudeRunner({ root, query, info: claude }), codex: createCodexRunner({ root, ...codex }) }, limits });
 	const turns = createTurns({ root, git, saver, slots, runAgent });
 	const cards = createCards({ root, git, saver, slots, runAgent });

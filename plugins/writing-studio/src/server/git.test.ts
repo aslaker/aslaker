@@ -48,6 +48,7 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["git", ["rev-list", "HEAD", "--not", "--remotes=origin"]],
 		["gh", create],
 		["gh", ["pr", "ready", "97"]],
+		["gh", ["pr", "ready", "97", "--undo"]],
 		["gh", ["pr", "view", "97", "--json", "state,mergedAt,mergeable,statusCheckRollup"]],
 		["wrangler", ["whoami", "--json"]],
 		["wrangler", put()],
@@ -93,8 +94,8 @@ describe("the guard (INV-5, REQ-97)", () => {
 		["gh", ["pr", "merge", "97"]],
 		["gh", ["pr", "merge", "--auto", "--merge", "97"]],
 		["gh", ["pr", "ready"]],
-		["gh", ["pr", "ready", "97", "--undo"]],
 		["gh", ["pr", "ready", "97", "98"]],
+		["gh", ["pr", "ready", "97", "--undo", "98"]],
 		["gh", ["pr", "ready", "blog/b"]],
 		["gh", ["pr", "view", "97"]],
 		["gh", ["pr", "view", "97", "--json", "state", "--web"]],
@@ -346,6 +347,31 @@ describe("push and PR", () => {
 		expect(await port.markReady(opened.pr)).toEqual({ pr: { ...opened.pr, state: "ready" } });
 		expect((await port.state()).pr?.state).toBe("ready");
 		expect((await repo.gh.calls("pr ready")).at(-1)).toEqual(["pr", "ready", "97"]);
+	});
+
+	it("puts a ready PR back to draft, and remembers it", async () => {
+		const { repo, port } = await setup();
+		await port.commit(save({ "seed.md": "changed" }));
+		await port.push();
+		const opened = await port.ensureDraftPr(PR_TEXT);
+		if (!("pr" in opened)) throw new Error("no PR");
+		const ready = await port.markReady(opened.pr);
+		if (!("pr" in ready)) throw new Error("not ready");
+		await repo.gh.update({ readyError: "GraphQL: something broke" });
+		expect(await port.markDraft(ready.pr)).toEqual({ error: { reason: "GraphQL: something broke" } });
+		expect((await port.state()).pr?.state).toBe("ready");
+		await repo.gh.update({ readyError: undefined });
+		expect(await port.markDraft(ready.pr)).toEqual({ pr: { ...ready.pr, state: "draft" } });
+		expect((await port.state()).pr?.state).toBe("draft");
+		expect((await repo.gh.calls("pr ready")).at(-1)).toEqual(["pr", "ready", "97", "--undo"]);
+		expect((await repo.gh.get()).prs[0]!.isDraft).toBe(true);
+	});
+
+	it("reads where origin/main is, and null without it", async () => {
+		const { repo, port } = await setup();
+		expect(await port.mainHead()).toBe((await repo.git("rev-parse", "origin/main")).trim());
+		await repo.git("update-ref", "-d", "refs/remotes/origin/main");
+		expect(await port.mainHead()).toBeNull();
 	});
 
 	it("reads a PR's checks: the last run of each, and none failed while one runs", () => {

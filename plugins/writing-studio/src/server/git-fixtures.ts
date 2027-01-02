@@ -27,7 +27,7 @@ export interface GhState {
 	badAccount?: boolean;
 	/** `gh pr list` fails with this. */
 	listError?: string;
-	/** `gh pr ready` fails with this. */
+	/** `gh pr ready` fails with this, with `--undo` too. */
 	readyError?: string;
 	/** `statusCheckRollup` of every PR. */
 	checks?: object[];
@@ -66,7 +66,7 @@ else if (command === "pr list") {
 	if (state.readyError) fail(state.readyError, 1);
 	const pr = state.prs.find((p) => String(p.number) === args[2]);
 	if (!pr) fail("no pull requests found", 1);
-	pr.isDraft = false;
+	pr.isDraft = args.includes("--undo");
 	fs.writeFileSync(file, JSON.stringify(state));
 } else if (command === "pr view") {
 	const pr = state.prs.find((p) => String(p.number) === args[2]);

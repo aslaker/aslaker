@@ -28,7 +28,8 @@ import { newPost } from "../shared/shape.ts";
 import { StudioError } from "./files.ts";
 import { assertCanWrite, type CommitAuthor, type CommitResult, type GitPort, type PostCommit } from "./git.ts";
 import { writeLocal } from "./local-files.ts";
-import { assertWritable, bufferPath, diskHash, hashOf, readBuffer, readCommit, readPost, stageOf, stepPath, type StepFile } from "./post-files.ts";
+import { assertWritable, bufferPath, diskHash, hashOf, newestCommit, readBuffer, readCommit, readPost, stageOf, stepPath, type StepFile } from "./post-files.ts";
+import { PUBLISHING, type Slots } from "./agents/slots.ts";
 import type { AgentId } from "./types.ts";
 
 /** What `GET /state` answers. The page adds its own unsaved edits to the badge. */
@@ -155,11 +156,14 @@ export function createSaver({
 	root,
 	git,
 	watcher,
+	slots,
 	idleMs = IDLE_MS,
 	debounceMs = DEBOUNCE_MS,
 }: {
 	root: string;
 	git: GitPort;
+	/** The posts' busy slots: a save and the idle commit wait while one publishes (REQ-73). */
+	slots?: Slots;
 	watcher?: Watcher;
 	idleMs?: number;
 	debounceMs?: number;
@@ -174,6 +178,8 @@ export function createSaver({
 	let pushing = false;
 	let pushError: PublishError | null = null;
 	let prError: PublishError | null = null;
+	/** Why the ready PR couldn't go back to draft. Apart from `prError`, which a lookup clears. */
+	let undoError: PublishError | null = null;
 	/** What a save, step change or Sync asked for and GitHub doesn't have yet. Retry does only this. */
 	const wanted = { push: false, pr: false };
 	/** The branch the four above are about. */
@@ -200,14 +206,16 @@ export function createSaver({
 		if (facts.branch !== null && facts.branch !== publishing) {
 			// Another branch: the old one's failures aren't this one's.
 			if (publishing !== null) {
-				pushError = prError = null;
+				pushError = prError = undoError = null;
 				wanted.push = wanted.pr = false;
 			}
 			publishing = facts.branch;
 		}
 		const slug = facts.worktreePost;
 		const saved = slug === null ? null : await readBuffer(root, slug);
-		const full: GitState = { ...facts, pushing, pushError, prError, buffered: saved !== null };
+		// A PR that is no longer ready has nothing left to undo.
+		if (facts.pr?.state !== "ready") undoError = null;
+		const full: GitState = { ...facts, pushing, pushError, prError: prError ?? undoError, buffered: saved !== null };
 		at = Math.max(at + 1, Date.now());
 		return { git: full, badge: badgeState({ git: full, unsaved: full.dirty || full.buffered }), at };
 	}
@@ -231,6 +239,28 @@ export function createSaver({
 		return result;
 	};
 
+	/** True when the newest commit of the post is its publish: only Publish's own push goes into a ready PR. */
+	const isPublishCommit = async (slug: string) => (await newestCommit(root, slug, git))?.subject === publishSubject(slug);
+
+	/**
+	 * Puts a ready PR back to draft when a commit came after the Publish commit
+	 * (REQ-19, REQ-10): auto-merge must not ship what the preflight never saw.
+	 * It goes by the last lookup's PR. Only inside the publish queue.
+	 */
+	async function demote(): Promise<{ pr: Pr; error: PublishError } | null> {
+		const { pr, worktreePost: slug, unpushed } = await git.state();
+		// A ready PR that has every commit has nothing to protect.
+		if (pr?.state !== "ready" || !slug || unpushed === 0) return null;
+		if (await isPublishCommit(slug)) return null;
+		const result = await git.markDraft(pr);
+		if ("error" in result) {
+			undoError = result.error;
+			return { pr, error: result.error };
+		}
+		undoError = null;
+		return null;
+	}
+
 	/** Pushes, then opens the PR, as far as `wanted` says. */
 	async function run() {
 		pushing = true;
@@ -238,6 +268,12 @@ export function createSaver({
 		let error: PublishError | undefined;
 		try {
 			if (wanted.push) {
+				// Nothing goes into a ready PR but the publish (REQ-73).
+				const undo = await demote();
+				if (undo) {
+					error = pushError = { ...undo.error, reason: `Couldn't turn PR #${undo.pr.number} back to draft: ${undo.error.reason}` };
+					return;
+				}
 				const pushed = await git.push();
 				if ("error" in pushed) {
 					error = pushError = pushed.error;
@@ -285,18 +321,19 @@ export function createSaver({
 	 */
 	async function afterCommit(kind: "save" | "step") {
 		const before = await git.state();
-		const pushStep = kind === "step" && before.unpushed > 0;
 		// Shown at once, before GitHub has told whether the last known PR is still open.
-		if (pushStep || (!isOpen(before) && (await git.hasNewCommits(before.pr)))) pushing = true;
+		if ((kind === "step" && before.unpushed > 0) || (!isOpen(before) && (await git.hasNewCommits(before.pr)))) pushing = true;
 		void publish(async () => {
 			let asked = false;
 			try {
 				// Through state(), which settles the branch: on a new one it clears `wanted`.
 				if ((await state()).git.branch !== before.branch) return;
-				if (pushStep) asked = wanted.push = true;
 				await lookUp();
+				// After a restart the PR is known only now: a ready one goes back to draft first.
+				await demote();
+				const { pr, unpushed } = (await state()).git;
+				if (kind === "step" && unpushed > 0) asked = wanted.push = true;
 				// With no answer from GitHub, the last known PR counts; with none known, push and try (AD-8).
-				const { pr } = (await state()).git;
 				if (!isOpen({ pr }) && (await git.hasNewCommits(pr))) asked = wanted.push = wanted.pr = true;
 			} finally {
 				// A save with an open PR never pushes (REQ-19.2), not even what an earlier push left.
@@ -371,6 +408,13 @@ export function createSaver({
 		if ("sha" in result) {
 			await rm(stepPath(root, slug), { force: true });
 			emit({ type: "committed", data: { slug, sha: result.sha, author: author.kind, idle, contentHash: hash } });
+			// A commit after the publish puts the PR back to draft. Never awaited here: this holds the git queue.
+			if (subject !== publishSubject(slug)) {
+				void publish(async () => {
+					await demote();
+					await emitState();
+				});
+			}
 		}
 		return result;
 	}
@@ -433,11 +477,23 @@ export function createSaver({
 			// and /finish-writing makes one for new tags. What the post needs is checked here instead.
 			const gate = unmetGate("revise", files) ?? unmetGate("finish", files);
 			if (gate) throw new StudioError(409, gate, PREFLIGHT);
-			files["post.md"] = publishedFile(files["post.md"]!, new Date().toISOString());
+			files["post.md"] = publishedFile(files["post.md"]!, new Date().toISOString(), await isLive(slug));
 			const result = await record(commit, { view, files, step: "publish", author: { kind: "human" }, subject: publishSubject(slug) });
 			await dropBuffer(slug, files);
 			return "sha" in result ? { sha: result.sha } : {};
 		});
+
+	/** True when the local origin/main has the post published. The studio never fetches. */
+	async function isLive(slug: string): Promise<boolean> {
+		const main = await git.mainHead();
+		const text = main === null ? null : await git.show(main, `posts/${slug}/post.md`);
+		if (text === null) return false;
+		try {
+			return field(parseFrontMatter(text).data, "stage") === "published";
+		} catch {
+			return false;
+		}
+	}
 
 	const bodyOf = (files: PostFiles) => splitFile(files["post.md"] ?? "").text;
 
@@ -483,7 +539,7 @@ export function createSaver({
 			const { view } = (await changeNow(commit, { slug, stepless, edits: async () => edits }))!;
 			const result = await record(commit, {
 				view,
-				files: { ...view.files, ...version },
+				files: { ...view.files, ...keepPublishFields(version, view.files) },
 				step: view.step ?? stepless,
 				author: { kind: "human" },
 				subject: `Restore ${sha.slice(0, 7)}`,
@@ -582,9 +638,19 @@ export function createSaver({
 			await rm(bufferPath(root, slug), { force: true });
 		});
 
+	const isPublishing = (slug: string) => slots?.of(slug)?.kind === "publish";
+
 	async function idleCommit(slug: string) {
 		try {
-			const result = await change({ slug, idle: true, edits: () => readBuffer(root, slug) });
+			const edits = async () => {
+				// In the queue, so it can't land between the Publish commit and its push (REQ-73). The edits stay in the buffer.
+				if (isPublishing(slug)) {
+					arm(slug);
+					return null;
+				}
+				return readBuffer(root, slug);
+			};
+			const result = await change({ slug, idle: true, edits });
 			if (result) await emitState();
 		} catch (err) {
 			const code = err instanceof StudioError ? err.code : undefined;
@@ -642,7 +708,11 @@ export function createSaver({
 		state,
 		async save(slug, edits) {
 			await start();
-			return saved("save", (await change({ slug, edits: async () => edits }))!);
+			const read = async () => {
+				if (isPublishing(slug)) throw new StudioError(409, PUBLISHING, "busy");
+				return edits;
+			};
+			return saved("save", (await change({ slug, edits: read }))!);
 		},
 		async step(slug, edits, to) {
 			await start();
@@ -734,7 +804,11 @@ export function createSaver({
 				if (pushing || now.git.unavailable !== null || now.git.blocked) return now;
 				await publish(async () => {
 					if (wanted.push || wanted.pr) await run();
-					else await lookUp();
+					else {
+						await lookUp();
+						// The undo of a ready PR that failed.
+						await demote();
+					}
 				});
 				return state();
 			};
@@ -750,13 +824,48 @@ export function createSaver({
 	};
 }
 
-/** post.md as its publish has it: dated now the first time, and only updated after that (REQ-73.1). */
-function publishedFile(file: string, now: string): string {
+/**
+ * post.md as its publish has it: dated now the first time (REQ-73.1). Once it
+ * has `publishedAt`, that stays; `updatedAt` is set only when the post is
+ * `live` on origin/main, since a publish that never merged isn't an update.
+ */
+function publishedFile(file: string, now: string, live: boolean): string {
 	const { data } = parseFrontMatter(file);
-	if (field(data, "stage") === "published" && field(data, "publishedAt") !== undefined) return setFrontMatterField(file, "updatedAt", now);
+	if (field(data, "stage") === "published" && field(data, "publishedAt") !== undefined) return live ? setFrontMatterField(file, "updatedAt", now) : file;
 	// An `updatedAt` left from before would be older than `publishedAt`.
 	const staged = deleteFrontMatterField(setFrontMatterField(file, "stage", "published"), "updatedAt");
 	return setFrontMatterField(staged, "publishedAt", now);
+}
+
+const PUBLISH_FIELDS = ["stage", "publishedAt", "updatedAt"] as const;
+
+/**
+ * A restored version with the current stage and dates (REQ-59, REQ-14): a
+ * restore never takes a live post off the site or dates it again. A field the
+ * current file doesn't have goes. A file whose front matter doesn't parse, on
+ * either side, is the version's as it is.
+ */
+function keepPublishFields(version: PostFiles, current: PostFiles): PostFiles {
+	const kept: PostFiles = { ...version };
+	for (const name of POST_FILES) {
+		const text = version[name];
+		const now = current[name];
+		if (text === undefined || now === undefined) continue;
+		try {
+			const from = parseFrontMatter(now).data;
+			const to = parseFrontMatter(text).data;
+			let next = text;
+			for (const key of PUBLISH_FIELDS) {
+				const value = field(from, key);
+				if (value === field(to, key)) continue;
+				next = value === undefined ? deleteFrontMatterField(next, key) : setFrontMatterField(next, key, value);
+			}
+			kept[name] = next;
+		} catch {
+			// As the version has it.
+		}
+	}
+	return kept;
 }
 
 /** True when `files` hold every buffered file's text and the fields the page edits. The rest of the front matter may differ: a commit can move the stage. */

@@ -150,7 +150,7 @@ Failure branches:
 |---|---|---|
 | No PR yet | warning | `blog/<slug> · no PR yet · opens on first save` |
 | Clean | secondary | `blog/<slug> · draft PR #97 · up to date` |
-| Unpushed | warning | `blog/<slug> · draft PR #97 · 3 unpushed` |
+| Unpushed | warning | `blog/<slug> · draft PR #97 · 3 unpushed`. After Publish, while the ready PR goes back to draft: `blog/<slug> · PR #97 ready · 3 unpushed`, with the PR error and Retry if that fails |
 | Unsaved | warning | `blog/<slug> · unsaved changes` |
 | Pushing | spinner | `blog/<slug> · pushing…` |
 | Push failed | warning | `Saved locally · push failed` + Retry. Offline shows the reason `Offline · saved locally` |
