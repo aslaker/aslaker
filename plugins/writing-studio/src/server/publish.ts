@@ -13,6 +13,7 @@ import { publishSubject, type Saver, type SaveResult } from "./saver.ts";
 
 const GITHUB_MS = 10_000;
 const STOPPED = "Stopped before this finished";
+export const LANDED = "A change landed after the publish commit. Publish again.";
 
 export type PublishResult = SaveResult & PublishProgress;
 
@@ -58,11 +59,23 @@ export function createPublisher({
 	/** Why the last publish stopped. Only the reason: which row is next comes from git. */
 	const failures = new Map<string, Failure>();
 	const answers = new Map<string, Answer>();
+	/**
+	 * A publish whose commit had nothing to change, by post: the commit it
+	 * checked. A publish again of a post that never went live keeps its dates,
+	 * so the post can already be what the Publish commit would write.
+	 */
+	const checked = new Map<string, string>();
+
+	/** True when the post's newest commit is the one its publish made or checked. */
+	async function isPublished(slug: string): Promise<boolean> {
+		const newest = await newestCommit(root, slug, git);
+		return newest !== null && (newest.subject === publishSubject(slug) || checked.get(slug) === newest.sha);
+	}
 
 	async function isCommitted({ slug, files, stage, buffer }: PostView, edits?: PendingEdits["files"]): Promise<boolean> {
 		if (stage !== "published" || buffer || (await git.state()).dirty) return false;
 		if (edits && POST_FILES.some((name) => edits[name] !== undefined && edits[name] !== files[name])) return false;
-		return (await newestCommit(root, slug, git))?.subject === publishSubject(slug);
+		return isPublished(slug);
 	}
 
 	/**
@@ -96,6 +109,8 @@ export function createPublisher({
 			({ pr } = await git.state());
 			if (!pr) return { reason: "GitHub has no PR for this branch" };
 		}
+		// Only what the publish checked goes into a ready PR (REQ-74).
+		if (!(await isPublished(slug))) return { reason: LANDED };
 		return pr.state === "draft" ? saver.markReady(pr) : null;
 	}
 
@@ -190,6 +205,12 @@ export function createPublisher({
 							// Another version on disk is the saver's to refuse: it tells the page to look.
 							if (edits.base === view.contentHash) await preflight.assertPasses(slug, { ...view.files, ...edits.files });
 							({ sha } = await saver.publish(slug, edits));
+							if (sha) checked.delete(slug);
+							else {
+								// Nothing to change: the preflight passed on the post as its newest commit has it.
+								const newest = await newestCommit(root, slug, git);
+								if (newest && (await readPost(root, slug, git)).stage === "published") checked.set(slug, newest.sha);
+							}
 							return null;
 						});
 					}
@@ -201,7 +222,12 @@ export function createPublisher({
 				if (failure) failures.set(slug, failure);
 				// A read of the rows that came just before this publish may have asked GitHub too early.
 				answers.delete(slug);
-				const rows = failure?.id === "commit" ? rowsAt("commit", "failed", {}, failure) : await rowsNow(slug);
+				const rows =
+					failure?.id === "commit"
+						? rowsAt("commit", "failed", {}, failure)
+						: failure?.why === LANDED
+							? rowsAt("ready", "failed", { push: (await git.state()).branch ?? "" }, failure)
+							: await rowsNow(slug);
 				return { ...(sha ? { sha } : {}), view: await readPost(root, slug, git), state: await saver.state(), rows };
 			}),
 

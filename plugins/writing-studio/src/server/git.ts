@@ -91,8 +91,8 @@ const RULES: Record<string, Record<string, Rule>> = {
 			needs: ["--draft"],
 			operands: none,
 		},
-		// Never `pr merge`: auto-merge.yml is the only merger (AD-9).
-		"pr ready": { flags: [], operands: onePr },
+		// Never `pr merge`: auto-merge.yml is the only merger (AD-9). `--undo` puts a ready PR back to draft.
+		"pr ready": { flags: ["--undo"], operands: onePr },
 		"pr view": { flags: [], values: ["--json"], needs: ["--json"], operands: onePr },
 	},
 	wrangler: {
@@ -255,6 +255,10 @@ export interface GitPort extends GitReader {
 	ensureDraftPr(text: { title: string; body: string }): Promise<PrResult>;
 	/** Marks the branch's draft PR ready, which turns auto-merge on. */
 	markReady(pr: Pr): Promise<PrResult>;
+	/** Puts the branch's ready PR back to draft, so auto-merge can't ship a commit Publish didn't check. */
+	markDraft(pr: Pr): Promise<PrResult>;
+	/** The commit `origin/main` is at here, or null when this repo has no such ref. Never fetches. */
+	mainHead(): Promise<string | null>;
 	/** Reads a PR's checks, and whether it merged. */
 	prChecks(number: number): Promise<{ checks: PrChecks } | { error: PublishError }>;
 }
@@ -445,6 +449,13 @@ export function createGitPort(root: string, run: Runner): GitPort {
 
 	async function head(): Promise<string | null> {
 		const out = await git("rev-parse", "--verify", "--quiet", "HEAD");
+		if (out.code === 1) return null;
+		if (out.code !== 0) throw failed("rev-parse", out);
+		return out.stdout.trim();
+	}
+
+	async function mainHead(): Promise<string | null> {
+		const out = await git("rev-parse", "--verify", "--quiet", "origin/main");
 		if (out.code === 1) return null;
 		if (out.code !== 0) throw failed("rev-parse", out);
 		return out.stdout.trim();
@@ -671,6 +682,20 @@ export function createGitPort(root: string, run: Runner): GitPort {
 					return { error: { reason: messageOf(err) } };
 				}
 			}),
+		markDraft: (pr) =>
+			queue(async () => {
+				try {
+					const branch = await blogBranch();
+					const out = await gh("pr", "ready", String(pr.number), "--undo");
+					if (out.code !== 0) return { error: ghError(out) };
+					const draft: Pr = { ...pr, state: "draft" };
+					remember(branch, draft);
+					return { pr: draft };
+				} catch (err) {
+					return { error: { reason: messageOf(err) } };
+				}
+			}),
+		mainHead,
 		async prChecks(number) {
 			try {
 				const out = await gh("pr", "view", String(number), "--json", "state,mergedAt,mergeable,statusCheckRollup");

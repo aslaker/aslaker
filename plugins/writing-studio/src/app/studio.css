@@ -1419,10 +1419,6 @@ button.ws-badge {
 	color: var(--ws-muted);
 }
 
-.ws-selected-note--warning {
-	color: var(--ws-warning);
-}
-
 .ws-app .ws-selected-note.ws-problem {
 	color: var(--ws-danger);
 }

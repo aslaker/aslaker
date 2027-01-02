@@ -1740,8 +1740,10 @@ describe("History", () => {
 		const drawer = await show(inRevise(TEXT, { stage: "published" }));
 		await edit("closes it", "ends it");
 		fireEvent.click(await drawer.findByRole("button", { name: /Commit 2/ }));
-		expect(await drawer.findByText(/This version isn't published/)).toBeInTheDocument();
-		const restored = inRevise("It always works.\n");
+		// Restore keeps the current stage, so there's no warning about taking the post off the site.
+		expect(await drawer.findByRole("button", { name: "Restore this version" })).toBeEnabled();
+		expect(drawer.queryByText(/isn't published/)).toBeNull();
+		const restored = inRevise("It always works.\n", { stage: "published" });
 		const newest = commit(4, "human", { subject: "Restore 2222222" });
 		answers["/__studio/posts/b/restore"] = () => {
 			answers["/__studio/posts/b"] = json(restored);
@@ -1755,6 +1757,7 @@ describe("History", () => {
 		expect(await drawer.findByText("Restored as 4444444")).toBeInTheDocument();
 		expect(await drawer.findByRole("button", { name: /Restore 2222222/, pressed: true })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+		expect(screen.getByText("This post is live. Saving changes the live post once the PR merges.")).toBeInTheDocument();
 	});
 
 	it("diffs on a read-only post, where Restore is off with the reason (REQ-29.3)", async () => {

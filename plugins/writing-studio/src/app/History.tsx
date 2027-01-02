@@ -2,7 +2,6 @@
 // compared, and restoring one.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { field, parseFrontMatter } from "../shared/front-matter.ts";
 import { authorText, filesDiff, filterRows, HISTORY_FILTERS, rawDiff, type FileDiff, type HistoryFilter, type HistoryRow, type VersionPair } from "../shared/history.ts";
 import { POST_FILES, STEP_NAMES, type PostView } from "../shared/post.ts";
 import { getDiff, getHistory } from "./api.ts";
@@ -165,17 +164,6 @@ function Markdown({ pair: { a, b } }: { pair: VersionPair }) {
 	));
 }
 
-/** The stage a version's post.md gives the post, or undefined when the version leaves post.md alone. */
-function stageIn({ files }: VersionPair["b"]): string | null | undefined {
-	const text = files["post.md"];
-	if (text === undefined) return undefined;
-	try {
-		return field(parseFrontMatter(text).data, "stage") ?? null;
-	} catch {
-		return null;
-	}
-}
-
 interface SelectedProps extends Props {
 	/** One commit, or two to compare. */
 	picked: readonly string[];
@@ -210,8 +198,6 @@ function Selected({ post, restoring, picked, target, newest, onRestored }: Selec
 
 	const pair = result && "a" in result ? result : null;
 	const files = pair && filesDiff(pair.a.files, pair.b.files);
-	const stage = pair ? stageIn(pair.b) : undefined;
-	const unpublishes = post.stage === "published" && stage !== undefined && stage !== "published";
 	const off = running ? "Restoring…" : (restoring.off ?? (newest && !restoring.unsaved ? "This is the current version" : null));
 
 	async function restore() {
@@ -245,18 +231,13 @@ function Selected({ post, restoring, picked, target, newest, onRestored }: Selec
 						Markdown
 					</button>
 				</div>
-				<button type="button" className="ws-button" disabled={off !== null} aria-describedby={`${id}-off ${id}-stage`} onClick={() => void restore()}>
+				<button type="button" className="ws-button" disabled={off !== null} aria-describedby={`${id}-off`} onClick={() => void restore()}>
 					{second === undefined ? "Restore this version" : `Restore ${sha7(target)}`}
 				</button>
 			</div>
 			{off && (
 				<p id={`${id}-off`} className="ws-selected-note">
 					{restoring.off ? `Can't restore: ${off}` : off}
-				</p>
-			)}
-			{unpublishes && (
-				<p id={`${id}-stage`} className="ws-selected-note ws-selected-note--warning">
-					This version isn't published. Restoring it takes the post off the site once the PR merges.
 				</p>
 			)}
 			{problem && (

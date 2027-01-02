@@ -13,7 +13,7 @@ import type { PublishProgress } from "../shared/publish.ts";
 import { fakeClaude, serveAgents } from "./agents/agent-fixtures.ts";
 import { makeStudioRepo, type GhState, type StudioRepo } from "./git-fixtures.ts";
 import type { PublishResult } from "./publish.ts";
-import type { SaveResult } from "./saver.ts";
+import type { SaveResult, StudioState } from "./saver.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -27,12 +27,13 @@ afterEach(async () => {
 const POST = '---\ntitle: "A post"\nstage: draft\ndescription: D\ntags: [ai]\n---\n\nThe draft.\n';
 const LIVE = POST.replace("stage: draft", "stage: published\npublishedAt: 2026-12-01\nupdatedAt: 2026-12-02");
 
-async function serve(repo: StudioRepo, run = repo.run) {
+async function serve(repo: StudioRepo, run = repo.run, idleMs?: number) {
 	const status = { of: {} as Record<string, number> };
 	const studio = await serveAgents(repo, fakeClaude(), {
 		fetch: (async (url: URL) => new Response(null, { status: status.of[url.href] ?? 200 })) as never,
 		lookup: async () => [{ address: "93.184.216.34" }],
 		run,
+		...(idleMs ? { idleMs } : {}),
 	});
 	cleanups.push(studio.close, studio.settle);
 	const send = async <T>(action: string, files: PostFiles = {}, extra: object = {}) => studio.call<T>("POST", `/posts/a/${action}`, { base: (await studio.view()).contentHash, files, ...extra });
@@ -408,5 +409,269 @@ describe("progress on GitHub (REQ-73.4)", () => {
 		await vi.waitFor(async () => expect(states(await studio.rows())).toContain("running"), { interval: 5 });
 		expect(await studio.step("finish")).toMatchObject({ status: 409, body: { error: "The post is being published" } });
 		await publishing;
+	});
+});
+
+/**
+ * A run that holds the first `gh pr list` after a push once `trap()` is called:
+ * the publish has pushed and is about to mark the PR ready.
+ */
+function holdAfterPush(repo: StudioRepo) {
+	let armed = false;
+	let pushed = false;
+	let reached = () => {};
+	let go = () => {};
+	const at = new Promise<void>((resolve) => (reached = resolve));
+	const held = new Promise<void>((resolve) => (go = resolve));
+	const run: StudioRepo["run"] = async (file, args, options) => {
+		if (armed && pushed && file === "gh" && args[0] === "pr" && args[1] === "list") {
+			armed = false;
+			reached();
+			await held;
+		}
+		const out = await repo.run(file, args, options);
+		if (armed && file === "git" && args.includes("push")) pushed = true;
+		return out;
+	};
+	return { run, trap: () => (armed = true), at, release: () => go() };
+}
+
+const UNDO = ["pr", "ready", "97", "--undo"];
+const isDraft = async (repo: StudioRepo) => (await repo.gh.get()).prs.find((pr) => pr.number === 97)?.isDraft;
+/** Where a command first ran, in the order every command ran. */
+const indexOf = (repo: StudioRepo, command: string[]) => repo.commands.findIndex((c) => JSON.stringify(c) === JSON.stringify(command));
+const lastPush = (repo: StudioRepo) => repo.commands.findLastIndex(([file, command]) => file === "git" && command === "push");
+
+describe("after Publish, a new commit puts the PR back to draft (REQ-19, REQ-10, REQ-20)", () => {
+	const edited = async (repo: StudioRepo, text = "Fixed after the publish.") => ({ "post.md": (await repo.read("posts/a/post.md")).replace("The draft.", text) });
+
+	it("keeps a save local, puts the PR back to draft and shows it as unpushed", async () => {
+		const { repo, studio } = await setup();
+		await studio.publish();
+		expect(await isDraft(repo)).toBe(false);
+		expect((await studio.send<SaveResult>("save", await edited(repo))).status).toBe(200);
+		await studio.settle();
+		await vi.waitFor(async () => expect(await isDraft(repo)).toBe(true));
+		expect((await repo.gh.calls("pr ready")).at(-1)).toEqual(UNDO);
+		expect(repo.pushes()).toBe(1);
+		const { body } = await studio.call<StudioState>("GET", "/state");
+		expect(body.badge).toMatchObject({ id: "unpushed", text: "blog/a · draft PR #97 · 1 unpushed" });
+		// The Publish pane has nothing to show until Adam publishes again, which runs the preflight again.
+		expect(await studio.rows()).toEqual([]);
+		expect(states((await studio.publish()).body.rows).slice(0, 3)).toEqual(["done", "done", "done"]);
+		// The post never went live, so its dates stay and there's nothing for a second Publish commit to change.
+		expect((await repo.log()).map((c) => c.subject)).toEqual(["Save a", "Publish a"]);
+		expect(await isDraft(repo)).toBe(false);
+		expect(states(await studio.rows()).slice(0, 3)).toEqual(["done", "done", "done"]);
+	});
+
+	it("warns with the PR error when it can't put the PR back to draft", async () => {
+		const { repo, studio } = await setup();
+		await studio.publish();
+		await repo.gh.update({ readyError: "GraphQL: no" });
+		await studio.send<SaveResult>("save", await edited(repo));
+		await studio.settle();
+		await vi.waitFor(async () => {
+			const { body } = await studio.call<StudioState>("GET", "/state");
+			expect(body.badge).toMatchObject({ id: "unpushed", dot: "warning", text: "blog/a · PR #97 ready · 1 unpushed", reason: "GraphQL: no", retry: true });
+		});
+		const { body } = await studio.call<StudioState>("GET", "/state");
+		expect(repo.pushes()).toBe(1);
+		// Retry tries the undo again.
+		await repo.gh.update({ readyError: undefined });
+		await studio.call("POST", "/retry");
+		expect(await isDraft(repo)).toBe(true);
+		expect((await studio.call<StudioState>("GET", "/state")).body.badge.text).toBe("blog/a · draft PR #97 · 1 unpushed");
+		expect(repo.pushes()).toBe(1);
+	});
+
+	it("puts the PR back to draft before a step change pushes", async () => {
+		const { repo, studio } = await setup();
+		await studio.publish();
+		expect((await studio.step("revise", await edited(repo))).status).toBe(200);
+		await studio.settle();
+		expect(repo.pushes()).toBe(2);
+		expect(indexOf(repo, ["gh", ...UNDO])).toBeGreaterThan(-1);
+		expect(indexOf(repo, ["gh", ...UNDO])).toBeLessThan(lastPush(repo));
+		expect(await isDraft(repo)).toBe(true);
+		expect((await studio.call<StudioState>("GET", "/state")).body.badge.text).toBe("blog/a · draft PR #97 · up to date");
+	});
+
+	it("pushes nothing when a step change can't put the PR back to draft, and says why", async () => {
+		const { repo, studio } = await setup();
+		await studio.publish();
+		await repo.gh.update({ readyError: "GraphQL: no" });
+		await studio.step("revise", await edited(repo));
+		await studio.settle();
+		expect(repo.pushes()).toBe(1);
+		const { body } = await studio.call<StudioState>("GET", "/state");
+		expect(body.badge.id).toBe("push-failed");
+		expect(body.git.pushError?.reason).toBe("Couldn't turn PR #97 back to draft: GraphQL: no");
+	});
+
+	it("Sync puts the PR back to draft first, then pushes", async () => {
+		const { repo, studio } = await setup();
+		await studio.publish();
+		await repo.gh.update({ readyError: "GraphQL: no" });
+		await studio.send<SaveResult>("save", await edited(repo));
+		await studio.settle();
+		expect(await isDraft(repo)).toBe(false);
+		// Still refused: nothing goes into the ready PR.
+		await studio.call("POST", "/sync");
+		expect(repo.pushes()).toBe(1);
+		await repo.gh.update({ readyError: undefined });
+		const before = repo.commands.length;
+		await studio.call("POST", "/sync");
+		const undo = indexOf(repo, ["gh", ...UNDO]);
+		expect(repo.commands.slice(before).some((c) => JSON.stringify(c) === JSON.stringify(["gh", ...UNDO]))).toBe(true);
+		expect(undo).toBeLessThan(lastPush(repo));
+		expect(repo.pushes()).toBe(2);
+		expect(await isDraft(repo)).toBe(true);
+	});
+
+	it("puts the PR back to draft on a save after a restart, with no PR known when the commit lands", async () => {
+		const { repo, studio } = await setup();
+		await studio.publish();
+		const restarted = await serve(repo);
+		await restarted.send<SaveResult>("save", await edited(repo));
+		await restarted.settle();
+		await vi.waitFor(async () => expect(await isDraft(repo)).toBe(true));
+		expect(repo.pushes()).toBe(1);
+	});
+
+	it("leaves the PR ready after a publish with nothing to change, on Sync and on a step with nothing to save", async () => {
+		const { repo, studio } = await setup();
+		await repo.breakPush(true);
+		await studio.publish();
+		await studio.send<SaveResult>("save", await edited(repo));
+		await studio.settle();
+		await repo.breakPush(false);
+		expect(states((await studio.publish()).body.rows).slice(0, 3)).toEqual(["done", "done", "done"]);
+		expect((await repo.log())[0]!.subject).toBe("Save a");
+		expect(await isDraft(repo)).toBe(false);
+		await studio.call("POST", "/sync");
+		expect((await studio.step("finish")).status).toBe(200);
+		await studio.settle();
+		expect(await isDraft(repo)).toBe(false);
+		expect((await repo.gh.calls("pr ready")).filter((c) => c.includes("--undo"))).toEqual([]);
+	});
+});
+
+describe("while Publish runs (REQ-73, REQ-74)", () => {
+	it("answers ⌘S with 409 busy, and keeps the edits", async () => {
+		const repo = await makeStudioRepo({ files: { "posts/a/post.md": POST } });
+		cleanups.push(repo.cleanup);
+		const hold = holdAfterPush(repo);
+		const studio = await serve(repo, hold.run);
+		await studio.step("finish");
+		await studio.step("publish");
+		await studio.settle();
+		hold.trap();
+		const publishing = studio.publish();
+		await hold.at;
+		const file = { "post.md": (await repo.read("posts/a/post.md")).replace("The draft.", "Typed meanwhile.") };
+		expect(await studio.send("save", file)).toMatchObject({ status: 409, body: { code: "busy", error: "The post is being published" } });
+		expect((await studio.call("PUT", "/posts/a/buffer", { base: (await studio.view()).contentHash, files: file })).status).toBe(204);
+		hold.release();
+		expect(states((await publishing).body.rows).slice(0, 3)).toEqual(["done", "done", "done"]);
+		expect((await repo.log()).map((c) => c.subject)).toEqual(["Publish a"]);
+		expect(await repo.read(".studio/buffer/a.json")).toContain("Typed meanwhile.");
+	});
+
+	it("holds the idle commit until the publish ends", async () => {
+		const repo = await makeStudioRepo({ files: { "posts/a/post.md": POST } });
+		cleanups.push(repo.cleanup);
+		const hold = holdAfterPush(repo);
+		const studio = await serve(repo, hold.run, 300);
+		await studio.step("finish");
+		await studio.step("publish");
+		await studio.settle();
+		hold.trap();
+		const publishing = studio.publish();
+		await hold.at;
+		const file = { "post.md": (await repo.read("posts/a/post.md")).replace("The draft.", "Typed meanwhile.") };
+		expect((await studio.call("PUT", "/posts/a/buffer", { base: (await studio.view()).contentHash, files: file })).status).toBe(204);
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		expect((await repo.log()).map((c) => c.subject)).toEqual(["Publish a"]);
+		hold.release();
+		expect(states((await publishing).body.rows).slice(0, 3)).toEqual(["done", "done", "done"]);
+		await vi.waitFor(async () => expect((await repo.log()).map((c) => c.subject)).toEqual(["Save a (idle)", "Publish a"]), { timeout: 5000 });
+		// A commit after the publish, so the PR goes back to draft.
+		await vi.waitFor(async () => expect(await isDraft(repo)).toBe(true), { timeout: 5000 });
+	});
+
+	it("fails the ready row when a commit lands after the publish commit, and Retry publishes again", async () => {
+		const repo = await makeStudioRepo({ files: { "posts/a/post.md": POST } });
+		cleanups.push(repo.cleanup);
+		const hold = holdAfterPush(repo);
+		const studio = await serve(repo, hold.run);
+		await studio.step("finish");
+		await studio.step("publish");
+		await studio.settle();
+		hold.trap();
+		const publishing = studio.publish();
+		await hold.at;
+		await repo.write("posts/a/notes.md", "A note from outside.\n");
+		await repo.git("add", "posts/a/notes.md");
+		await repo.git("commit", "-q", "-m", "Outside note");
+		hold.release();
+		const { body } = await publishing;
+		expect(states(body.rows)).toEqual(["done", "done", "failed", "pending", "pending"]);
+		expect(body.rows[2]!.why).toBe("A change landed after the publish commit. Publish again.");
+		expect(await repo.gh.calls("pr ready")).toEqual([]);
+		expect(await isDraft(repo)).toBe(true);
+
+		const again = await studio.publish();
+		expect(states(again.body.rows).slice(0, 3)).toEqual(["done", "done", "done"]);
+		expect(await isDraft(repo)).toBe(false);
+	});
+});
+
+describe("the dates of a publish again (REQ-73)", () => {
+	it("keeps publishedAt and adds no updatedAt after a failed push and a save", async () => {
+		const { repo, studio } = await setup();
+		await repo.breakPush(true);
+		expect(states((await studio.publish()).body.rows).slice(0, 2)).toEqual(["done", "failed"]);
+		const { publishedAt } = await dataOf(repo);
+		await studio.send<SaveResult>("save", { "post.md": (await repo.read("posts/a/post.md")).replace("The draft.", "Fixed.") });
+		await studio.settle();
+		await repo.breakPush(false);
+		const { body } = await studio.publish();
+		expect(states(body.rows).slice(0, 3)).toEqual(["done", "done", "done"]);
+		const data = await dataOf(repo);
+		expect(data.publishedAt).toBe(publishedAt);
+		expect(data).not.toHaveProperty("updatedAt");
+		expect(await repo.git("show", "origin/blog/a:posts/a/post.md")).toContain("Fixed.");
+		// A reload shows the same rows.
+		expect(states(await studio.rows()).slice(0, 3)).toEqual(["done", "done", "done"]);
+	});
+
+	it("keeps publishedAt and sets updatedAt when origin/main has the post published", async () => {
+		const { repo, studio } = await setup({ post: LIVE });
+		await studio.publish({ "post.md": LIVE.replace("The draft.", "Edited.") });
+		const data = await dataOf(repo);
+		expect(data.publishedAt).toBe("2026-12-01");
+		expect(Date.parse(String(data.updatedAt))).toBeGreaterThan(Date.now() - 60_000);
+	});
+});
+
+describe("Restore (REQ-59, REQ-14)", () => {
+	it("keeps the current stage, publishedAt and updatedAt, and brings back the rest", async () => {
+		const { repo, studio } = await setup({ post: POST.replace("tags:", "updatedAt: 2026-01-01\ntags:"), to: "finish" });
+		await studio.send<SaveResult>("save", { "post.md": (await repo.read("posts/a/post.md")).replace("The draft.", "The old text.") });
+		await studio.settle();
+		const old = (await repo.git("rev-parse", "HEAD")).trim();
+		await studio.step("publish");
+		await studio.publish({ "post.md": (await repo.read("posts/a/post.md")).replace("The old text.", "The new text.") });
+		const { publishedAt } = await dataOf(repo);
+		const restored = await studio.send<{ sha?: string }>("restore", {}, { sha: old });
+		expect(restored.status).toBe(200);
+		expect(restored.body.sha).toBeDefined();
+		const file = await repo.read("posts/a/post.md");
+		expect(file).toContain("The old text.");
+		const data = await dataOf(repo);
+		expect(data).toMatchObject({ stage: "published", publishedAt });
+		expect(data).not.toHaveProperty("updatedAt");
+		expect((await repo.log())[0]!.subject).toBe(`Restore ${old.slice(0, 7)}`);
 	});
 });

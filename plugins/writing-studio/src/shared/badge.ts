@@ -118,8 +118,8 @@ export const commitCount = (n: number) => plural(n, "commit");
 /** True when saving is impossible in this worktree, whichever post is open (REQ-24, REQ-25). */
 export const cantSave = ({ id }: Pick<BadgeState, "id">) => id === "git-unavailable" || id === "blocked";
 
-/** True for the two states a retry on `online` and focus can fix (REQ-23). */
-export const canAutoRetry = ({ id }: Pick<BadgeState, "id">) => id === "push-failed" || id === "pr-not-opened";
+/** True for the states a retry on `online` and focus can fix (REQ-23): a failed push or PR, and a ready PR that couldn't go back to draft. */
+export const canAutoRetry = ({ id, retry }: Pick<BadgeState, "id" | "retry">) => id === "push-failed" || id === "pr-not-opened" || (id === "unpushed" && retry);
 
 export interface BadgeInput {
 	git: GitState;
@@ -166,6 +166,13 @@ export function badgeState({ git, slug, unsaved }: BadgeInput): BadgeState {
 			retry: true,
 		};
 	}
+	// A commit after the publish that the ready PR doesn't have, and the PR couldn't go back to draft (REQ-19).
+	const readyBehind = pr?.state === "ready" && git.unpushed > 0;
+	const behind = () => `${branch} · PR #${pr!.number} ready · ${git.unpushed} unpushed`;
+	if (git.prError && readyBehind) {
+		const { reason, login } = git.prError;
+		return { id: "unpushed", text: behind(), dot: "warning", reason, ...(login ? { fix: "gh auth login" } : {}), retry: true };
+	}
 	if (git.prError) {
 		const { reason, login } = git.prError;
 		return {
@@ -182,11 +189,13 @@ export function badgeState({ git, slug, unsaved }: BadgeInput): BadgeState {
 		return { id: "pr-merged", text: `PR #${pr.number} merged · next save opens a new draft PR`, dot: "secondary", retry: false };
 	}
 	if (!pr) return { id: "no-pr", text: `${branch} · no PR yet · opens on first save`, dot: "warning", retry: false };
+	// Before pr-ready: a branch with unpushed commits never reads as ready (REQ-27).
+	if (git.unpushed > 0) {
+		const text = readyBehind ? behind() : `${branch} · draft PR #${pr.number} · ${git.unpushed} unpushed`;
+		return { id: "unpushed", text, dot: "warning", retry: false };
+	}
 	if (pr.state === "ready") {
 		return { id: "pr-ready", text: `${branch} · PR #${pr.number} ready · auto-merge on`, dot: "secondary", retry: false };
-	}
-	if (git.unpushed > 0) {
-		return { id: "unpushed", text: `${branch} · draft PR #${pr.number} · ${git.unpushed} unpushed`, dot: "warning", retry: false };
 	}
 	return { id: "clean", text: `${branch} · draft PR #${pr.number} · up to date`, dot: "secondary", retry: false };
 }

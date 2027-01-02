@@ -6,6 +6,8 @@ import type { AgentId } from "../types.ts";
 /** `agents` holds the ones that are replying, to stop them with. */
 export type Slot = { kind: "turn" | "keep" | "step" | "ask" | "accept" | "restore" | "suggest" | "publish"; agents: Map<AgentId, AbortController> };
 
+/** Why a save waits: the post is publishing. */
+export const PUBLISHING = "The post is being published";
 const REPLYING = "An agent is still replying. Stop it, or wait until it's done";
 const BUSY: Record<Slot["kind"], string> = {
 	turn: REPLYING,
@@ -15,7 +17,7 @@ const BUSY: Record<Slot["kind"], string> = {
 	accept: "A suggestion is being saved",
 	restore: "A version is being restored",
 	suggest: REPLYING,
-	publish: "The post is being published",
+	publish: PUBLISHING,
 };
 
 export interface Slots {
